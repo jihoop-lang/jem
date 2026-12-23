@@ -2,12 +2,12 @@
 
 [English](README.md) · [확장 예제](examples/init.jhps) · [테스트 계획](build.jbuild)
 
-Jem은 Jihoop으로 만든 리눅스용 단일 버퍼 편집기입니다. gui가 Wayland,
-X11, Vulkan, 클립보드와 한글 입력기를 담당합니다. 실행 중에 Jihoop
-Script로 명령을 바꿀 수 있습니다. 별도 네이티브 스레드가 동시에 언어
-서버의 알림을 읽습니다.
+Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 여러 파일과
+메모용 버퍼, 대화형 터미널을 오가며 작업할 수 있습니다. 실행 중에도
+Jihoop Script로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland, X11,
+Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당합니다.
 
-![Jem에서 실행 중인 확장 예제](examples/jem.png)
+![Jem에서 두 파일을 열고 아래 터미널에서 hello.jhp를 실행한 화면](examples/terminal.png)
 
 ## 실행
 
@@ -15,31 +15,92 @@ Script로 명령을 바꿀 수 있습니다. 별도 네이티브 스레드가 �
 
 ```sh
 export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out:$PWD/jihoop/out:$PATH"
+(cd jem && jihoop fetch --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jbuild -C jem build
-jem/out/jem jem/examples/init.jhps
+jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 ```
+
+[init.jhps](examples/init.jhps)에서 **Ctrl+A**와 **Ctrl+Enter**를 차례로
+누르세요. J가 민트색이 되면 **Ctrl+Tab**으로 [hello.jhp](examples/hello.jhp)에
+이동하세요. **Alt+R**을 누르면 소스 아래에 터미널이 열리고 예제가 실행됩니다.
+이 단축키는 예제 설정에 들어 있습니다. **Alt+T**로 패널을 숨길 수 있고
+**F5**로 임시 설정을 해제할 수 있습니다.
 
 Jihoop 0.14.0, Jihoop Script 0.1.0, 리눅스 x86-64 또는 AArch64, glibc
 2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 또는 X11 세션이 필요합니다.
-첫 빌드는 잠금 파일의 gui와 tui를 가져옵니다. 로컬 저장소를 쓰려면
-Jem 디렉터리에서 `jihoop fetch --local gui ../gui --local tui ../tui`를
-먼저 실행하세요. `JIHOOP_SCRIPT`로 Script 실행 파일을 지정할 수 있습니다.
+위의 fetch 명령은 잠금 파일에 지정된 커밋을 이웃한 Git 저장소에서 가져옵니다.
+커밋이 원격에 공개되어 있으면 첫 빌드에서 직접 받을 수도 있습니다.
+`JIHOOP_SCRIPT`로 Script 실행 파일을 지정할 수 있습니다.
 개발 빌드는 jbuild가 선택한 VM을 바이너리 옆에 연결합니다. 연결이 없으면
 PATH를 사용합니다. Script v0.1.0 릴리스의 `read_fd`와 `@std/io.jhps`가
 필요합니다. `JEM_FONT`로
 고정폭 TrueType 글꼴을 지정할 수 있습니다. gui에 나눔고딕이 포함됩니다.
 
-예제를 열고 **Ctrl+A**와 **Ctrl+Enter**를 차례로 누르세요. J가 민트색으로
-바뀌면 단어를 선택하고 **Ctrl+B**를 눌러 대괄호로 감싸세요. **Ctrl+Z**로
-되돌릴 수 있습니다. 파일명 없이 실행하면 빈 버퍼가 열립니다.
-`jem/out/jem --safe-mode FILE`은 모든 스크립트를 비활성화합니다.
+## 버퍼
+
+`jem [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
+이름이 하이픈으로 시작하는 파일 앞에는 `--`를 붙이세요. 파일을 지정하지
+않으면 `*scratch*`가 열립니다. 안전 모드에서는 Script가 꺼지고 기본 버퍼와
+터미널은 계속 쓸 수 있습니다. 텍스트 버퍼마다 편집 내용, 커서와 선택 영역,
+스크롤 위치, 실행 취소와 다시 실행 기록이 유지됩니다. 같은 경로를 다시 열면
+작업 중인 버퍼로 돌아갑니다.
+
+| 키 또는 버튼 | 동작 | Alt+X 명령 |
+| --- | --- | --- |
+| Ctrl+N 또는 + | 새 메모용 버퍼 만들기 | `new-buffer` |
+| Ctrl+O | 파일 또는 새 경로 열기 | `open-file` |
+| Ctrl+Tab / Ctrl+Shift+Tab | 다음 또는 이전 버퍼로 순환 | `next-buffer` / `previous-buffer` |
+| Alt+B 또는 Buffers | 이름이나 경로로 찾기 | `switch-buffer` |
+| 텍스트에서 Ctrl+W, 어디서든 Ctrl+Shift+W 또는 × | 현재 버퍼 닫기 | `kill-buffer` |
+| Ctrl+Q | 편집기 종료 | `quit` |
+
+탭을 클릭하거나 **Alt+B**를 누르세요. 이름이나 디렉터리 일부를 입력하고
+↑/↓와 Enter로 선택하거나 결과를 클릭합니다. Tab으로 이름을 완성합니다.
+검색어 없이 Enter를 누르면 직전 버퍼로 돌아갑니다. 같은 이름에는 `<2>`처럼
+번호가 붙습니다. **Alt+X**에서 `rename-buffer`를 실행하면 경로를 유지하면서
+파일이나 터미널의 표시 이름을 바꿉니다. 빈 이름을 제출하면 기본값으로 돌아갑니다.
+
+금색 점은 저장하지 않은 변경을 뜻합니다. `save-all-buffers`는 경로가 있는
+수정 파일을 저장하고 경로가 없는 메모는 남겨 둡니다. 충돌이 발생하면 해당
+파일에서 멈춥니다. 수정한 버퍼나 실행 중인 세션을 닫으려면 닫기 동작을
+반복하세요. 편집기를 종료할 때는 숨겨진 버퍼도 확인합니다. Escape로 경고를
+취소합니다. 마지막 버퍼를 닫으면 새 메모용 버퍼가 남습니다.
+
+## 내장 터미널
+
+| 키 또는 버튼 | 동작 | Alt+X 명령 |
+| --- | --- | --- |
+| Ctrl+&#96; 또는 >_ | 최근 편집 버퍼와 터미널 사이 전환. 없으면 새로 열기 | `terminal` |
+| Ctrl+Shift+&#96; 또는 Shift를 누르고 >_ 클릭 | 편집기 아래 터미널 패널 표시 또는 숨기기 | `toggle-terminal-panel` |
+| Ctrl+Shift+T | 독립된 셸 하나 더 열기 | `new-terminal` |
+
+&#96;는 백틱 키입니다. 입력할 영역을 클릭하거나 Ctrl+&#96;로 포커스를
+바꾸세요. 경계선을 드래그하면 높이가 바뀝니다. **Hide**로 숨겨도 프로그램은
+계속 실행됩니다. 창이 너무 낮으면 포커스가 있는 버퍼만 잠시 표시합니다.
+민트색 점은 실행 중, 회색 점은 종료를 뜻합니다. 종료 후에도 출력을 읽고
+복사할 수 있습니다. **Enter**를 누르면 같은 탭에서 같은 프로그램을 다시 실행합니다.
+
+셸의 시작 디렉터리는 Jem을 실행한 디렉터리입니다. `JEM_SHELL`에는 실행 파일
+이름 또는 경로 하나를 지정하세요. 기본값은 `$SHELL`이고 값이 없으면
+`/bin/sh`을 사용합니다. 최대 16개 세션을 동시에 실행할 수 있습니다.
+각 세션은 `TERM=xterm-256color`인 리눅스 PTY를 사용하고 숨겨진 동안에도
+출력을 처리합니다.
+
+* Ctrl+Shift+C/V로 복사하고 붙여넣습니다. Shift+PageUp/PageDown이나 휠로
+  스크롤하고 Ctrl+Plus/Minus/0으로 확대, 축소, 초기화합니다. 프로그램이
+  마우스를 쓰면 Shift를 누른 채 드래그해 선택하세요. 줄바꿈이 들어 있는
+  내용을 붙여넣으면 셸에서 명령이 실행될 수 있습니다.
+* 터미널에서도 Alt+X, Alt+B, 버퍼 순환, 터미널 단축키, Ctrl+Shift+W,
+  Ctrl+Q를 쓸 수 있습니다. 텍스트 편집용 바인딩은 편집기에서만 동작하므로
+  Ctrl+C, Ctrl+D, Ctrl+W, Ctrl+P, Ctrl+G와 Escape는 프로그램에 전달됩니다.
+  터미널에서 쓸 키를 바꾸려면 위 표의 명령이나 `rename-buffer`,
+  `save-all-buffers`, `reload-config`에 연결하세요.
 
 ## 편집
 
 | 키 | 동작 |
 | --- | --- |
-| Ctrl+O, Ctrl+S, Ctrl+Shift+S | 파일 열기 또는 만들기, 저장, 새 경로에 저장 |
-| Ctrl+Q | 종료. 저장하지 않은 변경을 버리려면 한 번 더 누르기 |
+| Ctrl+S, Ctrl+Shift+S | 현재 파일 저장, 새 경로에 저장 |
 | Alt+X, Ctrl+P 또는 Commands 클릭 | 이름 앞부분으로 명령 찾기. 방향키, Tab, Enter 사용 |
 | Ctrl+F | 다음 일치 항목 찾기. 끝에서 처음으로 한 번 순환 |
 | 방향키, Home, End, Page Up/Down | 이동. Shift로 선택. Ctrl+Home/End는 문서 처음과 끝으로 이동 |
@@ -65,6 +126,8 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 열며 새 줄에는 LF를 
 
 ## 명령 만들기
 
+![Jem에서 실행 중인 확장 예제](examples/jem.png)
+
 `$XDG_CONFIG_HOME/jem/init.jhps`에 신뢰하는 코드를 저장하고 F5를 누르세요.
 기본 경로는 `~/.config/jem/init.jhps`입니다. 설정과 직접 실행한 코드는
 사용자 권한으로 동작합니다. 프로젝트 디렉터리의 설정은 자동으로 읽지 않습니다.
@@ -74,12 +137,23 @@ command("shout", text => invoke("uppercase", text) + "!")
 command("line-number", text => insert(str(context.line)))
 command("location", text => message(context.path))
 bind("C-b", "shout")
+bind("M-t", "toggle-terminal-panel")
+bind("M-s", "save-all-buffers")
+command("build", text => terminal(["jihoop", "build", "--offline"]))
+bind("M-r", "build")
 ```
 
 콜백은 선택 영역 또는 줄바꿈을 제외한 현재 줄을 받습니다. 문자열을 반환하면
 그 범위를 교체합니다. `insert(text)`는 커서에 삽입하거나 선택 영역을 교체하고,
-`message(text)`는 안내를 표시합니다. `context`에 경로, 1부터 시작하는 커서 줄 번호,
-선택 여부가 들어 있습니다. `invoke(name, text)`로 Script 명령을 조합할 수 있습니다.
+`message(text)`는 안내를 표시합니다. `terminal(argv)`는 새 터미널에서 프로그램을
+실행하며 공간이 있으면 아래 패널을 엽니다. 실행 파일과 인자를 NUL이 없는
+문자열로 각각 전달하세요. 실행 파일을 포함해 최대 128개이며 셸 확장은
+일어나지 않습니다. 신뢰하는 명령만 실행하세요.
+
+`context`에서 경로 `path`, 1부터 시작하는 커서 줄 번호 `line`, 선택 여부
+`selected`, 수정 여부 `modified`와 버퍼 고유 번호 `buffer_id`를 읽을 수 있습니다.
+표시 이름이나 저장 경로를 바꿔도 번호는 유지됩니다.
+`invoke(name, text)`로 Script 명령을 조합할 수 있습니다.
 기본 명령과 Script 명령 모두 C-문자, C-S-문자, M-문자에 연결할 수 있습니다.
 문자는 영문 소문자를 사용합니다. M-x, C-p, C-g는 예약된 키입니다.
 [기본 명령](extensions/defaults.jhps)을 참고하세요.
@@ -107,12 +181,13 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 4 KiB 초과 헤더, 8 MiB 초과 본문은 읽기를 중단합니다. 중첩 깊이는 64까지이며
 메서드와 필드 이름은 이스케이프 없이 작성된 경우를 인식합니다.
 
-- UI 스레드가 gui 창, 갭 버퍼, 커서와 실행 취소 기록을 소유합니다.
+- UI 스레드가 창, 버퍼별 편집 상태와 PTY 입출력을 관리합니다.
 - 네이티브 읽기 스레드가 프레임과 JSON을 처리합니다. UI는 원자적으로 공개된
   집계를 초당 최대 10번 읽습니다. 알림마다 UI 작업을 쌓지 않습니다.
 - 별도 네이티브 스레드가 파이프로 상주 Script 프로세스와 통신합니다. 소스는
   익명 파일을 표준 입력으로 전달합니다. 명령은 크기가 제한된 사본을 받습니다.
-  문서 버전, 커서 또는 선택이 달라지면 늦게 도착한 편집을 버립니다. 구문 오류로
+  현재 버퍼, 문서 버전, 커서 또는 선택이 달라지면 늦게 도착한 편집이나 터미널
+  실행 요청을 버립니다. 구문 오류로
   Script 컴파일러가 종료되거나 명령이 느려져도 편집과 입력을 계속할 수 있습니다.
 
 ## 검증
@@ -123,3 +198,12 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 단일 응답을 검사합니다. `jbuild test display/highlight display/edit display/scratch display/live stress/responsive`는
 형제 jway 저장소, Script와 Vulkan이 필요합니다. 비공개 Wayland 화면에서
 확장 명령이 대기하고 알림이 들어오는 동안 저장한 바이트와 커서 위치를 확인합니다.
+
+`jbuild test buffers extensions/buffers extensions/terminal`은 버퍼 수명과
+Script 응답을 검사합니다. 선택 검사 `workspace`는 이웃한 jterm의 테스트
+도구와 비공개 jway 화면을 사용합니다. 예제는
+`jbuild test workspace/files workspace/panel workspace/example workspace/program`으로,
+PTY 입력, 동시 출력, 종료와 셸 오류는
+`jbuild test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`로
+확인하세요. `ime/fcitx`와 `ime/ibus`는 Xwayland, D-Bus와 각 입력기의
+클라이언트 라이브러리 및 한글 엔진도 필요합니다.

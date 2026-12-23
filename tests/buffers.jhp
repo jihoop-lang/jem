@@ -1,0 +1,188 @@
+import gui as ui
+import "../src/buffer.jhp" as doc
+import "../src/editor.jhp" as ed
+import "../src/workspace.jhp" as ws
+import "../src/tabs.jhp" as tabs
+import std.arena as mem
+import std.bytes *
+import libjihoop.linux *
+
+fn editor(a: *mem.Arena) -> *ed.Editor {
+    let e = mem.alloc_one(ed.Editor, a)
+    ed.init(e, a)
+    e.safe = true
+    e.window.width = 360
+    e.window.height = 180
+    ed.visit(e, null)
+    e
+}
+
+fn finish(e: *ed.Editor) {
+    ws.close(&e.buffers)
+    mem.release(e.temp)
+    mem.release(e.buffers.arena)
+}
+
+fn text(e: *ed.Editor, s: *u8) { ed.event(e, ui.Commit(s, length(s))) }
+
+pub fn state() -> i64 {
+    let e = editor(mem.arena())
+    let w = &e.buffers
+    let first = w.active
+    text(e, "첫 줄\nsecond\n3\n4\n5\n6")
+    doc.move(&first.d, 4, false)
+    doc.move(&first.d, 10, true)
+    ed.scroll(e, first, 3)
+    let top = first.top
+    first.left = 9
+    ed.key(e, 'n', ui.CTRL)
+    let second = w.active
+    if first == second || equal(ws.name(first), ws.name(second)) || w.count != 2 { return 1 }
+    text(e, "둘")
+    ed.run(e, "undo")
+    ed.key(e, 9, ui.CTRL | ui.SHIFT)
+    ed.reveal(e, first)
+    if w.active != first || first.d.point != 10 || first.d.mark != 4 || first.d.row != 1 { return 2 }
+    if first.top != top || first.line != 3 || first.left != 9 || !ws.modified(first) { return 3 }
+    ed.key(e, ui.HOME, ui.CTRL)
+    ed.key(e, ui.DOWN, 0)
+    ed.key(e, ui.DOWN, 0)
+    ed.reveal(e, first)
+    if first.top != 0 || first.line != 0 || first.left != 0 || first.d.row != 2 { return 7 }
+    ed.run(e, "undo")
+    if first.d.size != 0 || ws.modified(first) { return 4 }
+    ed.key(e, 9, ui.CTRL)
+    ed.run(e, "redo")
+    if w.active != second || second.d.size != 3 || !equal_bytes(second.d.data, "둘", 3) { return 5 }
+    ed.key(e, 'b', ui.ALT)
+    ed.key(e, 13, 0)
+    if w.active != first || first.d.size != 0 { return 6 }
+    finish(e)
+    0
+}
+
+pub fn paths() -> i64 {
+    let a = mem.arena()
+    let e = editor(a)
+    let w = &e.buffers
+    let scratch = w.active
+    let path = mem.join(a, "out/buffer-", mem.int_string(a, os_id()))
+    let alias = mem.join(a, "./", path)
+    if !ed.visit(e, path) { return 1 }
+    let file = w.active
+    text(e, "kept")
+    ed.select_buffer(e, scratch)
+    text(e, "other")
+    if ws.save(w, w.active, alias, e.temp) == null || os_file_info(path, false).status != -2 { return 2 }
+    if !ed.visit(e, alias) || w.active != file || file.d.size != 4 || !ws.modified(file) { return 3 }
+    if ed.visit(e, "tests") || w.active != file || w.count != 2 { return 4 }
+    if ws.save(w, w.active, alias, e.temp) != null { return 5 }
+    text(e, "!")
+    if !ed.visit(e, path) || w.count != 2 || file.d.size != 5 || !ws.modified(file) { return 6 }
+    ed.select_buffer(e, scratch)
+    if !ws.modified(scratch) || scratch.file.path[0] != 0 || scratch.d.size != 5 { return 7 }
+    os_unlink(path)
+    ed.select_buffer(e, file)
+    if ws.save(w, w.active, path, e.temp) == null || !ws.modified(file) { return 8 }
+    finish(e)
+    0
+}
+
+pub fn close() -> i64 {
+    let e = editor(mem.arena())
+    let w = &e.buffers
+    let id = w.active.d.id
+    text(e, "unsaved")
+    ed.run(e, "new-buffer")
+    ed.request_quit(e)
+    if e.quit || e.confirm == 0 { return 1 }
+    ed.key(e, 'w', ui.CTRL)
+    if w.count != 1 || w.active.d.id != id { return 2 }
+    ed.key(e, 'w', ui.CTRL)
+    if w.active.d.size != 7 || e.confirm == 0 { return 3 }
+    ed.key(e, 27, 0)
+    ed.key(e, 'w', ui.CTRL)
+    if w.active.d.id != id { return 4 }
+    ed.key(e, 'w', ui.CTRL)
+    if e.quit || w.count != 1 || w.active.d.id == id || ws.modified(w.active) { return 5 }
+    if !equal(ws.name(w.active), "*scratch*") { return 8 }
+    text(e, "ok")
+    ed.key(e, 'q', ui.CTRL)
+    if e.quit { return 6 }
+    ed.key(e, 'q', ui.CTRL)
+    if !e.quit { return 7 }
+    finish(e)
+    0
+}
+
+pub fn picker() -> i64 {
+    let e = editor(mem.arena())
+    if !equal(tabs.shorten(e.temp, "*terminal*<12>", 10, false), "*ter…*<12>") ||
+       !equal(tabs.shorten(e.temp, "/long/이름/한글", 6, true), "…/한글") ||
+       !equal(tabs.shorten(e.temp, "café", 4, false), "café") ||
+       !equal(tabs.shorten(e.temp, "long", 1, false), "…") { return 8 }
+    let w = &e.buffers
+    let first = w.active
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    e.paste_id = first.d.id
+    var i = 0
+    while i < 10 { ed.run(e, "new-buffer"); i += 1 }
+    let last = w.active
+    ed.event(e, ui.Clipboard("late", 4))
+    if e.pending.len != 0 || last.d.size != 0 || first.d.size != 0 { return 1 }
+    let r = tabs.layout(w, e.window.width)
+    if r.count != 1 || r.start != 10 { return 2 }
+    ed.run(e, "switch-buffer")
+    text(e, "ATCH*<4")
+    ed.key(e, 9, 0)
+    if !equal(mem.as_c_string(e.input), "*scratch*<4>") { return 3 }
+    ed.key(e, 13, 0)
+    if w.active != w.items[3] { return 4 }
+    ed.run(e, "switch-buffer")
+    text(e, "missing")
+    ed.key(e, 13, 0)
+    if w.active != w.items[3] || e.notice == null { return 5 }
+    ed.select_buffer(e, last)
+    ed.run(e, "next-buffer")
+    if w.active != first { return 6 }
+    ed.run(e, "previous-buffer")
+    if w.active != last { return 7 }
+    finish(e)
+    0
+}
+
+pub fn save() -> i64 {
+    let a = mem.arena()
+    let e = editor(a)
+    let w = &e.buffers
+    let scratch = w.active
+    text(e, "do not write")
+    let path = mem.join(a, "out/save-group-", mem.int_string(a, os_id()))
+    let other = mem.join(a, path, "-second")
+    if !ed.visit(e, path) { return 1 }
+    let first = w.active
+    text(e, "one")
+    ed.run(e, "rename-buffer")
+    text(e, "컴파일")
+    ed.key(e, 13, 0)
+    if !equal(ws.name(first), "컴파일") || !equal(first.file.path, path) { return 2 }
+    if !ed.visit(e, other) { return 3 }
+    let second = w.active
+    text(e, "two")
+    if ws.rename(w, "컴파일") == null || ws.rename(w, "\n") == null { return 4 }
+    ed.run(e, "save-all-buffers")
+    if ws.modified(first) || ws.modified(second) || !ws.modified(scratch) || w.active != second { return 5 }
+    if os_file_info(path, false).size != 3 || os_file_info(other, false).size != 3 { return 6 }
+    os_unlink(path)
+    text(e, "!")
+    ed.select_buffer(e, first)
+    text(e, "!")
+    ed.select_buffer(e, scratch)
+    ed.run(e, "save-all-buffers")
+    if w.active != first || !ws.modified(first) || !ws.modified(second) || e.notice == null { return 7 }
+    if os_file_info(path, false).status != -2 || os_file_info(other, false).size != 3 { return 8 }
+    os_unlink(other)
+    if ws.rename(w, "") != null || equal(ws.name(first), "컴파일") { return 9 }
+    finish(e)
+    0
+}

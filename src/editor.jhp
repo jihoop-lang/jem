@@ -1,13 +1,18 @@
 import gui as ui
 import tui
+import jterm
 import "buffer.jhp" as doc
-import "files.jhp" as files
+import "workspace.jhp" as ws
+import "tabs.jhp" as tabs
+import "commands.jhp" as commands
 import "script.jhp" as script
 import "stream.jhp" as stream
 import std.arena as mem
 import std.bytes *
+import std.env
 import std.utf8
 import std.atomic { load_acquire }
+import libjihoop.linux { PollFd }
 
 pub const CW = 10
 pub const CH = 25
@@ -18,76 +23,82 @@ pub const COMMAND = 1
 pub const OPEN = 2
 pub const SAVE = 3
 pub const FIND = 4
+pub const BUFFERS = 5
+pub const RENAME = 6
+pub const DIVIDER = 32
+const MIN_SPLIT = 330
+const CLOSE_BUFFER = 1
+const QUIT_EDITOR = 2
 
 pub struct Editor {
     window: ui.Window, font: ui.CellFont, small: ui.CellFont
-    d: doc.Doc, file: files.File, temp: *mem.Arena
+    buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
+    panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     host: script.Host, safe: bool, monitor: stream.Monitor
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
-    top: i64, line: i64, left: i64, scroll: i64, follow: bool
-    focused: bool, dragging: bool, quit: bool, confirm: bool, dirty: bool
+    focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
     prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
-    notice: *u8, clip: *u8, menu: i64
+    notice: *u8, clip: *u8, paste_id: i64, menu: i64
 }
 
 pub fn init(e: *Editor, a: *mem.Arena) {
-    doc.init(&e.d, a)
-    files.init(&e.file, a)
+    e.buffers.arena = a
     e.input = mem.buffer(a)
     e.pending = mem.buffer(a)
     e.clip = mem.alloc(a, ui.CLIPBOARD_LIMIT)
     e.temp = mem.arena()
     e.focused = true
     e.dirty = true
-    e.follow = true
     e.diagnostics = -1
 }
 
 pub fn rows(e: *Editor) -> i64 {
-    let count = (e.window.height - TOP - BOTTOM) / CH
+    let bottom = if split(e) { divider(e) } else { e.window.height - BOTTOM }
+    let count = (bottom - TOP) / CH
     if count < 1 { 1 } else { count }
 }
 
-pub fn scroll(e: *Editor, delta: i64) {
+pub fn scroll(e: *Editor, b: *ws.Buffer, delta: i64) {
     var n = delta
     while n > 0 {
-        let last = doc.finish(&e.d, e.top)
-        if last == e.d.size { break }
-        e.top = last + 1
-        e.line += 1
+        let last = doc.finish(&b.d, b.top)
+        if last == b.d.size { break }
+        b.top = last + 1
+        b.line += 1
         n -= 1
     }
-    while n < 0 && e.top > 0 {
-        e.top = doc.start(&e.d, e.top - 1)
-        e.line -= 1
+    while n < 0 && b.top > 0 {
+        b.top = doc.start(&b.d, b.top - 1)
+        b.line -= 1
         n += 1
     }
-    e.follow = false
+    b.follow = false
     e.dirty = true
 }
 
 // Re-anchor from the point after edits. A selection can start above the
 // viewport, invalidating the previous top offset.
-pub fn reveal(e: *Editor) {
-    if !e.follow { return }
-    let d = &e.d
+pub fn reveal(e: *Editor, b: *ws.Buffer) {
+    if !b.follow { return }
+    let d = &b.d
     let height = rows(e)
-    var top = e.line
+    var top = b.line
     if d.row < top { top = d.row }
     if d.row >= top + height { top = d.row - height + 1 }
-    e.top = doc.start(d, d.point)
-    e.line = d.row
-    scroll(e, top - d.row)
+    b.top = doc.start(d, d.point)
+    b.line = d.row
+    scroll(e, b, top - d.row)
     let width = (e.window.width - LEFT - 16) / CW
     let col = doc.column(d)
-    if col < e.left { e.left = col }
-    if col >= e.left + width { e.left = col - width + 1 }
+    if col < b.left { b.left = col }
+    if col >= b.left + width { b.left = col - width + 1 }
 }
 
 fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
-    reveal(e)
-    let d = &e.d
-    var line = e.top
+    let b = e.buffers.active
+    reveal(e, b)
+    let d = &b.d
+    var line = b.top
     var n = (y - TOP) / CH
     if n >= rows(e) { n = rows(e) - 1 }
     while n > 0 {
@@ -96,35 +107,145 @@ fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
         line = end + 1
         n -= 1
     }
-    doc.move(d, doc.locate(d, line, (x - LEFT) / CW + e.left), extend)
-    e.follow = true
+    doc.move(d, doc.locate(d, line, (x - LEFT) / CW + b.left), extend)
+    b.follow = true
     e.dirty = true
 }
 
-pub fn request_quit(e: *Editor) {
-    if e.d.state == e.d.saved || e.confirm { e.quit = true; return }
-    e.confirm = true
-    e.prompt = 0
-    e.notice = "Unsaved changes. Ctrl+S to save or Ctrl+Q again to discard."
-    e.dirty = true
+include "sessions.jhp"
+
+pub fn split(e: *Editor) -> bool { e.panel && e.window.height >= MIN_SPLIT }
+
+// Keep the terminal height set by a drag. Clamp at four editor lines
+// and enough space to see a prompt on both sides of the divider.
+pub fn divider(e: *Editor) -> i64 {
+    let h = e.window.height
+    let y = if e.panel_height == 0 { h * 11 / 20 } else { h - e.panel_height }
+    if y < TOP + 4 * CH { return TOP + 4 * CH }
+    if y > h - 170 { return h - 170 }
+    y
 }
 
-fn prompt(e: *Editor, mode: i64) {
+pub fn visible(e: *Editor, terminal: bool) -> *ws.Buffer {
+    let active = e.buffers.active
+    if (active.terminal != null) == terminal { return active }
+    if split(e) { return ws.recent(&e.buffers, terminal) }
+    null
+}
+
+fn reset_input(e: *Editor, mode: i64) {
     e.prompt = mode
     e.input.len = 0
     e.menu = 0
     e.pending.len = 0
+    e.paste_id = 0
+    e.dragging = false
+    e.resizing = false
+    e.terminal_drag = false
     e.notice = null
+    e.confirm = 0
+    e.dirty = true
+}
+
+fn prompt(e: *Editor, mode: i64) {
+    if e.buffers.active.terminal != null && (mode == 0) != (e.prompt == 0) {
+        terminal_event(e, ui.Focus(e.focused && mode == 0))
+        ui.enable_text_input(&e.window, e.entries, if mode == 0 { ui.TerminalText } else { ui.PlainText })
+    }
+    reset_input(e, mode)
+}
+
+pub fn select_buffer(e: *Editor, b: *ws.Buffer) {
+    let old = e.buffers.active
+    if old == b { prompt(e, 0); return }
+    let terminal = old != null && old.terminal != null && e.prompt == 0
+    if terminal { terminal_event(e, ui.Focus(false)) }
+    reset_input(e, 0)
+    ws.activate(&e.buffers, b)
+    if b.terminal != null { terminal_event(e, ui.Focus(e.focused)) }
+    if terminal != (b.terminal != null) {
+        ui.enable_text_input(&e.window, e.entries, if b.terminal == null { ui.PlainText } else { ui.TerminalText })
+    }
+}
+
+pub fn visit(e: *Editor, path: *u8) -> bool {
+    mem.reset_arena(e.temp)
+    let b = ws.visit(&e.buffers, path, e.temp)
+    if b == null { e.notice = "Cannot open file (regular UTF-8, up to 8 MiB)"; return false }
+    select_buffer(e, b)
+    true
+}
+
+pub fn request_quit(e: *Editor) {
+    let w = &e.buffers
+    var unsaved = false
+    var i = 0
+    while i < w.count {
+        if ws.modified(w.items[i]) { unsaved = true; break }
+        i += 1
+    }
+    let live = terminals(e) > 0
+    if (!unsaved && !live) || e.confirm == QUIT_EDITOR { e.quit = true; return }
+    prompt(e, 0)
+    e.confirm = QUIT_EDITOR
+    e.notice = if unsaved && live { "Ctrl+Q again drops edits and shells" }
+               else if live { "Ctrl+Q again stops all shells" }
+               else { "Ctrl+Q again discards all edits" }
+}
+
+fn kill_buffer(e: *Editor) {
+    let w = &e.buffers
+    let b = w.active
+    if e.confirm != CLOSE_BUFFER && (ws.modified(b) || ws.running(b)) {
+        prompt(e, 0)
+        e.confirm = CLOSE_BUFFER
+        e.notice = if ws.running(b) { "Ctrl+Shift+W again stops this shell" }
+                   else { "Ctrl+W again discards these edits" }
+        return
+    }
+    let target = ws.other(w)
+    if target != null {
+        select_buffer(e, target)
+        ws.remove(w, b)
+    } else {
+        visit(e, null)
+        ws.replace_last(w, b)
+    }
+    if e.panel && ws.recent(w, w.active.terminal == null) == null {
+        e.panel = false
+        resize_terminals(e)
+    }
 }
 
 fn save(e: *Editor, path: *u8) {
     mem.reset_arena(e.temp)
-    let error = files.save(&e.file, path, &e.d, e.temp)
+    let error = ws.save(&e.buffers, e.buffers.active, path, e.temp)
     e.notice = if error == null { "Saved" } else { error }
 }
 
+// Only named files take part. Stop and show the first conflict, without
+// clearing the modified flag of any buffer whose write did not succeed.
+fn save_all(e: *Editor) {
+    let w = &e.buffers
+    var scratch = false
+    var i = 0
+    while i < w.count {
+        let b = w.items[i]
+        if ws.modified(b) {
+            if b.file.path[0] == 0 { scratch = true }
+            else {
+                mem.reset_arena(e.temp)
+                let error = ws.save(w, b, b.file.path, e.temp)
+                if error != null { select_buffer(e, b); e.notice = error; return }
+            }
+        }
+        i += 1
+    }
+    e.notice = if scratch { "Files saved. Scratch buffers still have edits." } else { "All files saved" }
+}
+
 fn copy(e: *Editor, cut: bool) {
-    let d = &e.d
+    let d = &e.buffers.active.d
     let p = doc.first(d)
     let end = doc.last(d)
     if p == end { return }
@@ -134,152 +255,172 @@ fn copy(e: *Editor, cut: bool) {
     if cut { doc.erase(d, false) }
 }
 
+fn paste(e: *Editor) {
+    if ui.request_paste(&e.window) { e.paste_id = e.buffers.active.d.id }
+    else { e.notice = "Clipboard unavailable" }
+}
+
 pub fn suggestion(e: *Editor, index: i64) -> *u8 {
-    let names = ["save-buffer", "save-as", "open-file", "find", "undo", "redo", "select-all",
-                 "copy", "cut", "paste", "eval-region", "reload-config", "quit"]
-    let m = &e.host.active
     let prefix = mem.as_c_string(e.input)
-    var i = 0
-    var n = 0
-    while i < m.count + 13 {
-        var name: *u8 = null
-        if i < m.count {
-            if m.keys[i] == null { name = m.names[i] }
-        } else { name = names[i - m.count] }
-        if name != null && has_prefix(name, prefix) {
-            if n == index { return name }
-            n += 1
-        }
-        i += 1
+    if e.prompt == BUFFERS {
+        let choice = ws.choice(&e.buffers, prefix, index)
+        return if choice == null { null } else { ws.name(choice) }
     }
-    null
+    commands.suggestion(&e.host.active, e.buffers.active.terminal != null, prefix, index)
 }
 
 pub fn run(e: *Editor, name: *u8) {
-    let d = &e.d
-    let reload = equal(name, "reload-config") || equal(name, "eval-region")
+    let w = &e.buffers
+    let b = w.active
+    let d = &b.d
+    e.dirty = true
+    e.notice = null
+    if equal(name, "quit") { request_quit(e); return }
+    if equal(name, "kill-buffer") { kill_buffer(e); return }
+    e.confirm = 0
+    if equal(name, "open-file") { prompt(e, OPEN); return }
+    if equal(name, "new-buffer") { visit(e, null); return }
+    if equal(name, "switch-buffer") { prompt(e, BUFFERS); return }
+    if equal(name, "rename-buffer") { prompt(e, RENAME); return }
+    if equal(name, "save-all-buffers") { save_all(e); return }
+    if equal(name, "next-buffer") || equal(name, "previous-buffer") {
+        let delta = if equal(name, "next-buffer") { 1 } else { w.count - 1 }
+        select_buffer(e, w.items[(ws.index(w, b) + delta) % w.count])
+        return
+    }
+    if equal(name, "terminal") { toggle_terminal(e); return }
+    if equal(name, "new-terminal") { start_terminal(e, null); return }
+    if equal(name, "toggle-terminal-panel") { toggle_panel(e); return }
+    let config = equal(name, "reload-config")
+    if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
+    let reload = config || equal(name, "eval-region")
     if reload || script.has(&e.host.active, name) {
         if e.safe { e.notice = "Scripts disabled in safe mode" }
         else if e.host.busy { e.notice = "Script busy" }
-        else if !script.submit(&e.host, d, name, e.file.path, reload, equal(name, "eval-region")) {
+        else if !script.submit(&e.host, d, name, b.file.path, reload, equal(name, "eval-region")) {
             e.notice = "Script unavailable or region over 64 KiB"
         }
-    } else if equal(name, "quit") { request_quit(e) }
-    else if equal(name, "open-file") {
-        if d.state != d.saved { e.notice = "Save changes before opening a file" }
-        else { prompt(e, OPEN) }
     } else if equal(name, "save-as") { prompt(e, SAVE) }
     else if equal(name, "save-buffer") {
-        if e.file.path[0] == 0 { prompt(e, SAVE) }
-        else { save(e, e.file.path) }
+        if b.file.path[0] == 0 { prompt(e, SAVE) }
+        else { save(e, b.file.path) }
     } else if equal(name, "find") { prompt(e, FIND) }
-    else if equal(name, "undo") { doc.undo(d) }
-    else if equal(name, "redo") { doc.redo(d) }
-    else if equal(name, "select-all") { doc.move(d, 0, false); doc.move(d, d.size, true) }
     else if equal(name, "copy") { copy(e, false) }
-    else if equal(name, "cut") { copy(e, true) }
-    else if equal(name, "paste") { ui.request_paste(&e.window); }
-    else { e.notice = "Unknown command" }
+    else if equal(name, "paste") { paste(e) }
+    else {
+        b.follow = true
+        if equal(name, "undo") { doc.undo(d) }
+        else if equal(name, "redo") { doc.redo(d) }
+        else if equal(name, "select-all") { doc.move(d, 0, false); doc.move(d, d.size, true) }
+        else if equal(name, "cut") { copy(e, true) }
+        else { e.notice = "Unknown command" }
+    }
 }
 
 fn accept(e: *Editor) {
     let mode = e.prompt
-    e.prompt = 0
     let text = mem.as_c_string(e.input)
-    if mode == COMMAND {
-        let match_name = suggestion(e, e.menu)
-        if match_name != null { run(e, match_name) }
-        else { run(e, text) }
-    } else if mode == SAVE { save(e, text) }
+    let n = e.input.len
+    if mode == BUFFERS {
+        let choice = ws.choice(&e.buffers, text, e.menu)
+        if choice != null { select_buffer(e, choice) }
+        else { prompt(e, 0); e.notice = "No matching buffer" }
+        return
+    }
+    let command = if mode == COMMAND { suggestion(e, e.menu) } else { null }
+    prompt(e, 0)
+    if mode == COMMAND { run(e, if command != null { command } else { text }) }
+    else if mode == RENAME { e.notice = ws.rename(&e.buffers, text) }
+    else if mode == SAVE { save(e, text) }
     else if mode == FIND {
         mem.reset_arena(e.temp)
-        if !doc.find(&e.d, text, e.input.len, e.temp) { e.notice = "No match" }
-    }
-    else if mode == OPEN {
-        mem.reset_arena(e.temp)
-        if e.d.state != e.d.saved { e.notice = "Unsaved changes" }
-        else if !files.open(&e.file, text, &e.d, e.temp) { e.notice = "Cannot open file (regular UTF-8, up to 8 MiB)" }
-        else { e.left = 0; e.notice = if e.file.exists { "Opened" } else { "New file" } }
-    }
+        let b = e.buffers.active
+        if !doc.find(&b.d, text, n, e.temp) { e.notice = "No match" }
+        else { b.follow = true }
+    } else if mode == OPEN { visit(e, text); }
 }
 
 fn insert(e: *Editor, s: *u8, n: i64) {
     if n <= 0 { return }
-    e.follow = true
     e.dirty = true
     e.notice = null
-    e.confirm = false
+    e.confirm = 0
     if e.prompt != 0 {
         if n + e.input.len <= 4095 && doc.valid(s, n) {
             mem.append(e.input, s, n)
             e.menu = 0
         }
-    } else if !doc.insert(&e.d, s, n) { e.notice = "Expected UTF-8 text up to 8 MiB" }
+    } else {
+        let b = e.buffers.active
+        b.follow = true
+        if !doc.insert(&b.d, s, n) { e.notice = "Expected UTF-8 text up to 8 MiB" }
+    }
 }
 
-fn shortcut(e: *Editor, c: u8, mods: i64) -> *u8 {
-    var key: [6]u8 = ['C', '-', 'S', '-', c, 0]
-    if mods == ui.CTRL || mods == ui.ALT {
-        if mods == ui.ALT { key[0] = 'M' }
-        key[2] = c
-        key[3] = 0
-    } else if mods != (ui.CTRL | ui.SHIFT) { return null }
-    let bound = script.lookup(&e.host.active, &key[0])
-    if bound != null { return bound }
-    if mods == (ui.CTRL | ui.SHIFT) {
-        if c == 'z' { return "redo" }
-        if c == 's' { return "save-as" }
+fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
+    if code == 13 { accept(e); return }
+    if code == 8 {
+        e.input.len = tui.previous(e.input.data, e.input.len)
+        e.menu = 0
+        return
     }
-    if mods != ui.CTRL { return null }
-    if c == 's' { return "save-buffer" }
-    if c == 'o' { return "open-file" }
-    if c == 'q' { return "quit" }
-    if c == 'a' { return "select-all" }
-    if c == 'x' { return "cut" }
-    if c == 'c' { return "copy" }
-    if c == 'v' { return "paste" }
-    if c == 'f' { return "find" }
-    if c == 'z' { return "undo" }
-    if c == 'y' { return "redo" }
-    null
+    if mods == ui.CTRL && c == 'v' { paste(e); return }
+    if e.prompt == COMMAND || e.prompt == BUFFERS {
+        if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
+        if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
+        if code == 9 {
+            let name = suggestion(e, e.menu)
+            if name != null { e.input.len = 0; mem.append_string(e.input, name); e.menu = 0 }
+        }
+    }
 }
 
 pub fn key(e: *Editor, code: i64, mods: i64) {
     e.dirty = true
-    e.follow = true
     e.notice = null
-    let d = &e.d
+    let b = e.buffers.active
+    let d = &b.d
     let c = if code < 128 { ascii_lower(code as u8) } else { 0 as u8 }
-    if mods != ui.CTRL || c != 'q' { e.confirm = false }
-    if mods == ui.CTRL && c == 'g' { script.cancel(&e.host); prompt(e, 0); return }
-    if code == 27 { prompt(e, 0); d.mark = d.point; return }
-    if e.prompt != 0 {
-        if code == 13 { accept(e); return }
-        if code == 8 {
-            e.input.len = tui.previous(e.input.data, e.input.len)
-            e.menu = 0
+    if code == 27 && e.confirm != 0 { e.confirm = 0; return }
+    if e.prompt == 0 {
+        if (mods == ui.ALT && c == 'x') || (b.terminal == null && mods == ui.CTRL && c == 'p') {
+            prompt(e, COMMAND)
             return
         }
-        if mods == ui.CTRL && c == 'v' { ui.request_paste(&e.window); return }
-        if e.prompt == COMMAND {
-            if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
-            if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
-            if code == 9 {
-                let name = suggestion(e, e.menu)
-                if name != null { e.input.len = 0; mem.append_string(e.input, name); e.menu = 0 }
-                return
-            }
+        let name = commands.shortcut(&e.host.active, b.terminal != null, code, c, mods)
+        if name != null { run(e, name); return }
+    }
+    e.confirm = 0
+    if e.prompt == 0 && b.terminal != null {
+        if jterm.paste_key(code, mods) {
+            if !b.terminal.ended { paste(e) }
+            return
         }
+        if b.terminal.ended && code == 13 {
+            start_terminal(e, b.program)
+            if e.buffers.active != b { ws.replace_last(&e.buffers, b) }
+            return
+        }
+        terminal_event(e, ui.Stroke(code, mods))
+        return
+    }
+    if mods == ui.CTRL && c == 'g' { script.cancel(&e.host); prompt(e, 0); return }
+    if code == 27 {
+        if e.prompt == 0 { d.mark = d.point }
+        prompt(e, 0)
+        return
+    }
+    if e.prompt != 0 {
+        prompt_key(e, code, mods, c)
+        if code == 13 || code == 8 || code == 9 { return }
     } else {
-        if (mods == ui.ALT && c == 'x') || (mods == ui.CTRL && c == 'p') { prompt(e, COMMAND); return }
         if code == ui.F1 + 4 { run(e, "reload-config"); return }
         if mods == ui.CTRL && code == 13 { run(e, "eval-region"); return }
-        let name = shortcut(e, c, mods)
-        if name != null { run(e, name); return }
         if e.host.busy && e.host.reload && (mods & (ui.CTRL | ui.ALT)) != 0 && c >= 'a' && c <= 'z' {
             e.notice = "Loading commands. Try the shortcut again."
             return
         }
+        b.follow = true
         let extend = (mods & ui.SHIFT) != 0
         let ctrl = (mods & ui.CTRL) != 0
         if code == ui.LEFT {
@@ -295,7 +436,12 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             doc.vertical(d, if code == ui.PAGE_UP { -rows(e) } else { rows(e) }, extend)
             return
         }
-        if code == ui.HOME { doc.move(d, if ctrl { 0 } else { doc.start(d, d.point) }, extend); return }
+        if code == ui.HOME {
+            doc.move(d, if ctrl { 0 } else { doc.start(d, d.point) }, extend)
+            // The next motion can arrive before the next frame.
+            if ctrl { b.top = 0; b.line = 0; b.left = 0 }
+            return
+        }
         if code == ui.END { doc.move(d, if ctrl { d.size } else { doc.finish(d, d.point) }, extend); return }
         if code == 8 || code == ui.DELETE { doc.erase(d, code == 8); return }
         if code == 13 { insert(e, "\n", 1); return }
@@ -308,51 +454,150 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     }
 }
 
+fn header_click(e: *Editor, x: i64) {
+    let w = &e.buffers
+    let r = tabs.layout(w, e.window.width)
+    if x >= r.commands { prompt(e, COMMAND) }
+    else if x >= r.buffers { prompt(e, BUFFERS) }
+    else if x >= r.terminal {
+        run(e, if (ui.modifiers(&e.window) & ui.SHIFT) != 0 { "toggle-terminal-panel" } else { "terminal" })
+    }
+    else if x >= r.plus { run(e, "new-buffer") }
+    else if x >= r.left && x < r.left + r.count * r.width {
+        let i = (x - r.left) / r.width
+        let b = w.items[r.start + i]
+        if b == w.active && x >= r.left + (i+1)*r.width - 26 { run(e, "kill-buffer") }
+        else { select_buffer(e, b) }
+    } else { ui.begin_move(&e.window); }
+}
+
+fn click(e: *Editor, x: i64, y: i64) {
+    e.pointer_y = y
+    if e.prompt != 0 {
+        let row = (e.window.height - 43 - y) / 30
+        if (e.prompt == COMMAND || e.prompt == BUFFERS) && y < e.window.height - 42 &&
+           row >= 0 && row < 5 && e.window.height - 32 - (row+1)*30 > TOP &&
+           suggestion(e, e.menu + row) != null {
+            e.menu += row
+            accept(e)
+        } else { prompt(e, 0) }
+        return
+    }
+    if y < tabs.HEIGHT { header_click(e, x); return }
+    e.confirm = 0
+    e.notice = null
+    e.dirty = true
+    if y >= e.window.height - tabs.FOOTER { return }
+    if split(e) {
+        let cut = divider(e)
+        if y >= cut && y < cut + DIVIDER {
+            if x >= e.window.width - 72 { toggle_panel(e) }
+            else if x < 160 { select_buffer(e, visible(e, true)) }
+            else { e.resizing = true }
+            return
+        }
+        let target = visible(e, y > cut)
+        if target != e.buffers.active { select_buffer(e, target) }
+    }
+    if e.buffers.active.terminal != null {
+        e.terminal_drag = true
+        terminal_event(e, ui.Click(x, y))
+    } else {
+        e.dragging = true
+        mouse(e, x, y, (ui.modifiers(&e.window) & ui.SHIFT) != 0)
+    }
+}
+
+fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
+    if e.prompt != 0 { return }
+    let b = if split(e) { visible(e, e.pointer_y >= divider(e)) } else { e.buffers.active }
+    if b.terminal != null {
+        if !jterm.event(b.terminal, ev) { e.notice = "Terminal input failed" }
+        if b.terminal.dirty { e.dirty = true }
+        return
+    }
+    b.scroll += dy
+    let lines = b.scroll / 2560
+    if lines != 0 {
+        b.scroll = b.scroll % 2560
+        scroll(e, b, if lines > 20 { 20 } else if lines < -20 { -20 } else { lines })
+    }
+}
+
 pub fn event(e: *Editor, ev: ui.Event) {
+    let b = e.buffers.active
+    let term = b.terminal != null && e.prompt == 0
     match ev {
         ui.Stroke(code, mods) => { key(e, code, mods) }
         ui.Quit => { request_quit(e) }
-        ui.Redraw => { e.follow = true; e.dirty = true }
+        ui.Redraw => { resize_terminals(e); e.dirty = true }
         ui.Focus(active) => {
             e.focused = active
             e.dirty = true
-            if !active { e.dragging = false; e.pending.len = 0 }
+            if term { terminal_event(e, ev) }
+            if !active { e.resizing = false; e.dragging = false; e.terminal_drag = false; e.pending.len = 0 }
         }
-        ui.Commit(data, n) => { e.pending.len = 0; insert(e, data, n) }
+        ui.Commit(data, n) => {
+            e.pending.len = 0
+            if term { e.confirm = 0; e.notice = null; terminal_event(e, ev) }
+            else { insert(e, data, n) }
+        }
         ui.Preedit(data, n, begin, end) => {
+            if term { terminal_event(e, ev); return }
             e.pending.len = 0
             mem.append(e.pending, data, n)
             e.caret = begin
             e.anchor = end
             e.dirty = true
-            e.follow = true
+            if e.prompt == 0 { b.follow = true }
         }
-        ui.Clipboard(data, n) => { insert(e, data, n) }
-        ui.Click(x, y) => {
-            e.confirm = false
-            e.notice = null
-            if e.prompt != 0 { prompt(e, 0); e.dirty = true }
-            else if y < TOP - 8 && e.window.width >= 570 && x >= e.window.width - 175 {
-                prompt(e, COMMAND)
+        ui.Clipboard(data, n) => {
+            if e.paste_id != b.d.id { return }
+            e.paste_id = 0
+            if term { terminal_event(e, ev) }
+            else { insert(e, data, n) }
+        }
+        ui.Click(x, y) => { click(e, x, y) }
+        ui.MouseButton(_, down, _, y) => {
+            if down && split(e) && e.prompt == 0 && y >= terminal_area(e).y && y < e.window.height - tabs.FOOTER {
+                select_buffer(e, visible(e, true))
+            }
+            if e.buffers.active.terminal != null && e.prompt == 0 &&
+               (!down || (y >= terminal_area(e).y && y < e.window.height - tabs.FOOTER)) { terminal_event(e, ev) }
+        }
+        ui.Motion(x, y) => {
+            e.pointer_y = y
+            if e.resizing && split(e) {
+                e.panel_height = e.window.height - y + DIVIDER / 2
+                resize_terminals(e)
                 e.dirty = true
-            } else if y < TOP - 8 { ui.begin_move(&e.window); }
-            else if y < e.window.height - BOTTOM {
-                e.dragging = true
-                mouse(e, x, y, (ui.modifiers(&e.window) & ui.SHIFT) != 0)
-            }
+            } else if term && (e.terminal_drag || y >= terminal_area(e).y) { terminal_event(e, ev) }
+            else if e.dragging { mouse(e, x, y, true) }
         }
-        ui.Motion(x, y) => { if e.dragging { mouse(e, x, y, true) } }
-        ui.Release(x, y) => { if e.dragging { mouse(e, x, y, true); e.dragging = false } }
-        ui.Scroll(_, dy) => {
-            e.scroll += dy
-            let lines = e.scroll / 2560
-            if lines != 0 {
-                e.scroll = e.scroll % 2560
-                scroll(e, if lines > 20 { 20 } else if lines < -20 { -20 } else { lines })
-            }
+        ui.Release(x, y) => {
+            if e.resizing { e.resizing = false }
+            else if term && e.terminal_drag { terminal_event(e, ev); e.terminal_drag = false }
+            else if e.dragging { mouse(e, x, y, true); e.dragging = false }
         }
+        ui.Scroll(_, dy) => { wheel(e, ev, dy) }
         _ => {}
     }
+}
+
+pub fn poll_script(e: *Editor) -> *u8 {
+    let h = &e.host
+    let b = e.buffers.active
+    let result = script.poll(h, &b.d)
+    if result == null || h.argc == 0 { return result }
+    if e.prompt != 0 || e.confirm != 0 || !equal(h.path, b.file.path) {
+        return "Skipped outdated terminal request"
+    }
+    let panel = e.panel
+    if e.window.height >= MIN_SPLIT { e.panel = true }
+    start_terminal(e, &h.args[0])
+    if e.buffers.active == b { e.panel = panel; return e.notice }
+    if !panel && e.panel { resize_terminals(e) }
+    null
 }
 
 pub fn sample(e: *Editor) {
@@ -368,4 +613,41 @@ pub fn sample(e: *Editor) {
         e.invalid = load_acquire(&m.invalid)
         e.dirty = true
     }
+}
+
+// Poll hidden buffers too. Rotate the first watch so a continuous stream
+// on one PTY cannot prevent another terminal from accepting input.
+pub fn poll(e: *Editor, timeout: i64) -> ui.Event {
+    var fds = zeroed([WATCH_LIMIT]PollFd)
+    var watched = zeroed([SESSION_LIMIT]*ws.Buffer)
+    var count = 0
+    var wait = timeout
+    var i = 0
+    let w = &e.buffers
+    while i < w.count {
+        let b = w.items[(e.rotation + i) % w.count]
+        if ws.running(b) {
+            watched[count] = b
+            wait = jterm.watch(b.terminal, &fds[2 * count], wait)
+            count += 1
+        }
+        i += 1
+    }
+    let ev = ui.poll_with_fds(&e.window, wait, &fds[0], count * 2)
+    match ev {
+        ui.Wake(slot, _) => {
+            let b = watched[slot / 2]
+            service(e, b.terminal)
+            e.rotation = ws.index(w, b) + 1
+        }
+        ui.Timeout => {
+            i = 0
+            while i < count {
+                service(e, watched[i].terminal)
+                i += 1
+            }
+        }
+        _ => {}
+    }
+    ev
 }

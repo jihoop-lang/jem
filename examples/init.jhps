@@ -2,9 +2,20 @@
 // Ctrl+B wraps the selected text or the current line.
 command("bracket", text => "[" + text + "]")
 bind("C-b", "bracket")
-
-// Alt+X  greet
 command("greet", text => message("안녕하세요, " + text))
-
-// Rebind a built-in command.
 bind("C-l", "select-all")
+
+// These work in text and terminal buffers.
+bind("M-t", "toggle-terminal-panel")
+bind("M-n", "next-buffer")
+bind("M-s", "save-all-buffers")
+
+// Alt+R runs the saved Jihoop file in a new terminal.
+command("run-jihoop", fn(text) {
+    let path = context.path
+    if !path.ends_with(".jhp") { return message("Open a Jihoop file") }
+    if context.modified || !exists(path) { return message("Save the file first") }
+    let file = if path.starts_with("-") { "./" + path } else { path }
+    terminal(["jihoop", "run", "--offline", file])
+})
+bind("M-r", "run-jihoop")

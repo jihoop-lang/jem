@@ -4,3 +4,4 @@ package "jem" {
 }
 dep gui git "https://github.com/jihoop-lang/gui.git" branch "main"
 dep tui git "https://github.com/jihoop-lang/tui.git" branch "main"
+dep jterm git "https://github.com/jihoop-lang/jterm.git" branch "main"

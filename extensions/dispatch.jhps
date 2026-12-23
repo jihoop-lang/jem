@@ -5,18 +5,31 @@ for key, name in keymap.items() { announce("@key " + key + " " + name) }
 for name in commands { announce("@command " + name) }
 announce("@ready")
 while true {
-    let header = read_exact(3, 14)
+    let header = read_exact(3, 23)
     let name = decode(read_exact(3, header[0]))
     context.selected = header[1] == 1
     context.line = int_from_bytes(header[2:6], "little")
     context.path = decode(read_exact(3, int_from_bytes(header[6:10], "little")))
-    let text = decode(read_exact(3, int_from_bytes(header[10:], "little")))
+    let text = decode(read_exact(3, int_from_bytes(header[10:14], "little")))
+    context.buffer_id = int_from_bytes(header[14:22], "little")
+    context.modified = header[22] == 1
     try {
         let result = invoke(name, text)
-        let edit = type(result) == "str"
-        let paste = !edit && "insert" in result
-        let data = bytes(if edit { result } else if paste { result.insert } else { result.message })
-        let kind = if edit { b"E" } else if paste { b"I" } else { b"M" }
+        var kind = b"M"
+        var data = b""
+        if type(result) == "str" {
+            kind = b"E"
+            data = bytes(result)
+        } else if "terminal" in result {
+            let argv = result.terminal
+            assert(type(argv) == "list" && len(argv) > 0 && len(argv) <= 128 && argv[0] != "")
+            for arg in argv { assert(type(arg) == "str" && !("\0" in arg)) }
+            kind = b"T"
+            data = join([bytes(arg) for arg in argv], b"\0") + b"\0"
+        } else if "insert" in result {
+            kind = b"I"
+            data = bytes(result.insert)
+        } else { data = bytes(result.message) }
         assert(len(data) <= 65536)
         write_fd(4, kind + to_bytes(len(data), 4, "little") + data)
     } catch err {

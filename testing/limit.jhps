@@ -1,0 +1,30 @@
+import "@jway/automation.jhps" as way
+import "@termtests/terminal.jhps" { wait_file, line }
+import "window.jhps" { reaped }
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "--safe-mode"])
+    let w = way.window(d, "Jem", app)
+    for i in range(16) {
+        way.key(w, "Ctrl+Shift+t")
+        line(w, "echo $$ >pid-{i}")
+        wait_file("pid-{i}")
+    }
+    // A failed request preserves both the selected PTY and its input.
+    way.type_text(w, "echo $$")
+    way.key(w, "Ctrl+Shift+t")
+    line(w, " >same")
+    wait_file("same", read_text("pid-15"))
+    way.key(w, "Ctrl+Shift+w")
+    way.key(w, "Ctrl+Shift+w")
+    reaped("pid-15")
+    way.key(w, "Ctrl+Shift+t")
+    line(w, "echo $$ >new")
+    wait_file("new")
+    assert(read_text("new") != read_text("pid-14"))
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+    for i in range(15) { reaped("pid-{i}") }
+    reaped("new")
+})

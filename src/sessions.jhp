@@ -1,0 +1,92 @@
+// Included by editor.jhp. gui accepts 32 watches, two per live PTY.
+const WATCH_LIMIT = 32
+const SESSION_LIMIT = WATCH_LIMIT / 2
+
+fn terminal_area(e: *Editor) -> ui.Rect {
+    let top = if split(e) { divider(e) + DIVIDER } else { tabs.HEIGHT }
+    ui.rect(0, top, e.window.width, e.window.height - top - tabs.FOOTER)
+}
+
+fn terminal_event(e: *Editor, ev: ui.Event) {
+    let t = e.buffers.active.terminal
+    if !jterm.event(t, ev) {
+        e.notice = "Terminal input failed"
+        e.dirty = true
+    }
+    if t.dirty { e.dirty = true }
+}
+
+fn terminals(e: *Editor) -> i64 {
+    var n = 0
+    var i = 0
+    while i < e.buffers.count {
+        if ws.running(e.buffers.items[i]) { n += 1 }
+        i += 1
+    }
+    n
+}
+
+fn start_terminal(e: *Editor, program: **u8) {
+    if terminals(e) >= SESSION_LIMIT { e.notice = "All 16 terminal sessions are in use"; return }
+    let a = mem.arena()
+    let t = mem.alloc_one(jterm.Terminal, a)
+    var shell = env.get(e.entries, "JEM_SHELL")
+    if shell == null || shell[0] == 0 { shell = jterm.shell(e.entries) }
+    var defaults: [2]*u8 = [shell, null]
+    let args = if program == null { &defaults[0] } else { program }
+    let rc = jterm.open(t, &e.window, a, terminal_area(e), e.font, args, e.entries)
+    if rc != 0 {
+        mem.release(a)
+        e.notice = if rc == 127 && program == null { "Check JEM_SHELL or SHELL" }
+                   else if rc == 127 { "Terminal program not found" }
+                   else { "Cannot start terminal program or PTY" }
+        return
+    }
+    select_buffer(e, ws.attach(&e.buffers, a, t, program))
+}
+
+fn toggle_terminal(e: *Editor) {
+    let showing_terminal = e.buffers.active.terminal != null
+    let target = ws.recent(&e.buffers, !showing_terminal)
+    if target != null { select_buffer(e, target) }
+    else if showing_terminal { visit(e, null); }
+    else { start_terminal(e, null) }
+}
+
+fn toggle_panel(e: *Editor) {
+    let w = &e.buffers
+    if e.panel {
+        e.panel = false
+        if w.active.terminal != null { toggle_terminal(e) }
+    } else {
+        if e.window.height < MIN_SPLIT { e.notice = "Make the window taller to split"; return }
+        e.panel = true
+        if w.active.terminal == null {
+            toggle_terminal(e)
+            if w.active.terminal == null { e.panel = false; return }
+        } else if ws.recent(w, false) == null {
+            let terminal = w.active
+            visit(e, null)
+            select_buffer(e, terminal)
+        }
+    }
+    resize_terminals(e)
+}
+
+fn resize_terminals(e: *Editor) {
+    let text = visible(e, false)
+    if text != null { text.follow = true }
+    let area = terminal_area(e)
+    var i = 0
+    while i < e.buffers.count {
+        let t = e.buffers.items[i].terminal
+        if t != null && !jterm.resize(t, area) && e.confirm == 0 { e.notice = "Cannot resize terminal" }
+        i += 1
+    }
+}
+
+fn service(e: *Editor, t: *jterm.Terminal) {
+    if !jterm.pump(t) && e.confirm == 0 { e.notice = "Terminal I/O failed" }
+    let shell = visible(e, true)
+    if t.ended || (shell != null && t == shell.terminal && t.dirty) { e.dirty = true }
+}

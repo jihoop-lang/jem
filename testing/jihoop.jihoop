@@ -2,3 +2,5 @@ package "jem-tests" {
     entry "edit.jhps"
 }
 dep jway path "../../jway"
+dep termtests path "../../jterm/testing"
+dep displays path "../../gui/testing"

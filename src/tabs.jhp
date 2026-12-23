@@ -1,0 +1,57 @@
+// Shared geometry for drawing and hit testing. Reserve room for the
+// active buffer even when only a single tab fits beside the controls.
+import "workspace.jhp" as ws
+import std.arena as mem
+import std.bytes { length }
+import tui
+
+pub const HEIGHT = 46
+pub const FOOTER = 41
+
+pub struct Layout {
+    left: i64, width: i64, start: i64, count: i64
+    plus: i64, terminal: i64, buffers: i64, commands: i64
+}
+
+// Keep the number in names like "*terminal*<12>" visible. Paths need
+// their final directories and basename more than their common prefix.
+pub fn shorten(a: *mem.Arena, text: *u8, cells: i64, path: bool) -> *u8 {
+    if cells <= 0 { return "" }
+    let n = length(text)
+    let total = tui.width(text, n)
+    if total <= cells { return text }
+    let prefix = if path { 0 } else { (cells - 1) / 2 }
+    let skip = total - (cells - prefix - 1)
+    var left = 0
+    var width = 0
+    var pos = 0
+    while width < skip {
+        let g = tui.glyph(text + pos, n - pos)
+        pos += g.bytes
+        width += g.cells
+        if width <= prefix { left = pos }
+    }
+    let b = mem.buffer(a)
+    mem.append(b, text, left)
+    mem.append_string(b, "…")
+    mem.append_string(b, text + pos)
+    mem.as_c_string(b)
+}
+
+pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
+    var r = zeroed(Layout)
+    r.commands = if width >= 700 { width - 180 } else { width }
+    r.buffers = r.commands - (if width >= 520 { 116 } else { 62 })
+    r.terminal = r.buffers - 46
+    r.plus = r.terminal - 38
+    r.left = if width >= 600 { 104 } else { 50 }
+    let available = r.plus - 6 - r.left
+    r.count = available / 140
+    if r.count < 1 { r.count = 1 }
+    if r.count > w.count { r.count = w.count }
+    r.width = available / r.count
+    if r.width > 225 { r.width = 225 }
+    let active = ws.index(w, w.active)
+    if active >= r.count { r.start = active - r.count + 1 }
+    r
+}

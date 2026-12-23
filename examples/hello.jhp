@@ -1,0 +1,10 @@
+import std.io
+
+fn greet(name: *u8) {
+    io.print("안녕하세요, ")
+    io.println(name)
+}
+
+fn main() {
+    greet("Jem!")
+}

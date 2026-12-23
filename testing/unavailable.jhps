@@ -1,0 +1,13 @@
+import "@jway/automation.jhps" as way
+import "window.jhps" { toggle }
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "--safe-mode", "safe.txt"])
+    let w = way.window(d, "Jem", app)
+    way.type_text(w, "kept!")
+    toggle(w)
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0 && read_text("safe.txt") == "kept")
+})

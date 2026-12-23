@@ -16,6 +16,7 @@ struct Change {
 }
 
 pub struct Doc {
+    id: i64
     data: *u8, gap: i64, size: i64
     point: i64, mark: i64, row: i64, goal: i64
     version: i64, state: i64, saved: i64

@@ -1,3 +1,4 @@
+import "@termtests/terminal.jhps" { wait_for }
 import "@jway/automation.jhps" as way
 
 // The logo turns mint once the worker has installed the command table.
@@ -5,3 +6,10 @@ pub fn ready(w) {
     let offset = (20 * way.info(w).width + 23) * 4
     way.wait_pixels(w, img => img[offset:offset+4] == b"\xc0\xe1\x73\xff")
 }
+
+pub fn reaped(path) {
+    let pid = read_text(path).trim()
+    wait_for("shell {pid} to be reaped", fn() { !exists("/proc/{pid}") })
+}
+
+pub fn toggle(w) { way.key(w, "Ctrl+\x60") }

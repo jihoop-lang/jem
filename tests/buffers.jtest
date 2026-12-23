@@ -1,0 +1,100 @@
+group buffers "Independent text buffers and document lifetime" {
+    matrix "-O0" "-O3"
+    each { native "tests/buffers.jhp" "${source}" "${variant}" expect }
+    case state "Keep cursor, selection, viewport and undo history on the right buffer" "state"
+    case paths "Revisit paths without reloading and refuse a save into another new file" "paths"
+    case close "Protect hidden edits, cancel a close and keep a scratch buffer after the last close" "close"
+    case picker "Filter and cycle past the visible tabs and drop a paste after switching" "picker"
+    case save "Keep display names independent of file paths and stop saving on a conflict" "save"
+}
+
+group ime "Desktop IME across editor and terminal on private Xwayland" optional {
+    before {
+        use desktop
+        env "JEM_SHELL" "/bin/sh"
+        env "XDG_SESSION_TYPE" "x11"
+        env "XDG_RUNTIME_DIR" "${tmp}/run"
+        env "XDG_CACHE_HOME" "${tmp}/cache"
+        env "XDG_DATA_HOME" "${tmp}/data"
+        env "XDG_STATE_HOME" "${tmp}/state"
+        env "GSETTINGS_BACKEND" "memory"
+        env "DBUS_SYSTEM_BUS_ADDRESS" "unix:path=${tmp}/no-system-bus"
+        unset "XDG_CURRENT_DESKTOP"
+        unset "KDE_FULL_SESSION"
+        unset "ENV"
+        unset "BASH_ENV"
+        exec "mkdir" "-m" "700" "${tmp}/run"
+    }
+    each {
+        exec "dbus-run-session" "--" "${script}" "run" "--offline" "${root}/testing/ime.jhps" "--" "${source}" timeout 25
+        exec "cat" "from-pty" expect
+    }
+    case fcitx "Keep Fcitx 5 Hangul input when switching to a shell and back" "fcitx" stdout "한글\n"
+    case ibus "Keep IBus Hangul input when switching to a shell and back" "ibus" stdout "한글\n"
+}
+
+group workspace "Buffers and interactive PTYs on a private jway display" optional {
+    before {
+        use desktop
+        env "JEM_SHELL" "/bin/sh"
+        env "PS1" "$ "
+        env "HISTFILE" "/dev/null"
+        unset "ENV"
+        unset "BASH_ENV"
+    }
+    test files "Open multiple paths, switch by tab and search, protect hidden edits and save independently" {
+        exec "mkdir" "left" "right"
+        write "left/note.txt" "left"
+        write "right/note.txt" "right"
+        exec "${script}" "run" "--offline" "${root}/testing/buffers.jhps" timeout 20
+    }
+    test terminal "Run an interactive shell, commit Korean once, copy, paste, resize and interrupt" {
+        exec "${script}" "run" "--offline" "${root}/testing/terminal.jhps" "--" "${root}/out/terminal.bmp" timeout 20
+    }
+    test example "Evaluate init.jhps, run hello.jhp with Alt+R and copy its output from the exited PTY" {
+        exec "ln" "-s" "${jihoop}" "jihoop"
+        env "PATH" "${tmp}:${path}"
+        exec "${script}" "run" "--offline" "${root}/testing/example.jhps" "--" "${root}/examples" timeout 20
+    }
+    test panel "Run the edited program alongside its source, drag the divider and switch with a custom binding" {
+        exec "mkdir" "-p" "config/jem"
+        exec "cp" "${root}/examples/init.jhps" "config/jem/init.jhps"
+        exec "ln" "-s" "${jihoop}" "jihoop"
+        env "PATH" "${tmp}:${path}"
+        exec "cp" "${root}/examples/init.jhps" "init.jhps"
+        exec "cp" "${root}/examples/hello.jhp" "hello.jhp"
+        exec "${script}" "run" "--offline" "${root}/testing/panel.jhps" "--" "${root}/out/panel.bmp" timeout 20
+    }
+    test sessions "Keep two PTYs responsive while editing and reap the right shell on close or exit" {
+        exec "${script}" "run" "--offline" "${root}/testing/sessions.jhps" timeout 20
+    }
+    test limit "Preserve input on the sixteenth live shell, reuse a closed slot and reap all children" {
+        exec "${script}" "run" "--offline" "${root}/testing/limit.jhps" timeout 20
+    }
+    test program "Run and restart a Script-defined program with literal arguments and skip a late request" {
+        exec "mkdir" "-p" "config/jem"
+        write "config/jem/init.jhps" `
+            command("probe", text => terminal(["/bin/sh", "probe", context.path, text, "", "$HOME;*?"]))
+            bind("M-r", "probe")
+            command("late", fn(text) {
+                write_text("started", "ready")
+                while !exists("release") { sleep_ms(5) }
+                terminal(["touch", "unexpected"])
+            })
+            bind("M-d", "late")
+        `
+        write "probe" `
+            test "$#" -eq 4 || exit 1
+            stty size >>ran
+            printf '%s\n' "$@" >>ran
+            exit 29
+        `
+        write "한 글 $USER.jhp" "Abc 한글"
+        write "other" "Abc 한글"
+        exec "${script}" "run" "--offline" "${root}/testing/program.jhps" timeout 20
+    }
+    test unavailable "Keep the active file and its undo history if the configured shell cannot start" {
+        env "JEM_SHELL" "${tmp}/no-such-shell"
+        exec "${script}" "run" "--offline" "${root}/testing/unavailable.jhps" timeout 15
+    }
+}

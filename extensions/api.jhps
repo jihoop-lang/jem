@@ -1,5 +1,5 @@
 // The worker refreshes this snapshot before each command.
-let context = {"path":"", "line":1, "selected":false}
+let context = {"path":"", "buffer_id":0, "line":1, "selected":false, "modified":false}
 let commands = {}
 let keymap = {}
 
@@ -19,4 +19,5 @@ fn bind(key: str, name: str) {
 
 fn message(text: str) { {"message": text} }
 fn insert(text: str) { {"insert": text} }
+fn terminal(argv: list) { {"terminal": argv} }
 fn invoke(name: str, text: str) { commands[name](text) }

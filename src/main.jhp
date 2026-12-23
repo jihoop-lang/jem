@@ -1,6 +1,6 @@
 import gui as ui
 import "editor.jhp" as ed
-import "files.jhp" as files
+import "workspace.jhp" as ws
 import "view.jhp" as view
 import "script.jhp" as script
 import "stream.jhp" as stream
@@ -11,7 +11,7 @@ import std.io { put, println }
 import libjihoop.linux *
 
 fn usage() -> *u8 {
-    "Usage: jem [--safe-mode] [--lsp-stream FILE|-] [--] [FILE]\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nCtrl+Enter evaluate selection   F5 reload config\n--safe-mode disables Script. --lsp-stream reads framed JSON-RPC notifications.\n"
+    "Usage: jem [--safe-mode] [--lsp-stream FILE|-] [--] [FILE ...]\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text buffer   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\n--safe-mode disables Script. --lsp-stream reads framed JSON-RPC notifications.\n"
 }
 
 fn error(s: *u8) -> i64 { put(2, "jem: "); put(2, s); put(2, "\n"); 1 }
@@ -39,13 +39,15 @@ fn loop(e: *ed.Editor) -> i64 {
     var dismiss = 0
     while !e.quit {
         let now = os_millis()
-        let notice = script.poll(&e.host, &e.d)
+        let b = e.buffers.active
+        let version = b.d.version
+        let notice = ed.poll_script(e)
         if notice != null {
-            if !e.confirm { e.notice = notice; dismiss = 0 }
-            e.follow = true
+            if b.d.version != version { b.follow = true; e.confirm = 0 }
+            if e.confirm == 0 { e.notice = notice; dismiss = 0 }
             e.dirty = true
         }
-        if e.notice == null || e.confirm { dismiss = 0 }
+        if e.notice == null || e.confirm != 0 { dismiss = 0 }
         else if dismiss == 0 { dismiss = now + 3000 }
         else if now >= dismiss { e.notice = null; dismiss = 0; e.dirty = true }
         if e.watching && e.status == 0 && now >= sample {
@@ -61,7 +63,7 @@ fn loop(e: *ed.Editor) -> i64 {
         if e.host.busy && (wait < 0 || wait > 8) { wait = 8 }
         if e.watching && e.status == 0 && (wait < 0 || wait > sample - now) { wait = sample - now }
         if dismiss != 0 && (wait < 0 || wait > dismiss - now) { wait = dismiss - now }
-        let ev = ui.poll(&e.window, wait)
+        let ev = ed.poll(e, wait)
         match ev {
             ui.Failed => { return error("Display disconnected") }
             ui.Stroke(_, _) => { dismiss = 0; ed.event(e, ev) }
@@ -71,10 +73,20 @@ fn loop(e: *ed.Editor) -> i64 {
     0
 }
 
-fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, path: *u8, input: *u8) -> i64 {
-    if path != null && !files.open(&e.file, path, &e.d, e.temp) {
-        return error("Expected a regular UTF-8 file up to 8 MiB or a new path")
+fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, input: *u8) -> i64 {
+    e.entries = entries
+    if count == 0 { ed.visit(e, null); }
+    var i = 0
+    while i < count {
+        if !ed.visit(e, paths[i]) {
+            put(2, "jem: cannot open ")
+            put(2, paths[i])
+            put(2, "\n")
+            return error("Expected a regular UTF-8 file up to 8 MiB or a new path")
+        }
+        i += 1
     }
+    ed.select_buffer(e, e.buffers.items[0])
     let w = &e.window
     if !ui.open(w, "Jem", 980, 660, entries) { return error("Could not open Wayland or X11 with Vulkan") }
     if !ui.minimum(w, 360, 180) || !ui.enable_keyboard(w) || !view.fonts(e, entries) {
@@ -107,7 +119,9 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, path: *u8, input: *u8) -> i
 }
 
 fn main(argc: i64, argv: **u8) -> i64 {
-    var path: *u8 = null
+    let a = mem.arena()
+    let paths = mem.alloc_array(*u8, a, argc)
+    var count = 0
     var input: *u8 = null
     var safe = false
     var flags = true
@@ -119,20 +133,20 @@ fn main(argc: i64, argv: **u8) -> i64 {
         if flags && equal(arg, "--") { flags = false }
         else if flags && equal(arg, "--safe-mode") { safe = true }
         else if flags && equal(arg, "--lsp-stream") && i + 1 < argc && input == null { i += 1; input = argv[i] }
-        else if (flags && arg[0] == '-') || path != null { put(2, usage()); return 2 }
-        else { path = arg }
+        else if flags && arg[0] == '-' { put(2, usage()); return 2 }
+        else { paths[count] = arg; count += 1 }
         i += 1
     }
-    let a = mem.arena()
     let e = mem.alloc_one(ed.Editor, a)
     ed.init(e, a)
     e.safe = safe
-    let rc = open(e, a, argv + argc + 1, path, input)
+    let rc = open(e, a, argv + argc + 1, paths, count, input)
     if e.watching {
         stream.close(&e.monitor)
         if e.monitor.fd > 0 { os_close(e.monitor.fd) }
     }
     script.close(&e.host)
+    ws.close(&e.buffers)
     ui.close(&e.window)
     mem.release(e.temp)
     mem.release(a)

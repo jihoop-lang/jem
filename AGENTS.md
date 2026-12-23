@@ -110,9 +110,14 @@ When refreshing them, keep this section with the project.
 - Keep command definitions and key bindings in `extensions/` where practical.
   Preserve native editing in `--safe-mode`. Load only trusted user settings
   and explicitly evaluated code. Keep the previous keymap if a reload fails.
+- Give each buffer a stable ID and its own arena in `src/workspace.jhp`.
+  Revisit open paths without replacing unsaved edits. Keep tabs and
+  terminal panel layout in Jem and PTY, VT and cell handling in jterm.
+  Poll hidden sessions and close a session before freeing its arena.
 - In `src/script.jhp`, send bounded snapshots to the worker. Apply an edit
-  only if the document version, cursor and selection still match. Keep
-  script execution and pipe waits off the UI thread.
+  or start a terminal only if the active buffer ID, document version,
+  cursor and selection still match. Pass program arguments individually.
+  Keep script execution and pipe waits off the UI thread.
 - Keep LSP framing and JSON parsing in the background. Publish bounded
   results for the UI to sample. Avoid queuing a redraw per notification.
   Keep language-specific server integrations and highlighting for languages
@@ -127,6 +132,9 @@ From the workspace root, run `jbuild -C jem build` and inspect
 
 - Use `editor/unicode`, `editor/search`, `editor/history` and `editor/disk`
   for cluster boundaries, search, undo and file safety.
+- Use `buffers/state`, `buffers/paths`, `buffers/close`, `buffers/picker`
+  and `buffers/save` for buffer lifetime and file ownership. Use
+  `extensions/buffers` and `extensions/terminal` for worker replies.
 - Use `extensions/live` for stale edits and failed reloads and
   `extensions/limits` for cancellation and size limits.
 - Use `workers/fragments` and `workers/shutdown` for stream boundaries and
@@ -137,3 +145,8 @@ From the workspace root, run `jbuild -C jem build` and inspect
   cases cover IME input, clipboard and saving, syntax highlighting and live
   commands. Use `stress/responsive` to check typing, redraw and saving while
   both workers are busy. These cases need jway, Jihoop Script and Vulkan.
+- Use `workspace/files`, `workspace/terminal`, `workspace/panel` and
+  `workspace/example` for the visible workflows. Use `workspace/program`,
+  `workspace/sessions`, `workspace/limit` and `workspace/unavailable` for
+  argument passing, session lifetime and launch failures. The optional
+  `ime/fcitx` and `ime/ibus` checks use private Xwayland and D-Bus sessions.

@@ -1,0 +1,67 @@
+import "@jway/automation.jhps" as way
+import "@termtests/terminal.jhps" { wait_file, line }
+import "window.jhps" { ready, toggle }
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "editor.jhp"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.type_text(w, "let x = 1")
+    toggle(w)
+    line(w, 'test -t 0 && test -t 1 && echo "$TERM" >kind')
+    wait_file("kind", "xterm-256color\n")
+    way.type_text(w, "echo ")
+    way.text(w, preedit="하", first=3, last=3)
+    way.text(w, commit="한", preedit="그", first=3, last=3)
+    way.text(w, commit="글")
+    line(w, " >ime")
+    wait_file("ime", "한글\n")
+
+    // Cover the VT screen, colors and pointer offsets inside the editor.
+    line(w, "printf '\\033[2J\\033[H\\033[48;2;35;102;164mhello 한글\\033[0m\\n'")
+    let cell = (58 * 980 + 14) * 4
+    way.wait_pixels(w, img => img[cell:cell+4] == b"\xa4\x66\x23\xff")
+    way.screenshot(d, args[0])
+    way.drag(w, 16, 68, 105, 68)
+    way.key(w, "Ctrl+Shift+c")
+    way.sync(w)
+    assert(way.clipboard_get(d) == "hello 한글")
+    way.clipboard_set(d, "echo pasted >paste")
+    let before = way.info(w)
+    way.key(w, "Ctrl+Shift+v")
+    way.info(w, after=before.frame)
+    way.sync(w)
+    way.key(w, "Return")
+    wait_file("paste", "pasted\n")
+
+    // Built-in editing keys and Script bindings both reach a raw PTY.
+    line(w, "stty raw -echo; echo ready >raw; dd bs=1 count=9 of=keys 2>/dev/null; stty sane; echo done >cooked")
+    wait_file("raw")
+    // Cancelling a close must leave the terminal program untouched.
+    way.key(w, "Ctrl+Shift+w")
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+q")
+    way.key(w, "Escape")
+    for key in ["Ctrl+d", "Ctrl+u", "Ctrl+w", "Ctrl+g", "Ctrl+p", "Ctrl+o", "Ctrl+n", "Ctrl+c", "Escape"] {
+        way.key(w, key)
+    }
+    wait_file("cooked")
+    assert(read_bytes("keys") == b"\x04\x15\x17\x07\x10\x0f\x0e\x03\x1b")
+
+    way.resize(w, 780, 480)
+    line(w, "stty size >size")
+    wait_file("size", "16 75\n")
+    line(w, "trap 'echo resumed >resumed' INT; echo ready >waiting; read ignored")
+    wait_file("waiting")
+    way.key(w, "Ctrl+c")
+    wait_file("resumed", "resumed\n")
+    way.key(w, "Ctrl+d")
+    // A gray status dot marks a reaped shell. Keep its scrollback readable.
+    let dot = (23 * 780 + 260) * 4
+    way.wait_pixels(w, img => img[dot:dot+4] == b"\x9e\x82\x71\xff")
+    toggle(w)
+    way.type_text(w, "0")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0 && read_text("editor.jhp") == "let x = 10")
+}, width=980, height=660)

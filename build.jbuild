@@ -18,6 +18,14 @@ group editor "Buffer and file operations" {
 }
 
 group extensions "Jihoop Script integration" {
+    test terminal "Pass literal terminal arguments and reject stale, empty or excessive requests" {
+        env "JIHOOP_SCRIPT" "${script}"
+        exec "${jihoop}" "run" "tests/extensions.jhp" "--" "terminal" timeout 6
+    }
+    test buffers "Discard edits for a different buffer even when the cursor and version match" {
+        env "JIHOOP_SCRIPT" "${script}"
+        exec "${jihoop}" "run" "tests/extensions.jhp" "--" "buffers" timeout 6
+    }
     test limits "Round trip 64 KiB, interrupt a blocked callback and reload a clean VM" {
         env "JIHOOP_SCRIPT" "${script}"
         exec "${jihoop}" "run" "tests/extensions.jhp" "--" "limits" timeout 6
@@ -52,6 +60,8 @@ fixture desktop {
     unset "JEM_FONT"
     cwd "${tmp}"
 }
+
+include "tests/buffers.jtest"
 
 group display "Wayland interaction on a private jway display" optional {
     before {

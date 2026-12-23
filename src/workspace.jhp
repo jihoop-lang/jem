@@ -1,0 +1,258 @@
+// Buffers stay at stable addresses. Only the array of pointers grows.
+// Closing a buffer retires its text, history or PTY in one operation.
+import "buffer.jhp" as doc
+import "files.jhp" as files
+import jterm
+import tui
+import std.arena as mem
+import std.bytes *
+
+pub struct Buffer {
+    storage: *mem.Arena, title: *mem.Buffer, custom: bool, visited: i64
+    d: doc.Doc, file: files.File, terminal: *jterm.Terminal, program: **u8
+    top: i64, line: i64, left: i64, scroll: i64, follow: bool
+}
+
+pub struct Workspace {
+    arena: *mem.Arena, items: **Buffer, count: i64, capacity: i64
+    active: *Buffer, sequence: i64, visits: i64
+}
+
+pub fn modified(b: *Buffer) -> bool { b.d.state != b.d.saved }
+pub fn running(b: *Buffer) -> bool { b.terminal != null && !b.terminal.ended }
+pub fn name(b: *Buffer) -> *u8 { mem.as_c_string(b.title) }
+
+pub fn index(w: *Workspace, b: *Buffer) -> i64 {
+    var i = 0
+    while i < w.count && w.items[i] != b { i += 1 }
+    i
+}
+
+pub fn activate(w: *Workspace, b: *Buffer) {
+    w.visits += 1
+    b.visited = w.visits
+    w.active = b
+}
+
+pub fn recent(w: *Workspace, terminal: bool) -> *Buffer {
+    var found: *Buffer = null
+    var i = 0
+    while i < w.count {
+        let b = w.items[i]
+        if b != w.active && (b.terminal != null) == terminal && (found == null || b.visited > found.visited) {
+            found = b
+        }
+        i += 1
+    }
+    found
+}
+
+pub fn other(w: *Workspace) -> *Buffer {
+    let text = recent(w, false)
+    let term = recent(w, true)
+    if text == null || (term != null && term.visited > text.visited) { return term }
+    text
+}
+
+fn taken(w: *Workspace, b: *Buffer, title: *u8) -> bool {
+    var i = 0
+    while i < w.count {
+        let candidate = w.items[i]
+        if candidate != b && equal(title, name(candidate)) { return true }
+        i += 1
+    }
+    false
+}
+
+fn default_name(w: *Workspace, b: *Buffer) {
+    let base = if b.program != null { files.basename(b.program[0]) }
+               else if b.terminal != null { "*terminal*" } else if b.file.path[0] == 0 { "*scratch*" }
+               else { files.basename(b.file.path) }
+    let title = b.title
+    title.len = 0
+    if b.program != null { mem.push(title, '*') }
+    mem.append_string(title, base)
+    if b.program != null { mem.push(title, '*') }
+    let n = title.len
+    var suffix = 2
+    while taken(w, b, name(b)) {
+        title.len = n
+        mem.push(title, '<')
+        mem.append_int(title, suffix)
+        mem.push(title, '>')
+        suffix += 1
+    }
+}
+
+// A display name never changes the file path or the shell's directory.
+pub fn rename(w: *Workspace, title: *u8) -> *u8 {
+    let b = w.active
+    let n = length(title)
+    if n == 0 { b.custom = false; default_name(w, b); return null }
+    var i = 0
+    while i < n {
+        let g = tui.glyph(title + i, n - i)
+        if !g.safe { return "Choose a printable buffer name" }
+        i += g.bytes
+    }
+    if taken(w, b, title) { return "Buffer name already in use" }
+    b.title.len = 0
+    mem.append_string(b.title, title)
+    b.custom = true
+    null
+}
+
+fn add(w: *Workspace, b: *Buffer) -> *Buffer {
+    w.sequence += 1
+    b.d.id = w.sequence
+    b.title = mem.buffer(b.storage)
+    default_name(w, b)
+    mem.reserve_array(*Buffer, w.arena, &w.items, w.count, &w.capacity, w.count + 1)
+    w.items[w.count] = b
+    w.count += 1
+    b
+}
+
+pub fn attach(w: *Workspace, a: *mem.Arena, t: *jterm.Terminal, args: **u8) -> *Buffer {
+    let b = mem.alloc_one(Buffer, a)
+    b.storage = a
+    b.file.path = ""
+    b.terminal = t
+    // A restart must still work after the Script worker reuses its reply.
+    if args != null {
+        var count = 0
+        while args[count] != null { count += 1 }
+        b.program = mem.alloc_array(*u8, a, count + 1)
+        var i = 0
+        while i < count {
+            b.program[i] = mem.substring(a, args[i], length(args[i]))
+            i += 1
+        }
+    }
+    add(w, b)
+}
+
+fn lookup(w: *Workspace, path: *u8, temp: *mem.Arena) -> *Buffer {
+    var i = 0
+    while i < w.count {
+        let b = w.items[i]
+        if b.file.path[0] != 0 && files.same_path(b.file.path, path, temp) { return b }
+        i += 1
+    }
+    null
+}
+
+// A null path always requests a fresh scratch buffer. Reopening an
+// existing path must never reload over unsaved changes.
+pub fn visit(w: *Workspace, path: *u8, temp: *mem.Arena) -> *Buffer {
+    if path != null {
+        let existing = lookup(w, path, temp)
+        if existing != null { return existing }
+    }
+    let a = mem.arena()
+    let b = mem.alloc_one(Buffer, a)
+    b.storage = a
+    b.follow = true
+    doc.init(&b.d, a)
+    files.init(&b.file, a)
+    if path != null && !files.open(&b.file, path, &b.d, temp) {
+        mem.release(a)
+        return null
+    }
+    add(w, b)
+}
+
+pub fn save(w: *Workspace, b: *Buffer, path: *u8, temp: *mem.Arena) -> *u8 {
+    if b.terminal != null { return "Cannot save a terminal" }
+    if path == b.file.path { return files.save(&b.file, path, &b.d, temp) }
+    let existing = lookup(w, path, temp)
+    if existing != null && existing != b { return "Path open in another buffer" }
+    let target = if existing == b { b.file.path } else { path }
+    let error = files.save(&b.file, target, &b.d, temp)
+    if error == null && existing == null && !b.custom { default_name(w, b) }
+    error
+}
+
+fn contains(s: *u8, query: *u8) -> bool {
+    if query[0] == 0 { return true }
+    var i = 0
+    while s[i] != 0 {
+        var j = 0
+        while query[j] != 0 && ascii_lower(s[i+j]) == ascii_lower(query[j]) { j += 1 }
+        if query[j] == 0 { return true }
+        i += 1
+    }
+    false
+}
+
+fn matches(b: *Buffer, query: *u8) -> bool {
+    contains(name(b), query) || contains(b.file.path, query)
+}
+
+// Prefer an exact name or the previous buffer. Keep the remaining
+// matches in tab order, with the current buffer last.
+pub fn choice(w: *Workspace, query: *u8, at: i64) -> *Buffer {
+    var first = other(w)
+    var i = 0
+    while query[0] != 0 && i < w.count {
+        if equal(name(w.items[i]), query) { first = w.items[i]; break }
+        i += 1
+    }
+    var n = 0
+    if first != null && matches(first, query) {
+        if at == 0 { return first }
+        n += 1
+    }
+    i = 0
+    while i < w.count {
+        let b = w.items[i]
+        if b != first && b != w.active && matches(b, query) {
+            if n == at { return b }
+            n += 1
+        }
+        i += 1
+    }
+    if n == at && w.active != null && w.active != first && matches(w.active, query) { return w.active }
+    null
+}
+
+fn release(b: *Buffer) {
+    if b.terminal != null { jterm.close(b.terminal) }
+    mem.release(b.storage)
+}
+
+pub fn remove(w: *Workspace, b: *Buffer) {
+    var i = index(w, b)
+    if i == w.count { return }
+    if b == w.active { w.active = null }
+    w.count -= 1
+    while i < w.count {
+        w.items[i] = w.items[i + 1]
+        i += 1
+    }
+    w.items[w.count] = null
+    release(b)
+}
+
+// Restart and last-buffer replacement append successfully before
+// retiring the old buffer. Preserve tab order and terminal names.
+pub fn replace_last(w: *Workspace, old: *Buffer) {
+    let next = w.active
+    w.items[index(w, old)] = next
+    w.count -= 1
+    w.items[w.count] = null
+    if next.terminal != null {
+        next.title.len = 0
+        mem.append_string(next.title, name(old))
+        next.custom = old.custom
+    } else { default_name(w, next) }
+    release(old)
+}
+
+pub fn close(w: *Workspace) {
+    while w.count > 0 {
+        w.count -= 1
+        release(w.items[w.count])
+    }
+    w.active = null
+}

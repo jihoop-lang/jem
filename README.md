@@ -2,12 +2,12 @@
 
 [한국어](README.ko.md) · [Try an extension](examples/init.jhps) · [Test plan](build.jbuild)
 
-Jem is a single-buffer Linux editor written in Jihoop. It uses gui for
-Wayland, X11, Vulkan, clipboard and desktop IME input. Jihoop Script
-commands can change the editor while it runs. A native worker can consume
-a stream of language server notifications alongside those commands.
+Jem is a Linux editor written in Jihoop. Keep files, scratch buffers and
+interactive terminals in one window. Change commands and key bindings
+with Jihoop Script while you work. The editor uses gui for Wayland, X11,
+Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
-![Editing the live extension example in Jem](examples/jem.png)
+![Two files and a terminal running hello.jhp in Jem](examples/terminal.png)
 
 ## Run
 
@@ -15,30 +15,88 @@ From the Jihoop Project workspace with the sibling builds available, run
 
 ```sh
 export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out:$PWD/jihoop/out:$PATH"
+(cd jem && jihoop fetch --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jbuild -C jem build
-jem/out/jem jem/examples/init.jhps
+jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 ```
 
+In [init.jhps](examples/init.jhps), press **Ctrl+A** then **Ctrl+Enter**.
+When the J turns mint, press **Ctrl+Tab** to visit [hello.jhp](examples/hello.jhp).
+Press **Alt+R** to run it in a panel below the source. This binding comes
+from the example. **Alt+T** hides the panel and **F5** drops the temporary
+configuration.
+
 Use Jihoop 0.14.0, Jihoop Script v0.1.0, Linux x86-64 or AArch64, glibc
-2.34+, libxkbcommon, Vulkan 1.1 and a Wayland or X11 session. The first
-build fetches the locked gui and tui commits. To use local histories,
-run `jihoop fetch --local gui ../gui --local tui ../tui` inside Jem first.
+2.34+, libxkbcommon, Vulkan 1.1 and a Wayland or X11 session. The fetch
+command above uses the locked commits from the sibling Git repositories.
+With published dependencies the first build can fetch them directly.
 Set `JIHOOP_SCRIPT` to override the Script executable. Development builds
 link the VM selected by jbuild next to the binary. Otherwise Jem uses PATH.
 Script needs `read_fd` and `@std/io.jhps` from the v0.1.0 release. Set
 `JEM_FONT` to a monospaced TrueType font. Nanum Gothic ships with gui.
 
-Press **Ctrl+A**, then **Ctrl+Enter** in the example. When the J turns
-mint, select a word and press **Ctrl+B** to enclose it in brackets.
-**Ctrl+Z** undoes the edit. Start without a filename for a scratch buffer.
-Use `jem/out/jem --safe-mode FILE` to disable all scripts.
+## Buffers
+
+`jem [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
+`--` before a filename starting with a dash. Starting without files opens
+`*scratch*`. Safe mode disables Script and keeps native buffers and terminals
+available. Each text buffer remembers its edits, cursor, selection, scroll
+position and undo/redo history. Reopening a path returns to that buffer.
+
+| Keys or control | Action | Alt+X command |
+| --- | --- | --- |
+| Ctrl+N or + | New scratch buffer | `new-buffer` |
+| Ctrl+O | Visit a file or a new path | `open-file` |
+| Ctrl+Tab / Ctrl+Shift+Tab | Cycle through all buffers | `next-buffer` / `previous-buffer` |
+| Alt+B or Buffers | Filter by name or path | `switch-buffer` |
+| Ctrl+W in text, Ctrl+Shift+W anywhere or × | Close the active buffer | `kill-buffer` |
+| Ctrl+Q | Quit the editor | `quit` |
+
+Click a tab or use **Alt+B**. Type part of a name or directory, use ↑/↓
+and press Enter or click a result. Tab completes the name. Enter with an
+empty query returns to the previous buffer. Duplicate names get a suffix
+like `<2>`. Use **Alt+X** → `rename-buffer` to label a file or terminal.
+Submit an empty name to restore the default. Renaming leaves the path alone.
+
+A gold dot marks unsaved text. `save-all-buffers` saves modified files,
+skips scratch buffers without paths and stops at the first conflict.
+Closing a modified buffer or a live session requires a second close.
+Quitting checks all buffers, including hidden ones. Escape cancels a warning.
+Closing the final buffer leaves a fresh scratch buffer.
+
+## Built-in terminal
+
+| Keys or control | Action | Alt+X command |
+| --- | --- | --- |
+| Ctrl+&#96; or >_ | Switch between the last editor and terminal, starting one if needed | `terminal` |
+| Ctrl+Shift+&#96; or Shift-click >_ | Show or hide the terminal below the editor | `toggle-terminal-panel` |
+| Ctrl+Shift+T | Start another independent shell | `new-terminal` |
+
+The &#96; key is the backtick. Click either pane or press Ctrl+&#96; to
+move focus. Drag the divider to resize. **Hide** keeps the session running.
+Short windows temporarily show only the focused buffer. A mint dot means
+the program is running. A gray dot means it exited. You can still read
+and copy the output. Press **Enter** to restart the same program in its tab.
+
+The shell inherits Jem's working directory. Set `JEM_SHELL` to a single
+executable name or path. It defaults to `$SHELL`, then `/bin/sh`. Up to 16
+sessions can run at once. Each uses a Linux PTY with `TERM=xterm-256color`
+and keeps processing output in the background.
+
+* Use Ctrl+Shift+C/V to copy and paste, Shift+PageUp/PageDown or the wheel
+  to scroll, and Ctrl+Plus/Minus/0 to zoom or reset. Hold Shift to select
+  text in a program that tracks the mouse. Pasting line breaks can run commands.
+* Alt+X, Alt+B, buffer cycling, the terminal shortcuts, Ctrl+Shift+W and
+  Ctrl+Q work in a terminal. Text editing bindings stay in the editor, so
+  Ctrl+C, Ctrl+D, Ctrl+W, Ctrl+P, Ctrl+G and Escape reach the program.
+  To override a terminal key, bind it to a workspace command in the tables
+  above, `rename-buffer`, `save-all-buffers` or `reload-config`.
 
 ## Editing
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open or create a path, save, save to a new path |
-| Ctrl+Q | Quit. Repeat to discard unsaved edits |
+| Ctrl+S, Ctrl+Shift+S | Save the current file, save to a new path |
 | Alt+X, Ctrl+P or click Commands | Find a command by prefix. Use arrows, Tab and Enter |
 | Ctrl+F | Find the next exact match, wrapping once |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
@@ -65,6 +123,8 @@ batch after 32,768 changes or 16 MiB of change data.
 
 ## Write commands
 
+![Editing the live extension example in Jem](examples/jem.png)
+
 Save trusted Script in `$XDG_CONFIG_HOME/jem/init.jhps` (default
 `~/.config/jem/init.jhps`). Press F5 to load it. Configuration and
 explicit evaluation execute with your user permissions. Jem never looks
@@ -75,13 +135,22 @@ command("shout", text => invoke("uppercase", text) + "!")
 command("line-number", text => insert(str(context.line)))
 command("location", text => message(context.path))
 bind("C-b", "shout")
+bind("M-t", "toggle-terminal-panel")
+bind("M-s", "save-all-buffers")
+command("build", text => terminal(["jihoop", "build", "--offline"]))
+bind("M-r", "build")
 ```
 
 A callback receives the selected text or current line without its LF.
 Return a string to replace that range, `insert(text)` to insert at the
 cursor or replace the selection, or `message(text)` to display a notice.
-`context` contains the path, one-based cursor line and a `selected`
-boolean. Use `invoke(name, text)` to compose Script commands. Bind a
+`terminal(argv)` runs a program in a new terminal, opening a panel when
+space permits. Pass the executable and its arguments as up to 128 separate
+strings without NUL. No shell expansion occurs. Only run trusted commands.
+
+`context` contains `path`, the one-based cursor `line`, `selected` and
+`modified` flags and a unique `buffer_id` that survives a rename or Save As.
+Use `invoke(name, text)` to compose Script commands. Bind a
 native or Script name to C-letter, C-S-letter or M-letter using lowercase
 ASCII letters. M-x, C-p and C-g are reserved. See [defaults](extensions/defaults.jhps).
 
@@ -111,14 +180,14 @@ Invalid framing, headers above 4 KiB and bodies above 8 MiB stop the
 reader. Nesting is bounded at 64 levels. The projection expects literal
 method and field names.
 
-- The UI thread owns the gui window, gap buffer, cursor and undo history.
+- The UI thread owns the window, per-buffer editing state and PTY watches.
 - A native reader frames and parses the stream. It publishes atomic
   counters sampled at most ten times per second. No per-message UI queue
   grows during a burst.
 - An independent native worker talks to a persistent Script process over
   pipes. Source goes through an anonymous file on stdin. Each command
-  receives a bounded snapshot. Jem discards a late edit if the document
-  version, cursor or selection changed. Parsing failures and slow commands
+  receives a bounded snapshot. Jem discards a late edit or terminal request
+  if the active buffer, version, cursor or selection changed. Parsing failures and slow commands
   cannot block keyboard dispatch. The Script compiler can terminate on
   malformed input, so process isolation also protects unsaved text.
 
@@ -132,3 +201,12 @@ for 25,001 frames and a single 50,000-diagnostic payload. The optional
 the sibling jway checkout, Script and Vulkan. They drive a private
 Wayland display, check saved bytes and verify the caret position while
 a callback waits and a producer streams notifications.
+
+Use `jbuild test buffers extensions/buffers extensions/terminal` for buffer
+lifetime and Script responses. The optional `workspace` group uses the
+sibling jterm test helpers and a private jway display. Try
+`jbuild test workspace/files workspace/panel workspace/example workspace/program` for the
+example and `jbuild test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`
+for PTY input, concurrent output, shutdown and shell errors. The optional
+`ime/fcitx` and `ime/ibus` cases also need Xwayland, D-Bus and the matching
+client library and Hangul engine.

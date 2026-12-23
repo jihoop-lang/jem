@@ -61,13 +61,56 @@ fn limits(h: *script.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
     0
 }
 
+fn buffers(h: *script.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
+    let source = "command(\"id\", text => if context.modified { \"modified\" } else { str(context.buffer_id) })"
+    doc.load(d, source, length(source))
+    if !script.submit(h, d, "", "", true, true) || !equal(wait(h, d), "Script ready") { return 1 }
+    var other = zeroed(doc.Doc)
+    doc.init(&other, a)
+    d.id = 4294967310
+    other.id = 22
+    doc.load(d, "left", 4)
+    doc.load(&other, "other", 5)
+    doc.load(&other, "same", 4)
+    if d.version != other.version || !script.submit(h, d, "id", "", false, false) { return 2 }
+    if !equal(wait(h, &other), "Skipped outdated edit") || !equal_bytes(other.data, "same", 4) { return 3 }
+    if !script.submit(h, d, "id", "", false, false) || !equal(wait(h, d), "Applied command") { return 4 }
+    if d.size != 10 || !equal_bytes(d.data, "4294967310", 10) { return 5 }
+    if !script.submit(h, d, "id", "", false, false) || !equal(wait(h, d), "Applied command") { return 6 }
+    if d.size != 8 || !equal_bytes(d.data, "modified", 8) { return 7 }
+    0
+}
+
+fn terminal(h: *script.Host, d: *doc.Doc) -> i64 {
+    let source = "command(\"argv\", text => terminal([\"program\", context.path, \"\", text]))\ncommand(\"bad\", text => terminal([text]))\ncommand(\"many\", text => terminal([\"x\" for i in range(129)]))"
+    doc.load(d, source, length(source))
+    doc.move(d, d.size, true)
+    if !script.submit(h, d, "", "", true, true) || !equal(wait(h, d), "Script ready") { return 1 }
+    doc.load(d, "$HOME", 5)
+    if !script.submit(h, d, "argv", "한 글.jhp", false, false) ||
+       !equal(wait(h, d), "Terminal requested") || h.argc != 4 || h.args[4] != null { return 2 }
+    if !equal(h.args[0], "program") || !equal(h.args[1], "한 글.jhp") ||
+       !equal(h.args[2], "") || !equal(h.args[3], "$HOME") || d.size != 5 { return 3 }
+    if !script.submit(h, d, "argv", "a", false, false) { return 4 }
+    doc.move(d, 1, false)
+    if !equal(wait(h, d), "Skipped outdated terminal request") || h.argc != 0 { return 5 }
+    doc.load(d, "", 0)
+    if !script.submit(h, d, "bad", "", false, false) || !equal(wait(h, d), "Script command failed") || h.argc != 0 { return 6 }
+    if !script.submit(h, d, "many", "", false, false) || !equal(wait(h, d), "Script command failed") || h.argc != 0 { return 7 }
+    if !script.submit(h, d, "argv", "", false, false) || !equal(wait(h, d), "Terminal requested") ||
+       h.argc != 4 || !equal(h.args[3], "") { return 8 }
+    0
+}
+
 fn main(argc: i64, argv: **u8) -> i64 {
     let a = mem.arena()
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     var h = zeroed(script.Host)
     script.init(&h, a, argv + argc + 1, "extensions", null)
-    let rc = if argc > 1 { limits(&h, &d, a) } else { check(&h, &d) }
+    let rc = if argc < 2 { check(&h, &d) } else if equal(argv[1], "buffers") { buffers(&h, &d, a) }
+             else if equal(argv[1], "terminal") { terminal(&h, &d) }
+             else { limits(&h, &d, a) }
     script.close(&h)
     mem.release(a)
     rc

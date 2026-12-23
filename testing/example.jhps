@@ -1,0 +1,24 @@
+import "@jway/automation.jhps" as way
+import "window.jhps" { ready }
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), args[0] + "/init.jhps", args[0] + "/hello.jhp"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+a")
+    way.key(w, "Ctrl+Return")
+    way.key(w, "Ctrl+Tab")
+    let tab = (44 * 980 + 350) * 4
+    way.wait_pixels(w, img => img[tab:tab+4] == b"\xc0\xe1\x73\xff")
+    ready(w)
+    way.key(w, "Alt+r")
+    let dot = (23 * 980 + 441) * 4
+    way.wait_pixels(w, img => img[dot:dot+4] == b"\x9e\x82\x71\xff")
+    way.drag(w, 16, 417, 215, 417)
+    way.key(w, "Ctrl+Shift+c")
+    way.sync(w)
+    assert(way.clipboard_get(d) == "안녕하세요, Jem!")
+    way.key(w, "Alt+t")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+})

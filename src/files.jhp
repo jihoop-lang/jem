@@ -10,6 +10,26 @@ pub struct File {
     path: *u8, original: *u8, size: i64, exists: bool
 }
 
+fn leaf(path: *u8) -> i64 {
+    var i = length(path)
+    while i > 0 && path[i - 1] != '/' { i -= 1 }
+    i
+}
+
+pub fn basename(path: *u8) -> *u8 { path + leaf(path) }
+
+// Compare the directory entries, including paths that don't exist yet.
+// The kernel resolves parent aliases such as "." and symbolic links.
+pub fn same_path(left: *u8, right: *u8, a: *mem.Arena) -> bool {
+    if equal(left, right) { return true }
+    let l = leaf(left)
+    let r = leaf(right)
+    if !equal(left + l, right + r) { return false }
+    let x = os_file_info(if l == 0 { "." } else { mem.substring(a, left, l) }, true)
+    let y = os_file_info(if r == 0 { "." } else { mem.substring(a, right, r) }, true)
+    x.status == 0 && y.status == 0 && x.device == y.device && x.inode == y.inode
+}
+
 pub fn init(f: *File, a: *mem.Arena) {
     f.path = mem.alloc(a, 4096)
     f.original = mem.alloc(a, doc.LIMIT)
@@ -24,7 +44,7 @@ fn remember(f: *File, path: *u8, d: *doc.Doc, exists: bool) {
 }
 
 pub fn open(f: *File, path: *u8, d: *doc.Doc, a: *mem.Arena) -> bool {
-    if path[0] == 0 || length(path) > 4095 { return false }
+    if path[0] == 0 || length(path) > 4095 || basename(path)[0] == 0 { return false }
     let info = os_file_info(path, false)
     if info.status == -2 {
         doc.load(d, null, 0)

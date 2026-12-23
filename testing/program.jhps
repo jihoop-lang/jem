@@ -1,0 +1,41 @@
+import "@jway/automation.jhps" as way
+import "@termtests/terminal.jhps" { wait_file }
+import "window.jhps" { ready, toggle }
+
+way.session(fn(d) {
+    let path = "한 글 $USER.jhp"
+    let app = way.launch(d, [env("JEM"), path, "other"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Alt+d")
+    wait_file("started")
+    let badge = (20 * 980 + 23) * 4
+    way.wait_pixels(w, img => img[badge:badge+4] == b"\x85\xce\xff\xff")
+    way.key(w, "Ctrl+Tab")
+    way.sync(w)
+    write_text("release", "ok")
+    ready(w)
+    way.key(w, "Ctrl+Shift+Tab")
+    way.key(w, "Alt+r")
+    let expected = "8 95\n{path}\nAbc 한글\n\n$HOME;*?\n"
+    wait_file("ran", expected)
+    let dot = (23 * 980 + 441) * 4
+    way.wait_pixels(w, img => img[dot:dot+4] == b"\x9e\x82\x71\xff")
+
+    // Overwrite the Script reply before restarting the original program.
+    toggle(w)
+    way.key(w, "Ctrl+u")
+    let deadline = monotonic_ns() + 2000000000
+    while read_text(path) != "ABC 한글" {
+        assert(monotonic_ns() < deadline)
+        way.key(w, "Ctrl+s")
+        way.sync(w)
+    }
+    toggle(w)
+    way.key(w, "Return")
+    wait_file("ran", expected + expected)
+    way.wait_pixels(w, img => img[dot:dot+4] == b"\x9e\x82\x71\xff")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+    assert(!exists("unexpected") && read_text("other") == "Abc 한글")
+})

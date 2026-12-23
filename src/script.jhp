@@ -19,8 +19,9 @@ pub struct Host {
     entries: **u8, root: *u8, runtime: *u8, config: *u8, active: Map, child: Child
     task: thread.Thread, busy: bool, cancel: i64, deadline: i64
     reload: bool, candidate: Map, name: *u8, input: *u8, size: i64
-    version: i64, point: i64, mark: i64, start: i64, end: i64
-    path: *u8, line: i64, result: *u8, edit: bool, notice: *u8
+    buffer_id: i64, version: i64, point: i64, mark: i64, start: i64, end: i64
+    path: *u8, line: i64, modified: bool, result: *u8, edit: bool, notice: *u8
+    argc: i64, args: [129]*u8
 }
 
 pub fn init(h: *Host, a: *mem.Arena, entries: **u8, root: *u8, config: *u8) {
@@ -137,9 +138,31 @@ fn registration(m: *Map, line: *u8) -> bool {
     true
 }
 
+// The reply holds a bounded sequence of NUL-terminated UTF-8 arguments.
+// Preserve empty arguments, spaces and shell metacharacters verbatim.
+fn program(h: *Host, data: *u8, n: i64) -> bool {
+    if n < 2 || data[0] == 0 || data[n-1] != 0 { return false }
+    copy_bytes(h.result, data, n)
+    var i = 0
+    var count = 0
+    while i < n {
+        if count == 128 { return false }
+        let arg = h.result + i
+        let size = length(arg)
+        if !doc.valid(arg, size) { return false }
+        h.args[count] = arg
+        count += 1
+        i += size + 1
+    }
+    h.args[count] = null
+    h.argc = count
+    true
+}
+
 fn response(h: *Host, data: *u8, count: i64) -> bool {
     let n = count - 5
     if data[0] == 'X' { h.notice = "Script command failed"; return true }
+    if data[0] == 'T' { return program(h, data + 5, n) }
     if data[0] != 'E' && data[0] != 'I' && data[0] != 'M' { return false }
     h.edit = data[0] != 'M'
     if data[0] == 'I' && h.point == h.mark { h.start = h.point; h.end = h.point }
@@ -227,6 +250,9 @@ fn worker(h: *Host) {
         field(b, h.line)
         field(b, length(h.path))
         field(b, h.size)
+        field(b, h.buffer_id)
+        field(b, h.buffer_id >> 32)
+        mem.push(b, if h.modified { 1 } else { 0 })
         mem.append_string(b, h.name)
         mem.append_string(b, h.path)
         mem.append(b, h.input, h.size)
@@ -258,9 +284,12 @@ pub fn submit(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region:
     h.point = d.point
     h.mark = d.mark
     h.version = d.version
+    h.buffer_id = d.id
+    h.modified = d.state != d.saved
     h.reload = reload
     h.cancel = 0
     h.edit = false
+    h.argc = 0
     h.notice = null
     h.deadline = os_millis() + 3000
     h.busy = thread.spawn(Host, &h.task, h, worker) > 0
@@ -285,8 +314,12 @@ pub fn poll(h: *Host, d: *doc.Doc) -> *u8 {
         h.candidate = zeroed(Map)
         return "Script ready"
     }
-    if !h.edit { return h.result }
-    if d.version != h.version || d.point != h.point || d.mark != h.mark { return "Skipped outdated edit" }
+    if !h.edit && h.argc == 0 { return h.result }
+    if d.id != h.buffer_id || d.version != h.version || d.point != h.point || d.mark != h.mark || h.cancel != 0 {
+        if h.argc != 0 { h.argc = 0; return "Skipped outdated terminal request" }
+        return "Skipped outdated edit"
+    }
+    if h.argc > 0 { return "Terminal requested" }
     if !doc.replace(d, h.start, h.end, h.result, length(h.result)) { return "Edit exceeds buffer limit" }
     "Applied command"
 }
