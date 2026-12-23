@@ -1,6 +1,6 @@
 import "@jway/automation.jhps" as way
 import "@termtests/terminal.jhps" { wait_file, line }
-import "window.jhps" { ready, toggle }
+import "window.jhps" { ready, toggle, compose_hangul }
 
 way.session(fn(d) {
     let app = way.launch(d, [env("JEM"), "editor.jhp"])
@@ -11,9 +11,7 @@ way.session(fn(d) {
     line(w, 'test -t 0 && test -t 1 && echo "$TERM" >kind')
     wait_file("kind", "xterm-256color\n")
     way.type_text(w, "echo ")
-    way.text(w, preedit="하", first=3, last=3)
-    way.text(w, commit="한", preedit="그", first=3, last=3)
-    way.text(w, commit="글")
+    compose_hangul(w)
     line(w, " >ime")
     wait_file("ime", "한글\n")
 

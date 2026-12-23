@@ -150,7 +150,7 @@ fn reset_input(e: *Editor, mode: i64) {
 fn prompt(e: *Editor, mode: i64) {
     if e.buffers.active.terminal != null && (mode == 0) != (e.prompt == 0) {
         terminal_event(e, ui.Focus(e.focused && mode == 0))
-        ui.enable_text_input(&e.window, e.entries, if mode == 0 { ui.TerminalText } else { ui.PlainText })
+        ui.enable_text_input(&e.window, if mode == 0 { ui.TerminalText } else { ui.PlainText })
     }
     reset_input(e, mode)
 }
@@ -164,7 +164,7 @@ pub fn select_buffer(e: *Editor, b: *ws.Buffer) {
     ws.activate(&e.buffers, b)
     if b.terminal != null { terminal_event(e, ui.Focus(e.focused)) }
     if terminal != (b.terminal != null) {
-        ui.enable_text_input(&e.window, e.entries, if b.terminal == null { ui.PlainText } else { ui.TerminalText })
+        ui.enable_text_input(&e.window, if b.terminal == null { ui.PlainText } else { ui.TerminalText })
     }
 }
 

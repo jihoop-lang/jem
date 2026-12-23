@@ -88,11 +88,11 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
     }
     ed.select_buffer(e, e.buffers.items[0])
     let w = &e.window
-    if !ui.open(w, "Jem", 980, 660, entries) { return error("Could not open Wayland or X11 with Vulkan") }
+    if !ui.open(w, "Jem", 980, 660, entries) { return error("Could not open a Wayland window with Vulkan") }
     if !ui.minimum(w, 360, 180) || !ui.enable_keyboard(w) || !view.fonts(e, entries) {
         return error("Check fonts and libxkbcommon")
     }
-    ui.enable_text_input(w, entries, ui.PlainText)
+    ui.enable_text_input(w, ui.PlainText)
     if !e.safe {
         let root = bin_dir(a)
         if root == null { return error("Cannot locate extensions") }

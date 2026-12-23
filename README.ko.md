@@ -4,7 +4,7 @@
 
 Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 여러 파일과
 메모용 버퍼, 대화형 터미널을 오가며 작업할 수 있습니다. 실행 중에도
-Jihoop Script로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland, X11,
+Jihoop Script로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
 Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당합니다.
 
 ![Jem에서 두 파일을 열고 아래 터미널에서 hello.jhp를 실행한 화면](examples/terminal.png)
@@ -27,7 +27,7 @@ jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 **F5**로 임시 설정을 해제할 수 있습니다.
 
 Jihoop 0.14.0, Jihoop Script 0.1.0, 리눅스 x86-64 또는 AArch64, glibc
-2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 또는 X11 세션이 필요합니다.
+2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 세션이 필요합니다.
 위의 fetch 명령은 잠금 파일에 지정된 커밋을 이웃한 Git 저장소에서 가져옵니다.
 커밋이 원격에 공개되어 있으면 첫 빌드에서 직접 받을 수도 있습니다.
 `JIHOOP_SCRIPT`로 Script 실행 파일을 지정할 수 있습니다.
@@ -205,5 +205,5 @@ Script 응답을 검사합니다. 선택 검사 `workspace`는 이웃한 jterm�
 `jbuild test workspace/files workspace/panel workspace/example workspace/program`으로,
 PTY 입력, 동시 출력, 종료와 셸 오류는
 `jbuild test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`로
-확인하세요. `ime/fcitx`와 `ime/ibus`는 Xwayland, D-Bus와 각 입력기의
-클라이언트 라이브러리 및 한글 엔진도 필요합니다.
+확인하세요. `jbuild test workspace/composition`은 편집기, 셸, 버퍼 선택 창을
+오갈 때 한글이 한 번씩만 입력되고 조합 중이던 글자는 남지 않는지 확인합니다.

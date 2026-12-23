@@ -13,3 +13,9 @@ pub fn reaped(path) {
 }
 
 pub fn toggle(w) { way.key(w, "Ctrl+\x60") }
+
+pub fn compose_hangul(w) {
+    way.text(w, preedit="하", first=3, last=3)
+    way.text(w, commit="한", preedit="그", first=3, last=3)
+    way.text(w, commit="글")
+}

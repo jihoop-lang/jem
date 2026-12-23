@@ -148,5 +148,6 @@ From the workspace root, run `jbuild -C jem build` and inspect
 - Use `workspace/files`, `workspace/terminal`, `workspace/panel` and
   `workspace/example` for the visible workflows. Use `workspace/program`,
   `workspace/sessions`, `workspace/limit` and `workspace/unavailable` for
-  argument passing, session lifetime and launch failures. The optional
-  `ime/fcitx` and `ime/ibus` checks use private Xwayland and D-Bus sessions.
+  argument passing, session lifetime and launch failures. Use
+  `workspace/composition` for Wayland text input across the editor,
+  terminal and buffer picker on the same private jway display.

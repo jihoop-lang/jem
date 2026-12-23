@@ -3,4 +3,3 @@ package "jem-tests" {
 }
 dep jway path "../../jway"
 dep termtests path "../../jterm/testing"
-dep displays path "../../gui/testing"

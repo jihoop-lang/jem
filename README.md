@@ -4,7 +4,7 @@
 
 Jem is a Linux editor written in Jihoop. Keep files, scratch buffers and
 interactive terminals in one window. Change commands and key bindings
-with Jihoop Script while you work. The editor uses gui for Wayland, X11,
+with Jihoop Script while you work. The editor uses gui for Wayland,
 Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
 ![Two files and a terminal running hello.jhp in Jem](examples/terminal.png)
@@ -27,7 +27,7 @@ from the example. **Alt+T** hides the panel and **F5** drops the temporary
 configuration.
 
 Use Jihoop 0.14.0, Jihoop Script v0.1.0, Linux x86-64 or AArch64, glibc
-2.34+, libxkbcommon, Vulkan 1.1 and a Wayland or X11 session. The fetch
+2.34+, libxkbcommon, Vulkan 1.1 and a Wayland session. The fetch
 command above uses the locked commits from the sibling Git repositories.
 With published dependencies the first build can fetch them directly.
 Set `JIHOOP_SCRIPT` to override the Script executable. Development builds
@@ -207,6 +207,7 @@ lifetime and Script responses. The optional `workspace` group uses the
 sibling jterm test helpers and a private jway display. Try
 `jbuild test workspace/files workspace/panel workspace/example workspace/program` for the
 example and `jbuild test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`
-for PTY input, concurrent output, shutdown and shell errors. The optional
-`ime/fcitx` and `ime/ibus` cases also need Xwayland, D-Bus and the matching
-client library and Hangul engine.
+for PTY input, concurrent output, shutdown and shell errors.
+`jbuild test workspace/composition` checks that switching between the editor,
+a shell and the buffer picker commits Hangul once and discards unfinished
+composition.

@@ -8,31 +8,6 @@ group buffers "Independent text buffers and document lifetime" {
     case save "Keep display names independent of file paths and stop saving on a conflict" "save"
 }
 
-group ime "Desktop IME across editor and terminal on private Xwayland" optional {
-    before {
-        use desktop
-        env "JEM_SHELL" "/bin/sh"
-        env "XDG_SESSION_TYPE" "x11"
-        env "XDG_RUNTIME_DIR" "${tmp}/run"
-        env "XDG_CACHE_HOME" "${tmp}/cache"
-        env "XDG_DATA_HOME" "${tmp}/data"
-        env "XDG_STATE_HOME" "${tmp}/state"
-        env "GSETTINGS_BACKEND" "memory"
-        env "DBUS_SYSTEM_BUS_ADDRESS" "unix:path=${tmp}/no-system-bus"
-        unset "XDG_CURRENT_DESKTOP"
-        unset "KDE_FULL_SESSION"
-        unset "ENV"
-        unset "BASH_ENV"
-        exec "mkdir" "-m" "700" "${tmp}/run"
-    }
-    each {
-        exec "dbus-run-session" "--" "${script}" "run" "--offline" "${root}/testing/ime.jhps" "--" "${source}" timeout 25
-        exec "cat" "from-pty" expect
-    }
-    case fcitx "Keep Fcitx 5 Hangul input when switching to a shell and back" "fcitx" stdout "한글\n"
-    case ibus "Keep IBus Hangul input when switching to a shell and back" "ibus" stdout "한글\n"
-}
-
 group workspace "Buffers and interactive PTYs on a private jway display" optional {
     before {
         use desktop
@@ -50,6 +25,11 @@ group workspace "Buffers and interactive PTYs on a private jway display" optiona
     }
     test terminal "Run an interactive shell, commit Korean once, copy, paste, resize and interrupt" {
         exec "${script}" "run" "--offline" "${root}/testing/terminal.jhps" "--" "${root}/out/terminal.bmp" timeout 20
+    }
+    test composition "Commit Hangul once across the editor, a shell and the buffer picker" {
+        exec "${script}" "run" "--offline" "${root}/testing/composition.jhps" timeout 20
+        exec "cat" "from-pty" stdout "한글\n"
+        exec "cat" "edit" stdout "한글\n한글\n"
     }
     test example "Evaluate init.jhps, run hello.jhp with Alt+R and copy its output from the exited PTY" {
         exec "ln" "-s" "${jihoop}" "jihoop"
