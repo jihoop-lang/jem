@@ -1,0 +1,140 @@
+import gui as ui
+import "editor.jhp" as ed
+import "files.jhp" as files
+import "view.jhp" as view
+import "script.jhp" as script
+import "stream.jhp" as stream
+import std.arena as mem
+import std.bytes { equal }
+import std.env
+import std.io { put, println }
+import libjihoop.linux *
+
+fn usage() -> *u8 {
+    "Usage: jem [--safe-mode] [--lsp-stream FILE|-] [--] [FILE]\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nCtrl+Enter evaluate selection   F5 reload config\n--safe-mode disables Script. --lsp-stream reads framed JSON-RPC notifications.\n"
+}
+
+fn error(s: *u8) -> i64 { put(2, "jem: "); put(2, s); put(2, "\n"); 1 }
+
+fn config(a: *mem.Arena, entries: **u8) -> *u8 {
+    let root = env.get(entries, "XDG_CONFIG_HOME")
+    if root != null && root[0] == '/' { return mem.join(a, root, "/jem/init.jhps") }
+    let home = env.get(entries, "HOME")
+    if home == null || home[0] != '/' { return null }
+    mem.join(a, home, "/.config/jem/init.jhps")
+}
+
+fn bin_dir(a: *mem.Arena) -> *u8 {
+    let path = mem.alloc(a, 4097)
+    var n = os_readlink("/proc/self/exe", path, 4096)
+    if n <= 0 || n >= 4096 { return null }
+    while n > 0 && path[n - 1] != '/' { n -= 1 }
+    path[n] = 0
+    path
+}
+
+fn loop(e: *ed.Editor) -> i64 {
+    var frame = 0
+    var sample = 0
+    var dismiss = 0
+    while !e.quit {
+        let now = os_millis()
+        let notice = script.poll(&e.host, &e.d)
+        if notice != null {
+            if !e.confirm { e.notice = notice; dismiss = 0 }
+            e.follow = true
+            e.dirty = true
+        }
+        if e.notice == null || e.confirm { dismiss = 0 }
+        else if dismiss == 0 { dismiss = now + 3000 }
+        else if now >= dismiss { e.notice = null; dismiss = 0; e.dirty = true }
+        if e.watching && e.status == 0 && now >= sample {
+            ed.sample(e)
+            sample = now + 100
+        }
+        if e.dirty && now >= frame {
+            if !view.draw(e) { return error("Drawing failed") }
+            frame = now + 12
+            e.dirty = false
+        }
+        var wait = if e.dirty { frame - now } else { -1 }
+        if e.host.busy && (wait < 0 || wait > 8) { wait = 8 }
+        if e.watching && e.status == 0 && (wait < 0 || wait > sample - now) { wait = sample - now }
+        if dismiss != 0 && (wait < 0 || wait > dismiss - now) { wait = dismiss - now }
+        let ev = ui.poll(&e.window, wait)
+        match ev {
+            ui.Failed => { return error("Display disconnected") }
+            ui.Stroke(_, _) => { dismiss = 0; ed.event(e, ev) }
+            _ => { ed.event(e, ev) }
+        }
+    }
+    0
+}
+
+fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, path: *u8, input: *u8) -> i64 {
+    if path != null && !files.open(&e.file, path, &e.d, e.temp) {
+        return error("Expected a regular UTF-8 file up to 8 MiB or a new path")
+    }
+    let w = &e.window
+    if !ui.open(w, "Jem", 980, 660, entries) { return error("Could not open Wayland or X11 with Vulkan") }
+    if !ui.minimum(w, 360, 180) || !ui.enable_keyboard(w) || !view.fonts(e, entries) {
+        return error("Check fonts and libxkbcommon")
+    }
+    ui.enable_text_input(w, entries, ui.PlainText)
+    if !e.safe {
+        let root = bin_dir(a)
+        if root == null { return error("Cannot locate extensions") }
+        script.init(&e.host, a, entries, mem.join(a, root, "../extensions"), config(a, entries))
+        let local = mem.join(a, root, "jihoop-script")
+        let info = os_file_info(local, true)
+        if info.status == 0 && info.kind == OS_REGULAR { e.host.runtime = local }
+        ed.run(e, "reload-config")
+    }
+    if input != null {
+        var fd = 0
+        if !equal(input, "-") {
+            let info = os_file_info(input, true)
+            if info.status != 0 || info.kind != OS_REGULAR { return error("Expected an LSP capture file or -") }
+            fd = os_open(input)
+        }
+        if fd < 0 || !stream.start(&e.monitor, fd) {
+            if fd > 0 { os_close(fd) }
+            return error("Cannot start LSP reader")
+        }
+        e.watching = true
+    }
+    loop(e)
+}
+
+fn main(argc: i64, argv: **u8) -> i64 {
+    var path: *u8 = null
+    var input: *u8 = null
+    var safe = false
+    var flags = true
+    var i = 1
+    while i < argc {
+        let arg = argv[i]
+        if flags && equal(arg, "--help") { put(1, usage()); return 0 }
+        if flags && equal(arg, "--version") { println("jem 0.1.0"); return 0 }
+        if flags && equal(arg, "--") { flags = false }
+        else if flags && equal(arg, "--safe-mode") { safe = true }
+        else if flags && equal(arg, "--lsp-stream") && i + 1 < argc && input == null { i += 1; input = argv[i] }
+        else if (flags && arg[0] == '-') || path != null { put(2, usage()); return 2 }
+        else { path = arg }
+        i += 1
+    }
+    let a = mem.arena()
+    let e = mem.alloc_one(ed.Editor, a)
+    ed.init(e, a)
+    e.safe = safe
+    let rc = open(e, a, argv + argc + 1, path, input)
+    if e.watching {
+        stream.close(&e.monitor)
+        if e.monitor.fd > 0 { os_close(e.monitor.fd) }
+    }
+    script.close(&e.host)
+    ui.close(&e.window)
+    mem.release(e.temp)
+    mem.release(a)
+    rc
+}

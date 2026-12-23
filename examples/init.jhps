@@ -1,0 +1,10 @@
+// Select this buffer and press Ctrl+Enter to try these commands.
+// Ctrl+B wraps the selected text or the current line.
+command("bracket", text => "[" + text + "]")
+bind("C-b", "bracket")
+
+// Alt+X  greet
+command("greet", text => message("안녕하세요, " + text))
+
+// Rebind a built-in command.
+bind("C-l", "select-all")

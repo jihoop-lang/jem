@@ -1,0 +1,74 @@
+import "../src/buffer.jhp" as doc
+import "../src/script.jhp" as script
+import std.arena as mem
+import std.bytes *
+import libjihoop.linux *
+
+fn wait(h: *script.Host, d: *doc.Doc) -> *u8 {
+    while true {
+        let notice = script.poll(h, d)
+        if notice != null { return notice }
+        os_poll(null, 0, 1)
+    }
+    ""
+}
+
+fn check(h: *script.Host, d: *doc.Doc) -> i64 {
+    let source = "command(\"test\", text => text + \"!\")"
+    doc.insert(d, source, length(source))
+    if !script.submit(h, d, "", "app.jhp", true, true) || !equal(wait(h, d), "Script ready") { return 1 }
+    if !script.has(&h.active, "test") || script.lookup(&h.active, "C-d") == null { return 2 }
+    doc.load(d, "한", 3)
+    if !script.submit(h, d, "test", "app.jhp", false, false) || !equal(wait(h, d), "Applied command") { return 3 }
+    if d.size != 4 || !equal_bytes(d.data, "한!", 4) { return 4 }
+    if !script.submit(h, d, "duplicate-line", "app.jhp", false, false) { return 5 }
+    doc.insert(d, "a", 1)
+    if !equal(wait(h, d), "Skipped outdated edit") || d.size != 5 { return 6 }
+    doc.load(d, "let =", 5)
+    if !script.submit(h, d, "", "app.jhp", true, true) || equal(wait(h, d), "Script ready") { return 7 }
+    if !script.submit(h, d, "uppercase", "app.jhp", false, false) || !equal(wait(h, d), "Applied command") { return 8 }
+    if !equal_bytes(d.data, "LET =", 5) { return 9 }
+    0
+}
+
+fn limits(h: *script.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
+    let source = "command(\"pause\", text => sleep_ms(20000))\ncommand(\"place\", text => insert(context.path))"
+    doc.insert(d, source, length(source))
+    doc.move(d, 0, true)
+    if !script.submit(h, d, "", "", true, true) || !equal(wait(h, d), "Script ready") { return 1 }
+    doc.load(d, "[]", 2)
+    doc.move(d, 1, false)
+    if !script.submit(h, d, "place", "app.jhp", false, false) || !equal(wait(h, d), "Applied command") { return 2 }
+    if d.size != 9 || !equal_bytes(d.data, "[app.jhp]", 9) { return 3 }
+    if !script.submit(h, d, "comment", "app.jhp", false, false) || !equal(wait(h, d), "Applied command") { return 4 }
+    if !equal_bytes(d.data, "// [app.jhp]", 12) { return 5 }
+    let data = mem.alloc(a, 65537)
+    var i = 0
+    while i < 65537 { data[i] = 'a'; i += 1 }
+    doc.load(d, data, 65537)
+    if script.submit(h, d, "uppercase", "", false, false) { return 6 }
+    doc.move(d, 65536, true)
+    if !script.submit(h, d, "uppercase", "", false, false) || !equal(wait(h, d), "Applied command") { return 7 }
+    if d.size != 65537 || d.data[65535] != 'A' || d.data[65536] != 'a' { return 8 }
+    doc.load(d, "ok", 2)
+    if !script.submit(h, d, "pause", "", false, false) { return 9 }
+    if script.submit(h, d, "pause", "", false, false) { return 10 }
+    os_poll(null, 0, 30)
+    script.cancel(h)
+    if !has_prefix(wait(h, d), "Script cancelled") || h.active.count != 0 { return 11 }
+    if !script.submit(h, d, "", "", true, false) || !equal(wait(h, d), "Script ready") { return 12 }
+    if script.has(&h.active, "pause") || !script.has(&h.active, "uppercase") || d.size != 2 { return 13 }
+    0
+}
+
+fn main(argc: i64, argv: **u8) -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    var h = zeroed(script.Host)
+    script.init(&h, a, argv + argc + 1, "extensions", null)
+    let rc = if argc > 1 { limits(&h, &d, a) } else { check(&h, &d) }
+    script.close(&h)
+    mem.release(a)
+    rc
+}

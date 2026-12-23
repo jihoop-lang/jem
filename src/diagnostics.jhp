@@ -1,0 +1,141 @@
+// A bounded, allocation-free projection of a JSON-RPC notification.
+// Ignore nested "method" and "diagnostics" keys in arbitrary payloads.
+import std.bytes { ascii_digit, ascii_lower, equal_bytes, length }
+import "buffer.jhp" as doc
+
+struct Reader {
+    data: *u8, pos: i64, size: i64
+    publish: bool, count: i64
+}
+
+fn peek(r: *Reader) -> u8 {
+    if r.pos >= r.size { return 0 }
+    r.data[r.pos]
+}
+
+fn take(r: *Reader, c: u8) -> bool {
+    if peek(r) != c { return false }
+    r.pos += 1
+    true
+}
+
+fn space(r: *Reader) {
+    while take(r, 32) || take(r, 9) || take(r, 10) || take(r, 13) {}
+}
+
+fn literal(r: *Reader, s: *u8) -> bool {
+    let n = length(s)
+    if n > r.size - r.pos || !equal_bytes(r.data + r.pos, s, n) { return false }
+    r.pos += n
+    true
+}
+
+fn string(r: *Reader) -> bool {
+    if !take(r, '"') { return false }
+    while !take(r, '"') {
+        if peek(r) < 32 { return false }
+        if take(r, '\\') {
+            if take(r, 'u') {
+                var i = 0
+                while i < 4 {
+                    let c = ascii_lower(peek(r))
+                    if !ascii_digit(c) && (c < 'a' || c > 'f') { return false }
+                    r.pos += 1
+                    i += 1
+                }
+                continue
+            }
+            let c = peek(r)
+            if c != '"' && c != '\\' && c != '/' && c != 'b' && c != 'f' &&
+               c != 'n' && c != 'r' && c != 't' { return false }
+        }
+        r.pos += 1
+    }
+    true
+}
+
+fn digits(r: *Reader) -> bool {
+    let p = r.pos
+    while ascii_digit(peek(r)) { r.pos += 1 }
+    r.pos > p
+}
+
+fn number(r: *Reader) -> bool {
+    take(r, '-')
+    if !take(r, '0') && !digits(r) { return false }
+    if take(r, '.') && !digits(r) { return false }
+    if take(r, 'e') || take(r, 'E') {
+        if !take(r, '+') { take(r, '-'); }
+        return digits(r)
+    }
+    true
+}
+
+const ROOT = 1
+const PARAMS = 2
+const LIST = 3
+const METHOD = 4
+
+fn matches(r: *Reader, begin: i64, s: *u8) -> bool {
+    let n = r.pos - begin - 2
+    n == length(s) && equal_bytes(r.data + (begin + 1), s, n)
+}
+
+fn value(r: *Reader, depth: i64, field: i64) -> bool {
+    if depth > 64 { return false }
+    space(r)
+    if take(r, '{') {
+        space(r)
+        if take(r, '}') { return true }
+        while true {
+            let key = r.pos
+            if !string(r) { return false }
+            var child = 0
+            if field == ROOT && matches(r, key, "method") { child = METHOD }
+            if field == ROOT && matches(r, key, "params") { child = PARAMS }
+            if field == PARAMS && matches(r, key, "diagnostics") { child = LIST }
+            space(r)
+            if !take(r, ':') || !value(r, depth + 1, child) { return false }
+            space(r)
+            if take(r, '}') { return true }
+            if !take(r, ',') { return false }
+            space(r)
+        }
+    }
+    if take(r, '[') {
+        space(r)
+        var n = 0
+        if !take(r, ']') {
+            while true {
+                if !value(r, depth + 1, 0) { return false }
+                n += 1
+                space(r)
+                if take(r, ']') { break }
+                if !take(r, ',') { return false }
+            }
+        }
+        if field == LIST { r.count = n }
+        return true
+    }
+    if peek(r) == '"' {
+        let begin = r.pos
+        if !string(r) { return false }
+        if field == METHOD { r.publish = matches(r, begin, "textDocument/publishDiagnostics") }
+        return true
+    }
+    literal(r, "null") || literal(r, "true") || literal(r, "false") || number(r)
+}
+
+// -2 malformed, -1 unrelated, otherwise the latest diagnostic count.
+pub fn count(s: *u8, n: i64) -> i64 {
+    if !doc.valid(s, n) { return -2 }
+    var r = zeroed(Reader)
+    r.data = s
+    r.size = n
+    r.count = -1
+    space(&r)
+    if peek(&r) != '{' || !value(&r, 0, ROOT) { return -2 }
+    space(&r)
+    if r.pos != n { return -2 }
+    if r.publish { r.count } else { -1 }
+}

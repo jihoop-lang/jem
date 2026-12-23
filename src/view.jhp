@@ -1,0 +1,248 @@
+import gui as ui
+import tui
+import std.bytes *
+import std.arena as mem
+import std.env
+import "editor.jhp" *
+import "buffer.jhp" as doc
+
+const BG = 0x10141e
+const BAR = 0x181e2b
+const RULE = 0x293144
+const TEXT = 0xe1e7f5
+const MUTED = 0x9baac4
+const FAINT = 0x71829e
+const MINT = 0x73e1c0
+const GOLD = 0xffce85
+const BLUE = 0x94baff
+const ACTIVE = 0x1a2435
+const SELECT = 0x344f78
+
+pub fn fonts(e: *Editor, entries: **u8) -> bool {
+    let w = &e.window
+    let ko = ui.bundled_font(w, entries, false)
+    if ko == null { return false }
+    let path = env.get(entries, "JEM_FONT")
+    var face: *ui.Face = null
+    if path != null && path[0] != 0 { face = ui.load_font(w, path) }
+    if face == null { face = ui.load_font(w, "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf") }
+    if face == null { face = ui.load_font(w, "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf") }
+    e.font.face = if face == null { ko } else { face }
+    e.font.fallback[0] = ko
+    e.font.pixels = 17
+    e.small = e.font
+    e.small.pixels = 14
+    true
+}
+
+fn label(e: *Editor, x: i64, y: i64, s: *u8, color: i64) -> bool {
+    let n = length(s)
+    var i = 0
+    var pos = x
+    while i < n && pos < e.window.width {
+        let g = tui.glyph(s + i, n - i)
+        let width = g.cells * 9
+        if pos >= 0 && g.safe && !ui.cell_text(&e.window, e.small, ui.rect(pos, y, width, CH), s + i, g.bytes, color) { return false }
+        pos += width
+        i += g.bytes
+    }
+    true
+}
+
+fn header(e: *Editor) -> bool {
+    let w = &e.window
+    let badge = if e.host.busy { GOLD } else if e.host.active.storage == null { MUTED } else { MINT }
+    let path = e.file.path
+    var i = length(path)
+    while i > 0 && path[i - 1] != '/' { i -= 1 }
+    let name = if path[0] == 0 { "*scratch*" } else { path + i }
+    let edge = if w.width >= 570 { w.width - 196 } else { w.width - 12 }
+    if !ui.fill(w, ui.rect(0, 0, w.width, 46), BAR) ||
+       !ui.fill(w, ui.rect(0, 45, w.width, 1), RULE) ||
+       !ui.rounded(w, ui.rect(18, 12, 22, 22), 6, badge) ||
+       !ui.fill(w, ui.rect(30, 17, 3, 12), BG) ||
+       !ui.fill(w, ui.rect(25, 26, 7, 3), BG) ||
+       !ui.fill(w, ui.rect(24, 23, 3, 5), BG) ||
+       !label(e, 50, 10, "JEM", TEXT) ||
+       !ui.fill(w, ui.rect(94, 14, 1, 18), 0x3b475c) { return false }
+    if e.d.saved != e.d.state && !ui.rounded(w, ui.rect(111, 19, 8, 8), 4, GOLD) { return false }
+    if !ui.clip(w, ui.rect(125, 0, edge - 125, 44)) ||
+       !label(e, 126, 10, name, TEXT) || !ui.unclip(w) { return false }
+    if w.width < 570 { return true }
+    label(e, w.width - 167, 10, "Commands", MUTED) &&
+        ui.rounded(w, ui.rect(w.width - 82, 11, 64, 24), 5, RULE) &&
+        label(e, w.width - 72, 10, "Alt X", TEXT)
+}
+
+fn cursor(e: *Editor, x: i64, y: i64) -> bool {
+    let w = &e.window
+    if !e.focused { return true }
+    let b = e.pending
+    var pos = x
+    var caret = x
+    var i = 0
+    while i < b.len && pos < w.width {
+        let g = tui.glyph(b.data + i, b.len - i)
+        let box = ui.rect(pos, y, g.cells * CW, CH)
+        let selected = (i >= e.caret && i < e.anchor) || (i >= e.anchor && i < e.caret)
+        if !ui.fill(w, box, if selected { SELECT } else { 0x24453f }) ||
+           !ui.fill(w, ui.rect(pos, y + CH - 2, box.width, 1), MINT) ||
+           !ui.cell_text(w, e.font, box, b.data + i, g.bytes, TEXT) { return false }
+        i += g.bytes
+        pos += box.width
+        if i <= e.caret { caret = pos }
+    }
+    let box = ui.rect(caret, y + 2, 2, CH - 4)
+    ui.text_cursor(w, box)
+    b.len > 0 && e.caret < 0 || ui.fill(w, box, MINT)
+}
+
+fn syntax(path: *u8) -> bool {
+    has_suffix(path, ".jhp") || has_suffix(path, ".jhps")
+}
+
+fn word(c: u8) -> bool {
+    let ch = ascii_lower(c)
+    ch >= 'a' && ch <= 'z' || c == '_' || ascii_digit(c)
+}
+
+struct Ink { quote: bool, escaped: bool, comment: bool, until: i64, color: i64 }
+
+fn ink(state: *Ink, data: *u8, i: i64, n: i64) -> i64 {
+    if state.comment { return FAINT }
+    let c = data[i]
+    if state.quote {
+        if !state.escaped && c == '"' { state.quote = false }
+        state.escaped = !state.escaped && c == '\\'
+        return MINT
+    }
+    if c == '"' { state.quote = true; return MINT }
+    if c == '/' && i + 1 < n && data[i + 1] == '/' {
+        state.comment = true
+        return FAINT
+    }
+    if i < state.until { return state.color }
+    if !word(c) { return if c == '(' || c == ')' || c == '{' || c == '}' { MUTED } else { TEXT } }
+    var j = i + 1
+    while j < n && word(data[j]) { j += 1 }
+    state.until = j
+    state.color = if j < n && data[j] == '(' { BLUE } else if ascii_digit(c) { GOLD } else { TEXT }
+    let names = ["fn", "let", "var", "if", "else", "while", "pub", "import", "return", "struct", "for", "in", "as", "match", "module"]
+    var k = 0
+    while k < 15 {
+        if length(names[k]) == j - i && equal_bytes(data + i, names[k], j - i) { state.color = 0xc6a5ff; break }
+        k += 1
+    }
+    state.color
+}
+
+fn line(e: *Editor, y: i64, row: i64, start: i64, end: i64) -> bool {
+    let w = &e.window
+    let d = &e.d
+    let active = row == d.row
+    if active && (!ui.fill(w, ui.rect(0, y, w.width, CH), ACTIVE) ||
+       !ui.fill(w, ui.rect(0, y, 3, CH), MINT)) { return false }
+    var num = zeroed(IntBuffer)
+    let digits = format_int(&num, row + 1)
+    if !label(e, 58 - length(digits) * 9, y, digits, if active { MINT } else { FAINT }) { return false }
+    var col = 0
+    var p = start
+    let colors = syntax(e.file.path)
+    var state = zeroed(Ink)
+    let data = doc.at(d, start)
+    while p < end && LEFT + (col - e.left) * CW < w.width {
+        let g = doc.glyph(d, p, col)
+        let color = if colors { ink(&state, data, p - start, end - start) } else { TEXT }
+        if col >= e.left {
+            let box = ui.rect(LEFT + (col - e.left) * CW, y, g.cells * CW, CH)
+            if p >= doc.first(d) && p < doc.last(d) && !ui.fill(w, box, SELECT) { return false }
+            if g.safe && g.bytes < 4096 && !ui.cell_text(w, e.font, box, doc.at(d, p), g.bytes, color) { return false }
+        }
+        col += g.cells
+        p += g.bytes
+    }
+    if p == end && end >= doc.first(d) && end < doc.last(d) && col >= e.left &&
+       !ui.fill(w, ui.rect(LEFT + (col - e.left) * CW, y, CW, CH), SELECT) { return false }
+    if active && e.prompt == 0 {
+        let x = LEFT + (doc.column(d) - e.left) * CW
+        if x >= LEFT && x < w.width && !cursor(e, x, y) { return false }
+    }
+    true
+}
+
+fn menu(e: *Editor, y: i64) -> bool {
+    let w = &e.window
+    let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
+    let text = mem.as_c_string(e.input)
+    let cols = tui.width(text, e.input.len)
+    let offset = if 130 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { 104 }
+    if !label(e, 19, y, title, MINT) || !ui.clip(w, ui.rect(104, y, w.width - 104, CH)) ||
+       !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * 9, y) || !ui.unclip(w) { return false }
+    if e.prompt == COMMAND {
+        var i = 0
+        while i < 5 && y - (i + 1) * 30 > TOP {
+            let name = suggestion(e, e.menu + i)
+            if name == null { break }
+            let top = y - 10 - (i + 1) * 30
+            if !ui.fill(w, ui.rect(0, top, w.width, 30), if i == 0 { SELECT } else { BAR }) ||
+               !label(e, 104, top + 2, name, if i == 0 { TEXT } else { MUTED }) { return false }
+            i += 1
+        }
+    }
+    true
+}
+
+fn footer(e: *Editor) -> bool {
+    let w = &e.window
+    let y = w.height - 32
+    if !ui.fill(w, ui.rect(0, y - 8, w.width, 40), BAR) ||
+       !ui.fill(w, ui.rect(0, y - 9, w.width, 1), RULE) { return false }
+    if e.prompt != 0 { return menu(e, y) }
+    let a = e.temp
+    let b = mem.buffer(a)
+    mem.append_string(b, "Ln ")
+    mem.append_int(b, e.d.row + 1)
+    mem.append_string(b, "  Col ")
+    mem.append_int(b, doc.column(&e.d) + 1)
+    mem.append_string(b, "   UTF-8")
+    let right = w.width - 18 - b.len * 9
+    if e.notice != null && !equal(e.notice, "Script ready") { return label(e, 18, y, e.notice, TEXT) }
+    if !label(e, right, y, mem.as_c_string(b), MUTED) { return false }
+    if right < 130 { return true }
+    let state = if e.safe { "SAFE" } else if e.host.busy { "BUSY" } else { "EDIT" }
+    if !ui.rounded(w, ui.rect(16, y + 1, 58, 23), 5, 0x203e3e) || !label(e, 27, y, state, MINT) { return false }
+    if right < 480 { return true }
+    if e.watching {
+        b.len = 0
+        mem.append_string(b, "LSP ")
+        mem.append_int(b, e.frames)
+        mem.append_string(b, " msgs")
+        if e.diagnostics >= 0 {
+            mem.append_string(b, "   Diagnostics ")
+            mem.append_int(b, e.diagnostics)
+        }
+        if e.status < 0 || e.invalid > 0 { mem.append_string(b, "   Invalid input") }
+        else if e.status == 1 { mem.append_string(b, "   EOF") }
+        return label(e, 94, y, mem.as_c_string(b), if e.status < 0 || e.invalid > 0 { GOLD } else { MUTED })
+    }
+    label(e, 94, y, "Ctrl O  Open    Ctrl S  Save    Ctrl F  Find", MUTED)
+}
+
+pub fn draw(e: *Editor) -> bool {
+    mem.reset_arena(e.temp)
+    reveal(e)
+    let w = &e.window
+    if !ui.clear(w, BG) || !header(e) { return false }
+    var pos = e.top
+    var i = 0
+    while i < rows(e) {
+        let end = doc.finish(&e.d, pos)
+        if !line(e, TOP + i * CH, e.line + i, pos, end) { return false }
+        if end == e.d.size { break }
+        pos = end + 1
+        i += 1
+    }
+    if e.d.size == 0 && e.pending.len == 0 && e.prompt == 0 && w.width > 520 &&
+       !label(e, LEFT + 12, TOP, "Start typing or open a file with Ctrl O", FAINT) { return false }
+    footer(e) && ui.present(w)
+}

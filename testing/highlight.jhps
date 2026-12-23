@@ -1,0 +1,20 @@
+import "@jway/automation.jhps" as way
+
+// Compare the first row, excluding the title bar and cursor.
+fn row(d, path) {
+    write_text(path, 'let greeting = "hello" // example')
+    let app = way.launch(d, [env("JEM"), "--safe-mode", path])
+    let w = way.window(d, "Jem", app)
+    let width = way.info(w).width
+    let pixels = way.pixels(w)
+    way.request_close(w)
+    assert(way.wait(app) == 0)
+    join([pixels[(y*width+84)*4:(y*width+430)*4] for y in range(58, 83)], b"")
+}
+
+way.session(fn(d) {
+    let plain = row(d, "note.txt")
+    assert(row(d, "note.hs") == plain)
+    let source = row(d, "note.jhp")
+    assert(source != plain && row(d, "note.jhps") == source)
+})

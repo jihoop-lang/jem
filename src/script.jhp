@@ -1,0 +1,306 @@
+// The UI owns the active keymap. A job exclusively borrows the child
+// process until join. Reload builds a candidate before retiring the old VM.
+import std.arena as mem
+import std.bytes *
+import std.env
+import std.file
+import std.io { write_all }
+import std.thread
+import std.atomic
+import libjihoop.linux *
+import libjihoop.numbers { LINUX_NR_KILL, LINUX_NR_EXECVE, LINUX_NR_LSEEK }
+import "buffer.jhp" as doc
+
+const MAX_TEXT = 65536
+const MAX_OUTPUT = MAX_TEXT + 5
+struct Child { pid: i64, input: i64, output: i64 }
+pub struct Map { keys: [128]*u8, names: [128]*u8, count: i64, storage: *mem.Arena }
+pub struct Host {
+    entries: **u8, root: *u8, runtime: *u8, config: *u8, active: Map, child: Child
+    task: thread.Thread, busy: bool, cancel: i64, deadline: i64
+    reload: bool, candidate: Map, name: *u8, input: *u8, size: i64
+    version: i64, point: i64, mark: i64, start: i64, end: i64
+    path: *u8, line: i64, result: *u8, edit: bool, notice: *u8
+}
+
+pub fn init(h: *Host, a: *mem.Arena, entries: **u8, root: *u8, config: *u8) {
+    h.entries = entries
+    h.root = root
+    h.config = config
+    h.path = mem.alloc(a, 4096)
+    h.input = mem.alloc(a, MAX_TEXT + 1)
+    h.result = mem.alloc(a, MAX_TEXT + 1)
+    h.name = mem.alloc(a, 81)
+}
+
+pub fn lookup(m: *Map, key: *u8) -> *u8 {
+    var i = 0
+    while i < m.count {
+        if m.keys[i] != null && equal(m.keys[i], key) { return m.names[i] }
+        i += 1
+    }
+    null
+}
+
+pub fn has(m: *Map, name: *u8) -> bool {
+    var i = 0
+    while i < m.count {
+        if m.keys[i] == null && equal(m.names[i], name) { return true }
+        i += 1
+    }
+    false
+}
+
+fn stop(c: *Child) {
+    if c.pid <= 0 { return }
+    syscall(LINUX_NR_KILL, c.pid, 9)
+    os_close(c.input)
+    os_close(c.output)
+    var status = 0
+    while os_wait(c.pid, &status) == -4 {}
+    c.pid = 0
+}
+
+// Feed source through stdin instead of exposing user code in argv. The
+// three inherited descriptors are duplicated in order before exec.
+fn launch(c: *Child, h: *Host, source: *mem.Buffer) -> bool {
+    let fd = os_memfd("jem-script")
+    if fd < 0 { return false }
+    let ok = fd >= 3 && write_all(fd, source.data, source.len) &&
+        syscall(LINUX_NR_LSEEK, fd, 0, 0) == 0 && spawn(c, h, fd)
+    os_close(fd)
+    ok
+}
+
+fn spawn(c: *Child, h: *Host, fd: i64) -> bool {
+    var req = zeroed(Pipe)
+    var res = zeroed(Pipe)
+    if os_pipe(&req) != 0 { return false }
+    if os_pipe(&res) != 0 { os_close_pipe(&req); return false }
+    var runtime = env.get(h.entries, "JIHOOP_SCRIPT")
+    if runtime == null || runtime[0] == 0 { runtime = h.runtime }
+    var args: [6]*u8 = ["/usr/bin/env", "jihoop-script", "run", "--offline", "-", null]
+    if runtime != null && runtime[0] != 0 { args[1] = runtime }
+    let pid = os_fork()
+    if pid == 0 {
+        if os_dup(fd, 0) == 0 && os_dup(req.read_fd, 3) == 3 && os_dup(res.write_fd, 4) == 4 {
+            syscall(LINUX_NR_EXECVE, args[0], &args[0], h.entries)
+        }
+        os_exit(127)
+    }
+    if pid < 0 { os_close_pipe(&req); os_close_pipe(&res); return false }
+    os_close(req.read_fd)
+    os_close(res.write_fd)
+    c.pid = pid
+    c.input = req.write_fd
+    c.output = res.read_fd
+    os_nonblocking(c.input, true) == 0 && os_nonblocking(c.output, true) == 0
+}
+
+fn running(h: *Host) -> bool {
+    atomic.load_acquire(&h.cancel) == 0 && os_millis() < h.deadline
+}
+
+fn send(h: *Host, b: *mem.Buffer) -> bool {
+    var i = 0
+    while i < b.len && running(h) {
+        let n = os_write_pipe(h.child.input, b.data + i, b.len - i)
+        if n > 0 { i += n }
+        else if n == -11 { os_wait_fd(h.child.input, POLLOUT, 20); }
+        else if n != -4 { return false }
+    }
+    i == b.len
+}
+
+fn registration(m: *Map, line: *u8) -> bool {
+    if m.count >= 128 { return false }
+    var key: *u8 = null
+    var name = line
+    if has_prefix(line, "@key ") {
+        key = line + 5
+        name = key
+        while *name != 0 && *name != 32 { name += 1 }
+        if *name == 0 || name == key { return false }
+        *name = 0
+        name += 1
+    } else if has_prefix(line, "@command ") { name += 9 }
+    else { return false }
+    if length(name) == 0 || length(name) > 80 { return false }
+    var i = 0
+    while name[i] != 0 {
+        if name[i] <= 32 || name[i] >= 127 { return false }
+        i += 1
+    }
+    if key != null { m.keys[m.count] = mem.substring(m.storage, key, length(key)) }
+    m.names[m.count] = mem.substring(m.storage, name, length(name))
+    m.count += 1
+    true
+}
+
+fn response(h: *Host, data: *u8, count: i64) -> bool {
+    let n = count - 5
+    if data[0] == 'X' { h.notice = "Script command failed"; return true }
+    if data[0] != 'E' && data[0] != 'I' && data[0] != 'M' { return false }
+    h.edit = data[0] != 'M'
+    if data[0] == 'I' && h.point == h.mark { h.start = h.point; h.end = h.point }
+    if !doc.valid(data + 5, n) { return false }
+    copy_bytes(h.result, data + 5, n)
+    h.result[n] = 0
+    true
+}
+
+fn receive(h: *Host, c: *Child, a: *mem.Arena) -> bool {
+    let data = mem.alloc(a, MAX_OUTPUT)
+    var pos = 0
+    var begin = 0
+    while pos < MAX_OUTPUT && running(h) {
+        let n = os_read(c.output, data + pos, MAX_OUTPUT - pos)
+        if n == -11 { os_wait_fd(c.output, POLLIN, 20); continue }
+        if n == -4 { continue }
+        if n <= 0 { return false }
+        let end = pos + n
+        if !h.reload {
+            pos = end
+            if pos < 5 { continue }
+            let size = data[1] as i64 + 256 * data[2] as i64 + 65536 * data[3] as i64
+            if size > MAX_TEXT || data[4] != 0 || pos > size + 5 { return false }
+            if pos == size + 5 { return response(h, data, pos) }
+            continue
+        }
+        while pos < end {
+            if data[pos] == 0 { return false }
+            if data[pos] == 10 {
+                data[pos] = 0
+                let line = data + begin
+                if equal(line, "@ready") { return true }
+                if !registration(&h.candidate, line) { return false }
+                begin = pos + 1
+            }
+            pos += 1
+        }
+    }
+    false
+}
+
+fn include_source(b: *mem.Buffer, path: *u8) -> bool {
+    let src = file.read(b.arena, path, MAX_TEXT)
+    if src == null || !doc.valid(src.data, src.len) { return false }
+    mem.append(b, src.data, src.len)
+    mem.push(b, 10)
+    true
+}
+
+fn configure(h: *Host, b: *mem.Buffer) -> bool {
+    let a = b.arena
+    if !include_source(b, mem.join(a, h.root, "/api.jhps")) ||
+       !include_source(b, mem.join(a, h.root, "/defaults.jhps")) { return false }
+    if h.config != null && os_file_info(h.config, true).status != -2 && !include_source(b, h.config) { return false }
+    mem.append(b, h.input, h.size)
+    mem.push(b, 10)
+    if !include_source(b, mem.join(a, h.root, "/dispatch.jhps")) { return false }
+    var c = zeroed(Child)
+    h.candidate.storage = mem.arena()
+    if !launch(&c, h, b) || !receive(h, &c, a) {
+        stop(&c)
+        mem.release(h.candidate.storage)
+        h.candidate = zeroed(Map)
+        return false
+    }
+    stop(&h.child)
+    h.child = c
+    true
+}
+
+fn field(b: *mem.Buffer, n: i64) {
+    var i = 0
+    while i < 4 { mem.push(b, (n >> (8 * i)) & 255); i += 1 }
+}
+
+fn worker(h: *Host) {
+    let a = mem.arena()
+    let b = mem.buffer(a)
+    if h.reload {
+        if !configure(h, b) { h.notice = "Could not load Script. Check stderr and JIHOOP_SCRIPT." }
+    } else {
+        mem.push(b, length(h.name))
+        mem.push(b, if h.mark == h.point { 0 } else { 1 })
+        field(b, h.line)
+        field(b, length(h.path))
+        field(b, h.size)
+        mem.append_string(b, h.name)
+        mem.append_string(b, h.path)
+        mem.append(b, h.input, h.size)
+        if !send(h, b) || !receive(h, &h.child, a) {
+            stop(&h.child)
+            h.notice = "Script stopped. Use reload-config."
+        }
+    }
+    mem.release(a)
+}
+
+pub fn submit(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region: bool) -> bool {
+    if h.busy || length(name) > 80 || (!reload && h.child.pid == 0) { return false }
+    let n = length(path)
+    if n >= 4096 || !doc.valid(path, n) { return false }
+    copy_bytes(h.path, path, n + 1)
+    h.line = d.row + 1
+    h.start = doc.first(d)
+    h.end = doc.last(d)
+    if reload && !region { h.end = h.start }
+    else if h.start == h.end {
+        h.start = doc.start(d, d.point)
+        h.end = doc.finish(d, d.point)
+    }
+    h.size = h.end - h.start
+    if h.size > MAX_TEXT { return false }
+    doc.copy(d, h.start, h.end, h.input)
+    copy_bytes(h.name, name, length(name) + 1)
+    h.point = d.point
+    h.mark = d.mark
+    h.version = d.version
+    h.reload = reload
+    h.cancel = 0
+    h.edit = false
+    h.notice = null
+    h.deadline = os_millis() + 3000
+    h.busy = thread.spawn(Host, &h.task, h, worker) > 0
+    h.busy
+}
+
+pub fn poll(h: *Host, d: *doc.Doc) -> *u8 {
+    if !h.busy || !thread.finished(&h.task) { return null }
+    thread.join(&h.task)
+    h.busy = false
+    if h.notice != null {
+        if h.child.pid == 0 && h.active.storage != null {
+            mem.release(h.active.storage)
+            h.active = zeroed(Map)
+        }
+        if h.cancel != 0 { return "Script cancelled. F5 to reload." }
+        return h.notice
+    }
+    if h.reload {
+        if h.active.storage != null { mem.release(h.active.storage) }
+        h.active = h.candidate
+        h.candidate = zeroed(Map)
+        return "Script ready"
+    }
+    if !h.edit { return h.result }
+    if d.version != h.version || d.point != h.point || d.mark != h.mark { return "Skipped outdated edit" }
+    if !doc.replace(d, h.start, h.end, h.result, length(h.result)) { return "Edit exceeds buffer limit" }
+    "Applied command"
+}
+
+pub fn cancel(h: *Host) {
+    if h.busy { atomic.store_release(&h.cancel, 1) }
+}
+
+pub fn close(h: *Host) {
+    if h.busy {
+        atomic.store_release(&h.cancel, 1)
+        thread.join(&h.task)
+    }
+    stop(&h.child)
+    if h.active.storage != null { mem.release(h.active.storage) }
+    if h.candidate.storage != null { mem.release(h.candidate.storage) }
+}

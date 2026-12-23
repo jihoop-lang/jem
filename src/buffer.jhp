@@ -1,0 +1,277 @@
+// Logical offsets count UTF-8 bytes. Park the gap after a newline or at
+// EOF, so tui can always inspect a complete cluster in contiguous memory.
+import std.arena as mem
+import std.bytes { copy_bytes }
+import std.utf8
+import libjihoop.cstring { memmove }
+import tui
+
+pub const LIMIT = 8388608
+const HISTORY = 2 * LIMIT
+const STEPS = 32768
+
+struct Change {
+    start: i64, removed: i64, added: i64, offset: i64
+    point: i64, mark: i64, before: i64, after: i64
+}
+
+pub struct Doc {
+    data: *u8, gap: i64, size: i64
+    point: i64, mark: i64, row: i64, goal: i64
+    version: i64, state: i64, saved: i64
+    changes: *Change, log: *u8, index: i64, count: i64
+}
+
+pub fn init(d: *Doc, a: *mem.Arena) {
+    d.data = mem.alloc(a, LIMIT + 1)
+    d.changes = mem.alloc_array(Change, a, STEPS)
+    d.log = mem.alloc(a, HISTORY)
+    d.goal = -1
+}
+
+pub fn valid(s: *u8, n: i64) -> bool {
+    var i = 0
+    while i < n {
+        if s[i] == 0 { return false }
+        if s[i] < 128 { i += 1; continue }
+        let cp = utf8.decode(s + i, n - i)
+        if !cp.valid { return false }
+        i += cp.width
+    }
+    true
+}
+
+pub fn load(d: *Doc, s: *u8, n: i64) -> bool {
+    if n > LIMIT || n < 0 || !valid(s, n) { return false }
+    copy_bytes(d.data, s, n)
+    d.size = n
+    d.gap = n
+    d.point = 0
+    d.mark = 0
+    d.row = 0
+    d.goal = -1
+    d.index = 0
+    d.count = 0
+    d.version += 1
+    d.state = d.version
+    d.saved = d.state
+    true
+}
+
+pub fn at(d: *Doc, p: i64) -> *u8 {
+    if p < d.gap { d.data + p } else { d.data + (LIMIT - d.size + p) }
+}
+
+pub fn copy(d: *Doc, p: i64, end: i64, dest: *u8) {
+    if p < d.gap && end > d.gap {
+        copy_bytes(dest, d.data + p, d.gap - p)
+        copy_bytes(dest + (d.gap - p), at(d, d.gap), end - d.gap)
+    } else { copy_bytes(dest, at(d, p), end - p) }
+}
+
+pub fn start(d: *Doc, pos: i64) -> i64 {
+    var p = pos
+    while p > 0 && *at(d, p - 1) != 10 { p -= 1 }
+    p
+}
+
+pub fn finish(d: *Doc, pos: i64) -> i64 {
+    var p = pos
+    while p < d.size && *at(d, p) != 10 { p += 1 }
+    p
+}
+
+pub fn first(d: *Doc) -> i64 { if d.point < d.mark { d.point } else { d.mark } }
+pub fn last(d: *Doc) -> i64 { if d.point > d.mark { d.point } else { d.mark } }
+
+pub fn previous(d: *Doc, p: i64) -> i64 {
+    if p <= d.gap { return tui.previous(d.data, p) }
+    d.gap + tui.previous(at(d, d.gap), p - d.gap)
+}
+
+pub fn glyph(d: *Doc, p: i64, col: i64) -> tui.Glyph {
+    let stop = if p < d.gap { d.gap } else { d.size }
+    var g = tui.glyph(at(d, p), stop - p)
+    if *at(d, p) == 9 { g.cells = 4 - col % 4 }
+    g
+}
+
+pub fn next(d: *Doc, p: i64) -> i64 { p + glyph(d, p, 0).bytes }
+
+pub fn column(d: *Doc) -> i64 {
+    var p = start(d, d.point)
+    var col = 0
+    while p < d.point {
+        let g = glyph(d, p, col)
+        col += g.cells
+        p += g.bytes
+    }
+    col
+}
+
+pub fn locate(d: *Doc, line: i64, goal: i64) -> i64 {
+    var p = line
+    var col = 0
+    while p < d.size && *at(d, p) != 10 {
+        let g = glyph(d, p, col)
+        if col + g.cells > goal { break }
+        p += g.bytes
+        col += g.cells
+    }
+    p
+}
+
+pub fn move(d: *Doc, pos: i64, extend: bool) {
+    var i = d.point
+    while i < pos {
+        if *at(d, i) == 10 { d.row += 1 }
+        i += 1
+    }
+    while i > pos {
+        i -= 1
+        if *at(d, i) == 10 { d.row -= 1 }
+    }
+    d.point = pos
+    if !extend { d.mark = pos }
+    d.goal = -1
+}
+
+pub fn vertical(d: *Doc, delta: i64, extend: bool) {
+    let goal = if d.goal < 0 { column(d) } else { d.goal }
+    var line = start(d, d.point)
+    var n = delta
+    while n > 0 {
+        let end = finish(d, line)
+        if end == d.size { break }
+        line = end + 1
+        n -= 1
+    }
+    while n < 0 && line > 0 { line = start(d, line - 1); n += 1 }
+    move(d, locate(d, line, goal), extend)
+    d.goal = goal
+}
+
+fn shift(d: *Doc, p: i64) {
+    let space = LIMIT - d.size
+    if p < d.gap {
+        memmove(d.data + (p + space), d.data + p, (d.gap - p) as u64);
+    } else if p > d.gap {
+        memmove(d.data + d.gap, at(d, d.gap), (p - d.gap) as u64);
+    }
+    d.gap = p
+}
+
+fn splice(d: *Doc, p: i64, removed: i64, data: *u8, n: i64) {
+    move(d, p, false)
+    shift(d, p)
+    copy_bytes(d.data + p, data, n)
+    d.size += n - removed
+    d.gap += n
+    let end = finish(d, d.gap)
+    shift(d, if end < d.size { end + 1 } else { end })
+    // A paste or deletion may join previously separate clusters.
+    var dest = p + n
+    if dest < d.size && *at(d, dest) >= 128 {
+        var i = start(d, dest)
+        while i < dest { i = next(d, i) }
+        dest = i
+    }
+    move(d, dest, false)
+    d.version += 1
+}
+
+pub fn replace(d: *Doc, p: i64, end: i64, s: *u8, n: i64) -> bool {
+    if p < 0 || p > end || end > d.size || n < 0 || n > LIMIT - d.size + end - p || !valid(s, n) { return false }
+    if p == end && n == 0 { return true }
+    var offset = 0
+    if d.index > 0 {
+        let prev = &d.changes[d.index - 1]
+        offset = prev.offset + prev.added + prev.removed
+    }
+    if d.index == STEPS || offset + end - p + n > HISTORY { d.index = 0; offset = 0 }
+    let c = &d.changes[d.index]
+    c.start = p
+    c.removed = end - p
+    c.added = n
+    c.offset = offset
+    c.point = d.point
+    c.mark = d.mark
+    c.before = d.state
+    copy(d, p, end, d.log + offset)
+    copy_bytes(d.log + (offset + c.removed), s, n)
+    splice(d, p, c.removed, d.log + (offset + c.removed), n)
+    c.after = d.version
+    d.state = c.after
+    d.index += 1
+    d.count = d.index
+    true
+}
+
+pub fn insert(d: *Doc, s: *u8, n: i64) -> bool { replace(d, first(d), last(d), s, n) }
+
+pub fn erase(d: *Doc, back: bool) {
+    var p = first(d)
+    var end = last(d)
+    if p == end {
+        if back { p = previous(d, p) } else { end = next(d, p) }
+    }
+    replace(d, p, end, null, 0)
+}
+
+pub fn undo(d: *Doc) {
+    if d.index == 0 { return }
+    d.index -= 1
+    let c = &d.changes[d.index]
+    splice(d, c.start, c.added, d.log + c.offset, c.removed)
+    move(d, c.point, false)
+    d.mark = c.mark
+    d.state = c.before
+}
+
+pub fn redo(d: *Doc) {
+    if d.index == d.count { return }
+    let c = &d.changes[d.index]
+    splice(d, c.start, c.removed, d.log + (c.offset + c.removed), c.added)
+    d.state = c.after
+    d.index += 1
+}
+
+// A prefix table avoids repeatedly copying large partial matches. Walk
+// cluster boundaries in parallel so even a match inside a ZWJ is skipped.
+fn search(d: *Doc, needle: *u8, n: i64, prefix: *i64, from: i64, until: i64) -> bool {
+    var i = from
+    var left = from
+    var right = from
+    var k = 0
+    while i < d.size && i - k < until {
+        let c = *at(d, i)
+        while k > 0 && needle[k] != c { k = prefix[k - 1] }
+        if needle[k] == c { k += 1 }
+        i += 1
+        if k == n {
+            while left < i - n { left = next(d, left) }
+            while right < i { right = next(d, right) }
+            if left == i - n && right == i && left < until {
+                move(d, left, false)
+                move(d, right, true)
+                return true
+            }
+            k = prefix[k - 1]
+        }
+    }
+    false
+}
+
+pub fn find(d: *Doc, needle: *u8, n: i64, a: *mem.Arena) -> bool {
+    if n < 1 || n > d.size { return false }
+    let prefix = mem.alloc_array(i64, a, n)
+    var i = 1
+    var k = 0
+    while i < n {
+        while k > 0 && needle[k] != needle[i] { k = prefix[k - 1] }
+        if needle[k] == needle[i] { k += 1 }
+        prefix[i] = k
+        i += 1
+    }
+    search(d, needle, n, prefix, d.point, d.size) || search(d, needle, n, prefix, 0, d.point)
+}

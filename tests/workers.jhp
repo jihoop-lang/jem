@@ -1,0 +1,132 @@
+import "../src/stream.jhp" as stream
+import "../src/buffer.jhp" as doc
+import std.arena as mem
+import std.atomic { load_acquire }
+import std.bytes { length }
+import libjihoop.linux *
+
+fn frame(b: *mem.Buffer, body: *u8) {
+    mem.append_string(b, "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: ")
+    mem.append_int(b, length(body))
+    mem.append_string(b, "\r\n\r\n")
+    mem.append_string(b, body)
+}
+
+pub fn fragments() -> i64 {
+    let a = mem.arena()
+    let p = mem.alloc_one(stream.Parser, a)
+    p.data = mem.alloc(a, 8192)
+    var m = zeroed(stream.Monitor)
+    let b = mem.buffer(a)
+    frame(b, "{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"diagnostics\":[{\"message\":\"한글 ]\"},{}]}}")
+    frame(b, "{\"method\":\"other\",\"params\":{\"diagnostics\":[]}}")
+    frame(b, "{\"params\":[}")
+    var i = 0
+    while i < b.len {
+        if !stream.feed(p, &m, b.data + i, 1) { return 1 }
+        i += 1
+    }
+    if m.latest != 2 || m.messages != 3 || m.invalid != 1 { return 2 }
+    let bad = "Content-Length: 8388609\r\n\r\n"
+    if stream.feed(p, &m, bad, length(bad)) { return 3 }
+    mem.release(a)
+    0
+}
+
+pub fn flood() -> i64 {
+    let a = mem.arena()
+    let b = mem.buffer(a)
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    var pipe = zeroed(Pipe)
+    var m = zeroed(stream.Monitor)
+    if os_pipe(&pipe) != 0 || os_nonblocking(pipe.write_fd, true) != 0 || !stream.start(&m, pipe.read_fd) { return 1 }
+    var i = 0
+    while i < 25000 {
+        frame(b, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///app.jhp\",\"diagnostics\":[{\"message\":\"error\"}]}}")
+        i += 1
+    }
+    frame(b, "{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"diagnostics\":[]}}")
+    var sent = 0
+    var edits = 0
+    let deadline = os_millis() + 5000
+    while sent < b.len && os_millis() < deadline {
+        let n = os_write_pipe(pipe.write_fd, b.data + sent, b.len - sent)
+        if n > 0 { sent += n }
+        else if n != -11 && n != -4 { break }
+        if load_acquire(&m.messages) > 0 && sent < b.len {
+            doc.insert(&d, "한", 3)
+            doc.erase(&d, true)
+            edits += 1
+        }
+    }
+    os_close(pipe.write_fd)
+    while load_acquire(&m.status) == 0 && os_millis() < deadline { os_poll(null, 0, 1) }
+    stream.close(&m)
+    os_close(pipe.read_fd)
+    if edits == 0 || d.size != 0 { return 2 }
+    if m.status != 1 || m.messages != 25001 || m.latest != 0 || m.invalid != 0 { return 3 }
+    mem.release(a)
+    0
+}
+
+pub fn shutdown() -> i64 {
+    var pipe = zeroed(Pipe)
+    var m = zeroed(stream.Monitor)
+    if os_pipe(&pipe) != 0 || !stream.start(&m, pipe.read_fd) { return 1 }
+    let prefix = "Content-Length: 20\r\n\r\n{"
+    os_write_pipe(pipe.write_fd, prefix, length(prefix))
+    os_close(pipe.write_fd)
+    let deadline = os_millis() + 500
+    while load_acquire(&m.status) == 0 && os_millis() < deadline { os_poll(null, 0, 1) }
+    stream.close(&m)
+    os_close(pipe.read_fd)
+    if m.status != -1 || m.messages != 0 { return 2 }
+    var idle = zeroed(stream.Monitor)
+    if os_pipe(&pipe) != 0 || !stream.start(&idle, pipe.read_fd) { return 3 }
+    stream.close(&idle)
+    os_close_pipe(&pipe)
+    if idle.status != 2 { return 4 }
+    0
+}
+
+// One large publishDiagnostics notification stresses the JSON walk as well
+// as framing. Keep the main thread active until the atomic publication.
+pub fn large() -> i64 {
+    let a = mem.arena()
+    let body = mem.buffer(a)
+    mem.append_string(body, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///app.jhp\",\"diagnostics\":[")
+    var i = 0
+    while i < 50000 {
+        if i != 0 { mem.push(body, 44) }
+        mem.append_string(body, "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}},\"severity\":1,\"message\":\"Couldn't match expected type\"}")
+        i += 1
+    }
+    mem.append_string(body, "]}}")
+    let b = mem.buffer(a)
+    frame(b, mem.as_c_string(body))
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    var pipe = zeroed(Pipe)
+    var m = zeroed(stream.Monitor)
+    if os_pipe(&pipe) != 0 || !stream.start(&m, pipe.read_fd) { return 1 }
+    var sent = 0
+    while sent < b.len {
+        let n = os_write_pipe(pipe.write_fd, b.data + sent, b.len - sent)
+        if n == -4 { continue }
+        if n <= 0 { return 2 }
+        sent += n
+    }
+    os_close(pipe.write_fd)
+    let deadline = os_millis() + 5000
+    while load_acquire(&m.status) == 0 && os_millis() < deadline {
+        doc.insert(&d, "x", 1)
+        doc.undo(&d)
+        os_poll(null, 0, 1)
+    }
+    stream.close(&m)
+    os_close(pipe.read_fd)
+    if d.version == 0 || d.size != 0 || m.status != 1 || m.messages != 1 || m.latest != 50000 { return 3 }
+    mem.release(a)
+    0
+}

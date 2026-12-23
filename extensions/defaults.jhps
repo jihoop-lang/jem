@@ -1,0 +1,12 @@
+command("duplicate-line", text => text + "\n" + text)
+command("uppercase", text => upper(text))
+command("lowercase", text => lower(text))
+command("sort-lines", text => join(sorted(split(text, "\n")), "\n"))
+bind("C-d", "duplicate-line")
+bind("C-u", "uppercase")
+
+command("where-am-i", text => message("{context.path}  line {context.line}"))
+command("comment", fn(text) {
+    join(["// " + line for line in split(text, "\n")], "\n")
+})
+bind("C-S-c", "comment")

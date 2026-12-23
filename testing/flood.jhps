@@ -1,0 +1,12 @@
+// Keep feeding the editor until the Wayland client has saved its edits.
+let body = json_stringify({"jsonrpc":"2.0", "method":"textDocument/publishDiagnostics",
+    "params":{"uri":"file:///app.jhp", "diagnostics":[{"message":"한글 type mismatch"}]}})
+let packet = bytes("Content-Length: {len(bytes(body))}\r\n\r\n" + body)
+let block = packet * 256
+var n = 0
+while !exists("done") {
+    write_fd(1, block)
+    n += 256
+    if n == 4096 { write_text("started", "ready") }
+}
+write_text("sent", str(n))

@@ -1,0 +1,45 @@
+import "@jway/automation.jhps" as way
+import "window.jhps" { ready }
+
+fn until(path) {
+    let deadline = monotonic_ns() + 3000000000
+    while !exists(path) {
+        assert(monotonic_ns() < deadline, "Timed out waiting for {path}")
+        sleep_ms(2)
+    }
+}
+
+way.session(fn(d) {
+    let a, b = socket_pair()
+    let pid = spawn_process([env("JEM"), "--lsp-stream", "-", "app.jhp"],
+                            {"stdin_fd":a, "env":way.environment(d)})
+    fd_close(a)
+    let app = {"pid":pid, "status":null}
+    let w = way.window(d, "Jem", app)
+    let producer = spawn_process([env("JIHOOP_SCRIPT"), args[0]], {"stdout_fd":b})
+    fd_close(b)
+    until("started")
+    ready(w)
+    way.key(w, "Ctrl+b")
+    until("busy")
+    let first = way.info(w)
+    let start = monotonic_ns()
+    way.type_text(w, "let n=10")
+    way.key(w, "Ctrl+s")
+    way.sync(w, 1500)
+    // Verify the actual caret after eight characters, not a status repaint.
+    let caret = (70 * first.width + 160) * 4
+    way.wait_pixels(w, img => img[caret:caret+4] == b"\xc0\xe1\x73\xff", after=first.frame, timeout=1500)
+    let elapsed = (monotonic_ns()-start)/1000000
+    assert(read_text("app.jhp") == "let n=10")
+    assert(!exists("returned") && wait_process(producer, 0) == null)
+    write_text("done", "ok")
+    assert(wait_process(producer, 2000) == 0)
+    println("Saved and redrew during Script and LSP traffic in", elapsed,
+            "ms. Sent", read_text("sent"), "messages.")
+    until("returned")
+    ready(w)
+    way.key(w, "Ctrl+s")
+    way.request_close(w)
+    assert(way.wait(app) == 0 && read_text("app.jhp") == "let n=10")
+})

@@ -1,0 +1,91 @@
+import "../src/buffer.jhp" as doc
+import "../src/files.jhp" as files
+import std.arena as mem
+import std.bytes *
+import libjihoop.linux *
+
+fn same(d: *doc.Doc, s: *u8) -> bool {
+    let n = length(s)
+    d.size == n && equal_bytes(d.data, s, d.gap) && equal_bytes(doc.at(d, d.gap), s + d.gap, n - d.gap)
+}
+
+pub fn unicode() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let s = "한é👩‍💻\n끝"
+    doc.load(&d, s, length(s))
+    doc.move(&d, doc.finish(&d, 0), false)
+    if doc.column(&d) != 5 { return 1 }
+    doc.erase(&d, true)
+    if !same(&d, "한é\n끝") { return 2 }
+    doc.erase(&d, true)
+    doc.erase(&d, true)
+    if !same(&d, "\n끝") || doc.insert(&d, "\xff", 1) { return 3 }
+    doc.vertical(&d, 1, false)
+    doc.erase(&d, false)
+    if !same(&d, "\n") || d.row != 1 { return 4 }
+    mem.release(a)
+    0
+}
+
+pub fn history() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    doc.load(&d, "a\nb\nc", 5)
+    doc.move(&d, 1, false)
+    doc.move(&d, 4, true)
+    doc.insert(&d, "12\n", 3)
+    if !same(&d, "a12\nc") || d.row != 1 { return 1 }
+    doc.undo(&d)
+    if !same(&d, "a\nb\nc") || d.point != 4 || d.mark != 1 || d.saved != d.state { return 2 }
+    doc.redo(&d)
+    doc.insert(&d, "x", 1)
+    doc.undo(&d)
+    doc.undo(&d)
+    doc.insert(&d, "3", 1)
+    doc.redo(&d)
+    if !same(&d, "a3c") || d.row != 0 { return 3 }
+    mem.release(a)
+    0
+}
+
+pub fn disk() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    var f = zeroed(files.File)
+    doc.init(&d, a)
+    files.init(&f, a)
+    let path = mem.join(a, "out/file-", mem.int_string(a, os_id()))
+    if !files.open(&f, path, &d, a) || f.exists { return 1 }
+    doc.insert(&d, "abc", 3)
+    if files.save(&f, f.path, &d, a) != null { return 2 }
+    doc.insert(&d, "d", 1)
+    if files.save(&f, f.path, &d, a) != null || !files.open(&f, path, &d, a) || !same(&d, "abcd") { return 3 }
+    os_unlink(path)
+    let fd = os_create_private(path)
+    os_write(fd, "abcd!", 5)
+    os_close(fd)
+    doc.insert(&d, "x", 1)
+    if files.save(&f, f.path, &d, a) == null || os_file_info(path, true).size != 5 || d.state == d.saved { return 4 }
+    os_unlink(path)
+    mem.release(a)
+    0
+}
+
+pub fn search() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "é 한글\n여기 👩‍💻"
+    doc.load(&d, text, length(text))
+    doc.insert(&d, "x", 1)
+    if doc.find(&d, "e", 1, a) || doc.find(&d, "💻", 4, a) { return 1 }
+    if !doc.find(&d, "글\n여", 7, a) || d.row != 1 { return 2 }
+    doc.insert(&d, "!", 1)
+    if !same(&d, "xé 한!기 👩‍💻") { return 3 }
+    if !doc.find(&d, "xé", 4, a) || d.mark != 0 || d.point != 4 { return 4 }
+    mem.release(a)
+    0
+}

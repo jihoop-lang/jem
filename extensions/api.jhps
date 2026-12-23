@@ -1,0 +1,22 @@
+// The worker refreshes this snapshot before each command.
+let context = {"path":"", "line":1, "selected":false}
+let commands = {}
+let keymap = {}
+
+fn command(name: str, callback: fn) {
+    assert(len(name) > 0 && len(name) <= 80, "invalid command name")
+    for ch in name { assert(ord(ch) > 32 && ord(ch) < 127, "expected an ASCII command name") }
+    commands[name] = callback
+}
+
+fn bind(key: str, name: str) {
+    let parts = split(key, "-")
+    assert(len(parts) >= 2 && len(parts[-1]) == 1 && parts[-1] in "abcdefghijklmnopqrstuvwxyz")
+    assert(key in ["C-" + parts[-1], "C-S-" + parts[-1], "M-" + parts[-1]])
+    assert(!(key in ["M-x", "C-p", "C-g"]), "reserved editor key")
+    keymap[key] = name
+}
+
+fn message(text: str) { {"message": text} }
+fn insert(text: str) { {"insert": text} }
+fn invoke(name: str, text: str) { commands[name](text) }

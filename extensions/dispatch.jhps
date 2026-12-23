@@ -1,0 +1,25 @@
+// Keep stdout available to the user. The host owns descriptors 3 and 4.
+import "@std/io.jhps" { read_exact }
+fn announce(line) { write_fd(4, bytes(line + "\n")) }
+for key, name in keymap.items() { announce("@key " + key + " " + name) }
+for name in commands { announce("@command " + name) }
+announce("@ready")
+while true {
+    let header = read_exact(3, 14)
+    let name = decode(read_exact(3, header[0]))
+    context.selected = header[1] == 1
+    context.line = int_from_bytes(header[2:6], "little")
+    context.path = decode(read_exact(3, int_from_bytes(header[6:10], "little")))
+    let text = decode(read_exact(3, int_from_bytes(header[10:], "little")))
+    try {
+        let result = invoke(name, text)
+        let edit = type(result) == "str"
+        let paste = !edit && "insert" in result
+        let data = bytes(if edit { result } else if paste { result.insert } else { result.message })
+        let kind = if edit { b"E" } else if paste { b"I" } else { b"M" }
+        assert(len(data) <= 65536)
+        write_fd(4, kind + to_bytes(len(data), 4, "little") + data)
+    } catch err {
+        write_fd(4, b"X\0\0\0\0")
+    }
+}

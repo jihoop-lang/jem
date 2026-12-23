@@ -1,0 +1,69 @@
+import "buffer.jhp" as doc
+import std.arena as mem
+import std.bytes { equal, equal_bytes, length, copy_bytes }
+import std.file
+import std.io { write_all }
+import libjihoop.linux *
+import libjihoop.numbers { LINUX_NR_GETUID, LINUX_NR_RENAMEAT2 }
+
+pub struct File {
+    path: *u8, original: *u8, size: i64, exists: bool
+}
+
+pub fn init(f: *File, a: *mem.Arena) {
+    f.path = mem.alloc(a, 4096)
+    f.original = mem.alloc(a, doc.LIMIT)
+}
+
+fn remember(f: *File, path: *u8, d: *doc.Doc, exists: bool) {
+    if f.path != path { copy_bytes(f.path, path, length(path) + 1) }
+    f.exists = exists
+    f.size = d.size
+    doc.copy(d, 0, d.size, f.original)
+    d.saved = d.state
+}
+
+pub fn open(f: *File, path: *u8, d: *doc.Doc, a: *mem.Arena) -> bool {
+    if path[0] == 0 || length(path) > 4095 { return false }
+    let info = os_file_info(path, false)
+    if info.status == -2 {
+        doc.load(d, null, 0)
+        remember(f, path, d, false)
+        return true
+    }
+    if info.status != 0 || info.kind != OS_REGULAR { return false }
+    let data = file.read(a, path, doc.LIMIT)
+    if data == null || !doc.load(d, data.data, data.len) { return false }
+    remember(f, path, d, true)
+    true
+}
+
+// Create a private sibling first. Never truncate the original in place.
+pub fn save(f: *File, path: *u8, d: *doc.Doc, a: *mem.Arena) -> *u8 {
+    if path[0] == 0 || length(path) > 4095 { return "Invalid path" }
+    let info = os_file_info(path, false)
+    let replace = f.exists && equal(path, f.path)
+    if replace {
+        if info.status != 0 || info.kind != OS_REGULAR || info.links != 1 ||
+           info.uid != syscall(LINUX_NR_GETUID) || (info.mode & 0o7200) != 0o200 {
+            return "Cannot safely replace this file"
+        }
+        let current = file.read(a, path, doc.LIMIT)
+        if current == null || current.len != f.size || !equal_bytes(current.data, f.original, f.size) {
+            return "File changed on disk. Save to a new path."
+        }
+    } else if info.status != -2 { return "Path unavailable or already exists" }
+    let temp = mem.join(a, mem.join(a, path, ".jem-"), mem.int_string(a, os_id()))
+    let fd = os_create_private(temp)
+    if fd < 0 { return "Cannot create temporary file" }
+    var ok = write_all(fd, d.data, d.gap) && write_all(fd, doc.at(d, d.gap), d.size - d.gap)
+    if ok && replace { ok = os_set_permissions(fd, info.mode & 0o777) == 0 }
+    if os_close(fd) != 0 { ok = false }
+    if ok {
+        if replace { ok = os_rename(temp, path) == 0 }
+        else { ok = syscall(LINUX_NR_RENAMEAT2, -100, temp, -100, path, 1) == 0 }
+    }
+    if !ok { os_unlink(temp); return "Save failed. Original file kept." }
+    remember(f, path, d, true)
+    null
+}

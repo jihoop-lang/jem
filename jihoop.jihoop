@@ -1,0 +1,6 @@
+package "jem" {
+    version "0.1.0"
+    entry "src/main.jhp"
+}
+dep gui git "https://github.com/jihoop-lang/gui.git" branch "main"
+dep tui git "https://github.com/jihoop-lang/tui.git" branch "main"

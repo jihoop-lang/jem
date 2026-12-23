@@ -1,0 +1,28 @@
+import "@jway/automation.jhps" as way
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "--safe-mode"])
+    let w = way.window(d, "Jem", app)
+    way.clipboard_set(d, "first\n한글 끝")
+    way.key(w, "Ctrl+v")
+    let caret = (95 * way.info(w).width + 150) * 4
+    way.wait_pixels(w, img => img[caret:caret+4] == b"\xc0\xe1\x73\xff")
+    way.key(w, "Ctrl+f")
+    way.type_text(w, "first")
+    way.key(w, "Return")
+    way.type_text(w, "one")
+    way.key(w, "Ctrl+s")
+    way.type_text(w, "one file.txt")
+    way.key(w, "Return")
+    way.sync(w)
+    assert(read_text("one file.txt") == "one\n한글 끝")
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "!")
+    way.key(w, "Ctrl+Shift+s")
+    way.type_text(w, "copy.txt")
+    way.key(w, "Return")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+    assert(read_text("one file.txt") == "one\n한글 끝")
+    assert(read_text("copy.txt") == "one\n한글 끝!")
+})

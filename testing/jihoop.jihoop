@@ -1,0 +1,4 @@
+package "jem-tests" {
+    entry "edit.jhps"
+}
+dep jway path "../../jway"

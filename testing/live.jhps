@@ -1,0 +1,66 @@
+import "@jway/automation.jhps" as way
+import "window.jhps" { ready }
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "init.jhps"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let initial = way.info(w)
+    way.key(w, "Alt+x")
+    way.info(w, after=initial.frame)
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+a")
+    way.key(w, "Ctrl+Return")
+    let deadline = monotonic_ns() + 3000000000
+    // C-l becomes select-all only after a successful live reload.
+    way.key(w, "Right")
+    while true {
+        assert(monotonic_ns() < deadline, "Script keymap was not installed")
+        way.key(w, "Ctrl+l")
+        way.key(w, "Ctrl+c")
+        way.sync(w)
+        let selection = try { way.clipboard_get(d, 50) } catch err { "" }
+        if selection == read_text("init.jhps") { break }
+        sleep_ms(10)
+    }
+    way.key(w, "Right")
+    way.type_text(w, "Jem")
+    way.key(w, "Ctrl+b")
+    while true {
+        assert(monotonic_ns() < deadline, "Script edit did not arrive")
+        way.key(w, "Ctrl+s")
+        way.sync(w)
+        if read_text("init.jhps").ends_with("[Jem]") { break }
+        sleep_ms(10)
+    }
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Alt+x")
+    way.type_text(w, "up")
+    way.key(w, "Tab")
+    way.key(w, "Return")
+    while true {
+        assert(monotonic_ns() < deadline, "Uppercase did not arrive")
+        way.key(w, "Ctrl+s")
+        way.sync(w)
+        if read_text("init.jhps").ends_with("JEM") { break }
+        sleep_ms(10)
+    }
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+Home")
+    let before = way.info(w)
+    way.key(w, "Ctrl+s")
+    way.key(w, "Down")
+    way.key(w, "Down")
+    let caret = (120 * before.width + 80) * 4
+    let dot = (23 * before.width + 115) * 4
+    way.wait_pixels(w, fn(img) {
+        img[caret:caret+4] == b"\xc0\xe1\x73\xff" && img[dot:dot+4] == b"\x2b\x1e\x18\xff"
+    }, after=before.frame)
+    way.screenshot(d, args[0])
+    way.request_close(w)
+    assert(way.wait(app) == 0)
+}, width=980, height=660)

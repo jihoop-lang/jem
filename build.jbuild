@@ -1,0 +1,93 @@
+build {
+    exec "mkdir" "-p" "out/bin"
+    exec "${jihoop}" "build" "-O0" "-o" "out/bin/jem"
+    exec "sh" "-eu" "-c" `gui=$("$1" path gui)
+        ln -sfnT "$gui/assets" out/assets` "assets" "${jihoop}"
+    // Direct development launches use the same VM as jbuild run.
+    exec "ln" "-sfnT" "${script}" "out/bin/jihoop-script"
+    exec "ln" "-sfnT" "../extensions" "out/extensions"
+    exec "ln" "-sfnT" "bin/jem" "out/jem"
+}
+
+group editor "Buffer and file operations" {
+    each { native "tests/editor.jhp" "${source}" expect }
+    case unicode "Delete Hangul, accented text and joined emoji by cluster" "unicode"
+    case search "Search across the gap, wrap and skip matches inside clusters" "search"
+    case history "Restore multi-line selections and discard redo after a new edit" "history"
+    case disk "Round trip UTF-8 and refuse to overwrite external changes" "disk"
+}
+
+group extensions "Jihoop Script integration" {
+    test limits "Round trip 64 KiB, interrupt a blocked callback and reload a clean VM" {
+        env "JIHOOP_SCRIPT" "${script}"
+        exec "${jihoop}" "run" "tests/extensions.jhp" "--" "limits" timeout 6
+    }
+    test live "Run a user command, discard stale edits and recover from broken settings" {
+        env "JIHOOP_SCRIPT" "${script}"
+        exec "${jihoop}" "run" "tests/extensions.jhp" timeout 10
+    }
+}
+
+group workers "Background diagnostic streams" {
+    matrix "-O0" "-O3"
+    each { native "tests/workers.jhp" "${source}" "${variant}" expect }
+    case fragments "Split UTF-8 and headers, skip bad JSON and reject oversized frames" "fragments"
+    case large "Edit during a single multi-megabyte response with 50000 diagnostics" "large"
+    case flood "Keep editing during 25001 notifications and observe the last empty list" "flood"
+    case shutdown "Distinguish truncated input from cancellation without a writer wakeup" "shutdown"
+}
+
+target compositor "Build the private Wayland compositor" {
+    exec "${self}" "-C" "../jway" "build"
+}
+fixture desktop {
+    needs build
+    needs compositor
+    env "JEM" "${bin}"
+    env "JIHOOP_SCRIPT" "${script}"
+    env "JWAY" "${root}/../jway/out/jway"
+    env "JIHOOP_GUI_SHM" "1"
+    env "HOME" "${tmp}"
+    env "XDG_CONFIG_HOME" "${tmp}/config"
+    unset "JEM_FONT"
+    cwd "${tmp}"
+}
+
+group display "Wayland interaction on a private jway display" optional {
+    before {
+        use desktop
+    }
+    test highlight "Render plain text for other extensions and highlight Jihoop and Script" {
+        exec "${script}" "run" "--offline" "${root}/testing/highlight.jhps" timeout 20
+    }
+    test scratch "Paste a multi-line selection, find across wrap and save a separate copy" {
+        exec "${script}" "run" "--offline" "${root}/testing/scratch.jhps" timeout 20
+    }
+    test edit "Compose Korean text, undo, save and guard an unsaved close" {
+        exec "${script}" "run" "--offline" "${root}/testing/edit.jhps" timeout 20
+    }
+    test live "Evaluate user bindings, undo an extension and invoke a command from the palette" {
+        // Exercise direct launch without jbuild's environment override.
+        unset "JIHOOP_SCRIPT"
+        exec "cp" "${root}/examples/init.jhps" "init.jhps"
+        exec "${script}" "run" "--offline" "${root}/testing/live.jhps" "--" "${root}/out/live.bmp" timeout 20
+        exec "cmp" "init.jhps" "${root}/examples/init.jhps"
+    }
+}
+
+group stress "Interactive latency under load" optional {
+    test responsive "Type, redraw and save while both LSP and Script workers are busy" {
+        use desktop
+        exec "mkdir" "-p" "config/jem"
+        write "config/jem/init.jhps" `
+            command("pause", fn(text) {
+                write_text("busy", "yes")
+                while !exists("done") { sleep_ms(10) }
+                write_text("returned", "yes")
+                "obsolete"
+            })
+            bind("C-b", "pause")
+        `
+        exec "${script}" "run" "--offline" "${root}/testing/responsive.jhps" "--" "${root}/testing/flood.jhps" timeout 20
+    }
+}

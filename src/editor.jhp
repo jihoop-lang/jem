@@ -1,0 +1,371 @@
+import gui as ui
+import tui
+import "buffer.jhp" as doc
+import "files.jhp" as files
+import "script.jhp" as script
+import "stream.jhp" as stream
+import std.arena as mem
+import std.bytes *
+import std.utf8
+import std.atomic { load_acquire }
+
+pub const CW = 10
+pub const CH = 25
+pub const LEFT = 80
+pub const TOP = 58
+pub const BOTTOM = 42
+pub const COMMAND = 1
+pub const OPEN = 2
+pub const SAVE = 3
+pub const FIND = 4
+
+pub struct Editor {
+    window: ui.Window, font: ui.CellFont, small: ui.CellFont
+    d: doc.Doc, file: files.File, temp: *mem.Arena
+    host: script.Host, safe: bool, monitor: stream.Monitor
+    watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
+    top: i64, line: i64, left: i64, scroll: i64, follow: bool
+    focused: bool, dragging: bool, quit: bool, confirm: bool, dirty: bool
+    prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
+    notice: *u8, clip: *u8, menu: i64
+}
+
+pub fn init(e: *Editor, a: *mem.Arena) {
+    doc.init(&e.d, a)
+    files.init(&e.file, a)
+    e.input = mem.buffer(a)
+    e.pending = mem.buffer(a)
+    e.clip = mem.alloc(a, ui.CLIPBOARD_LIMIT)
+    e.temp = mem.arena()
+    e.focused = true
+    e.dirty = true
+    e.follow = true
+    e.diagnostics = -1
+}
+
+pub fn rows(e: *Editor) -> i64 {
+    let count = (e.window.height - TOP - BOTTOM) / CH
+    if count < 1 { 1 } else { count }
+}
+
+pub fn scroll(e: *Editor, delta: i64) {
+    var n = delta
+    while n > 0 {
+        let last = doc.finish(&e.d, e.top)
+        if last == e.d.size { break }
+        e.top = last + 1
+        e.line += 1
+        n -= 1
+    }
+    while n < 0 && e.top > 0 {
+        e.top = doc.start(&e.d, e.top - 1)
+        e.line -= 1
+        n += 1
+    }
+    e.follow = false
+    e.dirty = true
+}
+
+// Re-anchor from the point after edits. A selection can start above the
+// viewport, invalidating the previous top offset.
+pub fn reveal(e: *Editor) {
+    if !e.follow { return }
+    let d = &e.d
+    let height = rows(e)
+    var top = e.line
+    if d.row < top { top = d.row }
+    if d.row >= top + height { top = d.row - height + 1 }
+    e.top = doc.start(d, d.point)
+    e.line = d.row
+    scroll(e, top - d.row)
+    let width = (e.window.width - LEFT - 16) / CW
+    let col = doc.column(d)
+    if col < e.left { e.left = col }
+    if col >= e.left + width { e.left = col - width + 1 }
+}
+
+fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
+    reveal(e)
+    let d = &e.d
+    var line = e.top
+    var n = (y - TOP) / CH
+    if n >= rows(e) { n = rows(e) - 1 }
+    while n > 0 {
+        let end = doc.finish(d, line)
+        if end == d.size { break }
+        line = end + 1
+        n -= 1
+    }
+    doc.move(d, doc.locate(d, line, (x - LEFT) / CW + e.left), extend)
+    e.follow = true
+    e.dirty = true
+}
+
+pub fn request_quit(e: *Editor) {
+    if e.d.state == e.d.saved || e.confirm { e.quit = true; return }
+    e.confirm = true
+    e.prompt = 0
+    e.notice = "Unsaved changes. Ctrl+S to save or Ctrl+Q again to discard."
+    e.dirty = true
+}
+
+fn prompt(e: *Editor, mode: i64) {
+    e.prompt = mode
+    e.input.len = 0
+    e.menu = 0
+    e.pending.len = 0
+    e.notice = null
+}
+
+fn save(e: *Editor, path: *u8) {
+    mem.reset_arena(e.temp)
+    let error = files.save(&e.file, path, &e.d, e.temp)
+    e.notice = if error == null { "Saved" } else { error }
+}
+
+fn copy(e: *Editor, cut: bool) {
+    let d = &e.d
+    let p = doc.first(d)
+    let end = doc.last(d)
+    if p == end { return }
+    if end - p > ui.CLIPBOARD_LIMIT { e.notice = "Selection exceeds clipboard limit"; return }
+    doc.copy(d, p, end, e.clip)
+    if !ui.copy_text(&e.window, e.clip, end - p) { e.notice = "Clipboard unavailable"; return }
+    if cut { doc.erase(d, false) }
+}
+
+pub fn suggestion(e: *Editor, index: i64) -> *u8 {
+    let names = ["save-buffer", "save-as", "open-file", "find", "undo", "redo", "select-all",
+                 "copy", "cut", "paste", "eval-region", "reload-config", "quit"]
+    let m = &e.host.active
+    let prefix = mem.as_c_string(e.input)
+    var i = 0
+    var n = 0
+    while i < m.count + 13 {
+        var name: *u8 = null
+        if i < m.count {
+            if m.keys[i] == null { name = m.names[i] }
+        } else { name = names[i - m.count] }
+        if name != null && has_prefix(name, prefix) {
+            if n == index { return name }
+            n += 1
+        }
+        i += 1
+    }
+    null
+}
+
+pub fn run(e: *Editor, name: *u8) {
+    let d = &e.d
+    let reload = equal(name, "reload-config") || equal(name, "eval-region")
+    if reload || script.has(&e.host.active, name) {
+        if e.safe { e.notice = "Scripts disabled in safe mode" }
+        else if e.host.busy { e.notice = "Script busy" }
+        else if !script.submit(&e.host, d, name, e.file.path, reload, equal(name, "eval-region")) {
+            e.notice = "Script unavailable or region over 64 KiB"
+        }
+    } else if equal(name, "quit") { request_quit(e) }
+    else if equal(name, "open-file") {
+        if d.state != d.saved { e.notice = "Save changes before opening a file" }
+        else { prompt(e, OPEN) }
+    } else if equal(name, "save-as") { prompt(e, SAVE) }
+    else if equal(name, "save-buffer") {
+        if e.file.path[0] == 0 { prompt(e, SAVE) }
+        else { save(e, e.file.path) }
+    } else if equal(name, "find") { prompt(e, FIND) }
+    else if equal(name, "undo") { doc.undo(d) }
+    else if equal(name, "redo") { doc.redo(d) }
+    else if equal(name, "select-all") { doc.move(d, 0, false); doc.move(d, d.size, true) }
+    else if equal(name, "copy") { copy(e, false) }
+    else if equal(name, "cut") { copy(e, true) }
+    else if equal(name, "paste") { ui.request_paste(&e.window); }
+    else { e.notice = "Unknown command" }
+}
+
+fn accept(e: *Editor) {
+    let mode = e.prompt
+    e.prompt = 0
+    let text = mem.as_c_string(e.input)
+    if mode == COMMAND {
+        let match_name = suggestion(e, e.menu)
+        if match_name != null { run(e, match_name) }
+        else { run(e, text) }
+    } else if mode == SAVE { save(e, text) }
+    else if mode == FIND {
+        mem.reset_arena(e.temp)
+        if !doc.find(&e.d, text, e.input.len, e.temp) { e.notice = "No match" }
+    }
+    else if mode == OPEN {
+        mem.reset_arena(e.temp)
+        if e.d.state != e.d.saved { e.notice = "Unsaved changes" }
+        else if !files.open(&e.file, text, &e.d, e.temp) { e.notice = "Cannot open file (regular UTF-8, up to 8 MiB)" }
+        else { e.left = 0; e.notice = if e.file.exists { "Opened" } else { "New file" } }
+    }
+}
+
+fn insert(e: *Editor, s: *u8, n: i64) {
+    if n <= 0 { return }
+    e.follow = true
+    e.dirty = true
+    e.notice = null
+    e.confirm = false
+    if e.prompt != 0 {
+        if n + e.input.len <= 4095 && doc.valid(s, n) {
+            mem.append(e.input, s, n)
+            e.menu = 0
+        }
+    } else if !doc.insert(&e.d, s, n) { e.notice = "Expected UTF-8 text up to 8 MiB" }
+}
+
+fn shortcut(e: *Editor, c: u8, mods: i64) -> *u8 {
+    var key: [6]u8 = ['C', '-', 'S', '-', c, 0]
+    if mods == ui.CTRL || mods == ui.ALT {
+        if mods == ui.ALT { key[0] = 'M' }
+        key[2] = c
+        key[3] = 0
+    } else if mods != (ui.CTRL | ui.SHIFT) { return null }
+    let bound = script.lookup(&e.host.active, &key[0])
+    if bound != null { return bound }
+    if mods == (ui.CTRL | ui.SHIFT) {
+        if c == 'z' { return "redo" }
+        if c == 's' { return "save-as" }
+    }
+    if mods != ui.CTRL { return null }
+    if c == 's' { return "save-buffer" }
+    if c == 'o' { return "open-file" }
+    if c == 'q' { return "quit" }
+    if c == 'a' { return "select-all" }
+    if c == 'x' { return "cut" }
+    if c == 'c' { return "copy" }
+    if c == 'v' { return "paste" }
+    if c == 'f' { return "find" }
+    if c == 'z' { return "undo" }
+    if c == 'y' { return "redo" }
+    null
+}
+
+pub fn key(e: *Editor, code: i64, mods: i64) {
+    e.dirty = true
+    e.follow = true
+    e.notice = null
+    let d = &e.d
+    let c = if code < 128 { ascii_lower(code as u8) } else { 0 as u8 }
+    if mods != ui.CTRL || c != 'q' { e.confirm = false }
+    if mods == ui.CTRL && c == 'g' { script.cancel(&e.host); prompt(e, 0); return }
+    if code == 27 { prompt(e, 0); d.mark = d.point; return }
+    if e.prompt != 0 {
+        if code == 13 { accept(e); return }
+        if code == 8 {
+            e.input.len = tui.previous(e.input.data, e.input.len)
+            e.menu = 0
+            return
+        }
+        if mods == ui.CTRL && c == 'v' { ui.request_paste(&e.window); return }
+        if e.prompt == COMMAND {
+            if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
+            if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
+            if code == 9 {
+                let name = suggestion(e, e.menu)
+                if name != null { e.input.len = 0; mem.append_string(e.input, name); e.menu = 0 }
+                return
+            }
+        }
+    } else {
+        if (mods == ui.ALT && c == 'x') || (mods == ui.CTRL && c == 'p') { prompt(e, COMMAND); return }
+        if code == ui.F1 + 4 { run(e, "reload-config"); return }
+        if mods == ui.CTRL && code == 13 { run(e, "eval-region"); return }
+        let name = shortcut(e, c, mods)
+        if name != null { run(e, name); return }
+        if e.host.busy && e.host.reload && (mods & (ui.CTRL | ui.ALT)) != 0 && c >= 'a' && c <= 'z' {
+            e.notice = "Loading commands. Try the shortcut again."
+            return
+        }
+        let extend = (mods & ui.SHIFT) != 0
+        let ctrl = (mods & ui.CTRL) != 0
+        if code == ui.LEFT {
+            doc.move(d, if !extend && d.mark != d.point { doc.first(d) } else { doc.previous(d, d.point) }, extend)
+            return
+        }
+        if code == ui.RIGHT {
+            doc.move(d, if !extend && d.mark != d.point { doc.last(d) } else { doc.next(d, d.point) }, extend)
+            return
+        }
+        if code == ui.UP || code == ui.DOWN { doc.vertical(d, if code == ui.UP { -1 } else { 1 }, extend); return }
+        if code == ui.PAGE_UP || code == ui.PAGE_DOWN {
+            doc.vertical(d, if code == ui.PAGE_UP { -rows(e) } else { rows(e) }, extend)
+            return
+        }
+        if code == ui.HOME { doc.move(d, if ctrl { 0 } else { doc.start(d, d.point) }, extend); return }
+        if code == ui.END { doc.move(d, if ctrl { d.size } else { doc.finish(d, d.point) }, extend); return }
+        if code == 8 || code == ui.DELETE { doc.erase(d, code == 8); return }
+        if code == 13 { insert(e, "\n", 1); return }
+        if code == 9 { insert(e, "\t", 1); return }
+    }
+    if (mods & (ui.CTRL | ui.ALT | ui.SUPER)) == 0 && code <= 0x10ffff && tui.printable(code) {
+        var bytes = zeroed([4]u8)
+        let n = utf8.encode(code, &bytes)
+        insert(e, &bytes[0], n)
+    }
+}
+
+pub fn event(e: *Editor, ev: ui.Event) {
+    match ev {
+        ui.Stroke(code, mods) => { key(e, code, mods) }
+        ui.Quit => { request_quit(e) }
+        ui.Redraw => { e.follow = true; e.dirty = true }
+        ui.Focus(active) => {
+            e.focused = active
+            e.dirty = true
+            if !active { e.dragging = false; e.pending.len = 0 }
+        }
+        ui.Commit(data, n) => { e.pending.len = 0; insert(e, data, n) }
+        ui.Preedit(data, n, begin, end) => {
+            e.pending.len = 0
+            mem.append(e.pending, data, n)
+            e.caret = begin
+            e.anchor = end
+            e.dirty = true
+            e.follow = true
+        }
+        ui.Clipboard(data, n) => { insert(e, data, n) }
+        ui.Click(x, y) => {
+            e.confirm = false
+            e.notice = null
+            if e.prompt != 0 { prompt(e, 0); e.dirty = true }
+            else if y < TOP - 8 && e.window.width >= 570 && x >= e.window.width - 175 {
+                prompt(e, COMMAND)
+                e.dirty = true
+            } else if y < TOP - 8 { ui.begin_move(&e.window); }
+            else if y < e.window.height - BOTTOM {
+                e.dragging = true
+                mouse(e, x, y, (ui.modifiers(&e.window) & ui.SHIFT) != 0)
+            }
+        }
+        ui.Motion(x, y) => { if e.dragging { mouse(e, x, y, true) } }
+        ui.Release(x, y) => { if e.dragging { mouse(e, x, y, true); e.dragging = false } }
+        ui.Scroll(_, dy) => {
+            e.scroll += dy
+            let lines = e.scroll / 2560
+            if lines != 0 {
+                e.scroll = e.scroll % 2560
+                scroll(e, if lines > 20 { 20 } else if lines < -20 { -20 } else { lines })
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn sample(e: *Editor) {
+    let m = &e.monitor
+    // A terminal status stops future sampling. Acquire it before the
+    // counters so the final publication cannot be missed at EOF.
+    let status = load_acquire(&m.status)
+    let frames = load_acquire(&m.messages)
+    if frames != e.frames || status != e.status {
+        e.frames = frames
+        e.status = status
+        e.diagnostics = load_acquire(&m.latest)
+        e.invalid = load_acquire(&m.invalid)
+        e.dirty = true
+    }
+}
