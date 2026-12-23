@@ -1,0 +1,199 @@
+// Included by editor.jhp. The dashboard is a prompt over the current
+// workspace. Neither shortcuts nor IME commits reach the hidden document.
+fn git_hide(e: *Editor) {
+    let b = &e.git
+    if b.plan != null && board.mode(b) != board.APPLY { board.dismiss(b) }
+    board.pause(b)
+    prompt(e, 0)
+}
+
+fn git_back(e: *Editor) {
+    let b = &e.git
+    if b.full { b.full = false; b.left = 0 }
+    else if b.plan != null && board.mode(b) != board.APPLY { board.dismiss(b) }
+    else if b.since && !board.switching(b) { board.compare_view(b, false) }
+    else { git_hide(e) }
+}
+
+fn git_action(e: *Editor, action: i64) {
+    let b = &e.git
+    if board.current(b).repo == null || b.plan != null || b.since { return }
+    if action == op.COMMIT {
+        board.pause(b)
+        prompt(e, MESSAGE)
+    } else { board.review(b, action, "") }
+}
+
+fn accept_message(e: *Editor, text: *u8, n: i64) {
+    var i = 0
+    while i < n && ascii_space(text[i]) { i += 1 }
+    if i == n { return }
+    let b = &e.git
+    if b.plan == null { board.review(b, op.COMMIT, text) }
+    else { b.plan.items[b.target].message = mem.substring(b.plan.storage, text, n) }
+    prompt(e, GIT)
+}
+
+fn edit_message(e: *Editor) {
+    let b = &e.git
+    if b.plan.action != op.COMMIT || b.plan.done { return }
+    let item = &b.plan.items[b.target]
+    if item.error != null { return }
+    prompt(e, MESSAGE)
+    mem.append_string(e.input, item.message)
+}
+
+fn git_open(e: *Editor) {
+    let row = board.current(&e.git)
+    if row.file == null || row.file.nested { return }
+    let temp = mem.arena()
+    let path = status.path_in(temp, row.repo.path, row.file.path)
+    if os_file_info(path, false).kind != OS_REGULAR || !visit(e, path) { e.notice = "Cannot open this path in Jem" }
+    else { board.pause(&e.git) }
+    mem.release(temp)
+}
+
+fn git_move(b: *board.Board, amount: i64) {
+    let count = if b.plan != null { b.plan.count } else { b.count }
+    let next = (if b.plan != null { b.target } else { b.index }) + amount
+    board.select(b, if next < 0 { 0 } else if next >= count { count - 1 } else { next })
+}
+
+fn git_key(e: *Editor, code: i64, c: u8, mods: i64) {
+    let b = &e.git
+    if mods == ui.CTRL && c == 'q' { request_quit(e); return }
+    if mods == ui.ALT && c == 'g' { git_hide(e); return }
+    if code == 27 || (mods == ui.CTRL && c == 'g') { git_back(e); return }
+    if board.waiting(b) { return }
+    if mods == ui.SHIFT && c == 'b' { board.compare_view(b, true); return }
+    if mods != 0 { return }
+    let g = layout.layout(b, e.window.width, e.window.height)
+    if c == 'q' { git_back(e); return }
+    if c == 'd' || (b.full && code == 13) {
+        if board.current(b).repo != null { b.full = !b.full; b.left = 0 }
+        return
+    }
+    if b.full {
+        if code == ui.LEFT && b.left >= 8 { b.left -= 8 }
+        if code == ui.RIGHT && b.left < 4096 { b.left += 8 }
+        if code == ui.UP { layout.scroll(b, g, -1) }
+        if code == ui.DOWN { layout.scroll(b, g, 1) }
+        if code == ui.PAGE_UP { layout.scroll(b, g, -g.lines) }
+        if code == ui.PAGE_DOWN { layout.scroll(b, g, g.lines) }
+        if code == ui.HOME { b.offset = 0; b.left = 0 }
+        if code == ui.END { layout.scroll(b, g, 100000) }
+        if c == 'o' && b.plan == null { git_open(e) }
+        return
+    }
+    if code == ui.UP || c == 'k' { git_move(b, -1); return }
+    if code == ui.DOWN || c == 'j' { git_move(b, 1); return }
+    if code == ui.PAGE_UP { git_move(b, -g.rows); return }
+    if code == ui.PAGE_DOWN { git_move(b, g.rows); return }
+    if code == ui.HOME { git_move(b, -100000); return }
+    if code == ui.END { git_move(b, 100000); return }
+    if b.plan != null {
+        if b.plan.done && code == 13 { board.dismiss(b) }
+        else if c == 'm' { edit_message(e) }
+        else if c == 'y' { board.confirm(b) }
+        else if code == 13 { b.full = true }
+        return
+    }
+    let row = board.current(b)
+    if code == 13 && row.repo != null {
+        if row.file != null || row.repo.count == 0 { b.full = true }
+        else { board.expand(b, !row.repo.expanded) }
+    } else if code == ui.LEFT { board.expand(b, false) }
+    else if code == ui.RIGHT { board.expand(b, true) }
+    else if code == 32 { board.toggle(b) }
+    else if c == 'a' { board.mark_all(b) }
+    else if c == 'g' { board.refresh(b) }
+    else if c == 'b' { board.checkpoint(b) }
+    else if c == 'v' { board.compare_view(b, false) }
+    else if c == 'f' { board.filter(b, (b.filter + 1) % board.FILTERS) }
+    else if c == 'o' { git_open(e) }
+    else if c == 's' { git_action(e, op.STAGE) }
+    else if c == 'u' { git_action(e, op.UNSTAGE) }
+    else if c == 'c' { git_action(e, op.COMMIT) }
+    else if c == 'p' { git_action(e, op.PUSH) }
+}
+
+fn git_click(e: *Editor, x: i64, y: i64) {
+    e.notice = null
+    e.dirty = true
+    let b = &e.git
+    let width = e.window.width
+    let g = layout.layout(b, width, e.window.height)
+    if y < tabs.HEIGHT {
+        let r = tabs.layout(&e.buffers, width)
+        git_hide(e)
+        if x < r.git || x >= r.buffers { header_click(e, x) }
+        return
+    }
+    if y < g.bar {
+        if x >= width - 54 { git_back(e) }
+        else if b.plan == null && x >= width - 160 { board.refresh(b) }
+        else if !b.since && width >= 940 && x >= width - 656 && x < width - 528 { board.checkpoint(b) }
+        return
+    }
+    if board.waiting(b) { return }
+    if y < g.top {
+        if b.full { git_back(e); return }
+        if b.since {
+            if x >= width - 164 && x < width - 14 { board.compare_view(b, true) }
+            else if x >= 12 && x < 162 { board.compare_view(b, false) }
+            return
+        }
+        if b.plan != null {
+            if x >= width - 142 && x < width - 16 && y >= g.bar + 7 && y < g.bar + 34 {
+                if b.plan.done { board.dismiss(b) } else { board.confirm(b) }
+            } else if x < 120 { board.dismiss(b) }
+            else if width > 620 && x >= width - 300 && x < width - 156 { edit_message(e) }
+        } else if width >= 780 {
+            if x >= g.actions && x < g.actions + 4 * layout.ACTION {
+                git_action(e, (x - g.actions) / layout.ACTION + 1)
+            } else if x >= 12 && x < 12 + board.FILTERS * g.filter {
+                board.filter(b, (x - 12) / g.filter)
+            }
+        } else if x < 140 { board.filter(b, (b.filter + 1) % board.FILTERS) }
+        else if x >= width - 210 && x < width - 10 { git_action(e, (x - width + 210) / 50 + 1) }
+        return
+    }
+    if y >= g.bottom { return }
+    if x < g.split {
+        let line = (y - g.top) / layout.ROW
+        if line >= g.rows { return }
+        if b.plan != null { board.select(b, b.plan_top + line); return }
+        let i = b.top + line
+        if i >= b.count { return }
+        let again = i == b.index
+        board.select(b, i)
+        let row = board.current(b)
+        if !b.since && row.file == null && x >= 32 && x < 62 { board.toggle(b) }
+        else if row.file == null && row.repo.count > 0 && (again || x < 32) {
+            board.expand(b, !row.repo.expanded)
+        } else if again || (row.file != null && g.split == width) { b.full = true }
+    } else if b.plan == null {
+        let row = board.current(b)
+        if row.file != null { b.full = !b.full; b.left = 0 }
+        else if row.repo != null && y >= g.detail {
+            let line = b.offset + (y - g.detail) / layout.LINE
+            if line < row.repo.count {
+                board.expand(b, true)
+                board.select(b, b.index + 1 + line)
+            }
+        }
+    }
+}
+
+fn git_wheel(e: *Editor, dy: i64) {
+    let b = &e.git
+    if board.waiting(b) { return }
+    b.wheel += dy
+    let lines = b.wheel / 2560
+    if lines == 0 { return }
+    b.wheel = b.wheel % 2560
+    let g = layout.layout(b, e.window.width, e.window.height)
+    if e.pointer_x >= g.split { layout.scroll(b, g, lines) }
+    else { git_move(b, lines) }
+    e.dirty = true
+}

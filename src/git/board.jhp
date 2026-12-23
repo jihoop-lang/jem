@@ -1,0 +1,396 @@
+// A single worker serializes Git requests. The UI can keep navigating the
+// last complete snapshot during a scan and drops superseded previews.
+import "status.jhp" as state
+import "preview.jhp" as preview
+import "actions.jhp" as op
+import "process.jhp" as git
+import "checkpoint.jhp" as cp
+import std.arena as mem
+import std.bytes *
+import std.thread
+import std.atomic
+import libjihoop.linux { os_millis, os_readlink }
+
+pub const ALL = 0
+pub const CHANGED = 1
+pub const AHEAD = 2
+pub const CONFLICTS = 3
+pub const FILTERS = 4
+pub const SCAN = 1
+pub const PREVIEW = 2
+pub const PREPARE = 3
+pub const APPLY = 4
+pub const CAPTURE = 5
+
+pub struct Row { repo: *state.Repo, file: *state.Change }
+
+struct Job {
+    task: thread.Thread, client: git.Client, kind: i64
+    root: *u8, snapshot: *state.Snapshot, row: Row, page: *preview.Page, plan: *op.Plan
+    base: *state.Snapshot, problem: *u8
+}
+
+pub struct Board {
+    root: *u8, name: *u8, job: Job, next: i64, pending: i64, need_page: bool
+    snapshot: *state.Snapshot, rows: *Row, count: i64, index: i64, top: i64, filter: i64
+    page: *preview.Page, full: bool, offset: i64, left: i64, wheel: i64
+    plan: *op.Plan, target: i64, plan_top: i64, progress: i64, error: *u8
+    base: *state.Snapshot, since: bool, clearing: bool, rescan: bool, warning: *u8
+}
+
+pub fn init(b: *Board, a: *mem.Arena, entries: **u8, root: *u8) {
+    b.root = root
+    b.job.root = root
+    b.job.client.entries = git.environment(a, entries)
+    var title = root
+    if equal(root, ".") {
+        let path = mem.alloc(a, 4097)
+        let n = os_readlink("/proc/self/cwd", path, 4096)
+        if n > 0 && n < 4096 { title = path }
+    }
+    var i = length(title)
+    while i > 0 && title[i-1] != '/' { i -= 1 }
+    b.name = state.display(a, if title[i] == 0 { title } else { title + i })
+}
+
+pub fn current(b: *Board) -> Row {
+    if b.index < 0 || b.index >= b.count { return zeroed(Row) }
+    b.rows[b.index]
+}
+
+pub fn mode(b: *Board) -> i64 {
+    if b.pending != 0 { b.pending } else { b.job.kind }
+}
+
+pub fn switching(b: *Board) -> bool {
+    mode(b) == CAPTURE || b.rescan || (b.snapshot != null && b.snapshot.since != b.since)
+}
+
+pub fn waiting(b: *Board) -> bool { mode(b) == PREPARE || mode(b) == APPLY || switching(b) }
+
+pub fn marked(b: *Board) -> i64 {
+    if b.snapshot == null { return 0 }
+    var i = 0
+    var n = 0
+    while i < b.snapshot.count {
+        if b.snapshot.repos[i].marked { n += 1 }
+        i += 1
+    }
+    n
+}
+
+fn visible(b: *Board, r: *state.Repo) -> bool {
+    if b.since { return r.count > 0 || r.error != null }
+    b.filter == ALL || b.filter == CHANGED && r.count > 0 ||
+    b.filter == AHEAD && r.ahead > 0 || b.filter == CONFLICTS && r.conflicts > 0
+}
+
+fn selectable(r: *state.Repo) -> bool {
+    r.error == null && r.conflicts == 0 && (r.count > 0 || r.ahead > 0)
+}
+
+pub fn toggle(b: *Board) {
+    if b.since { return }
+    let r = current(b).repo
+    if r != null && selectable(r) { r.marked = !r.marked }
+}
+
+pub fn mark_all(b: *Board) {
+    if b.snapshot == null || b.since { return }
+    var i = 0
+    var select = false
+    while i < b.snapshot.count {
+        let r = b.snapshot.repos[i]
+        if visible(b, r) && selectable(r) && !r.marked { select = true }
+        i += 1
+    }
+    i = 0
+    while i < b.snapshot.count {
+        let r = b.snapshot.repos[i]
+        r.marked = select && visible(b, r) && selectable(r)
+        i += 1
+    }
+}
+
+fn cancel(b: *Board) {
+    if b.job.kind != 0 { atomic.store_release(&b.job.client.cancel, 1) }
+}
+
+pub fn pause(b: *Board) {
+    if b.job.kind == PREVIEW || b.job.kind == SCAN { cancel(b) }
+}
+
+fn drop_page(b: *Board) {
+    if b.page != null { mem.release(b.page.arena); b.page = null }
+    b.offset = 0
+    b.left = 0
+}
+
+fn change(b: *Board, keep: bool) {
+    if b.job.kind == PREVIEW { cancel(b) }
+    let row = current(b)
+    b.need_page = row.file != null || (row.repo != null && row.repo.ahead > 0)
+    if !keep || !b.need_page { drop_page(b) }
+    if row.repo == null { b.full = false }
+}
+
+pub fn select(b: *Board, index: i64) {
+    if b.plan != null {
+        if index >= 0 && index < b.plan.count && index != b.target {
+            b.target = index
+            b.offset = 0
+            b.left = 0
+        }
+    } else if index >= 0 && index < b.count && index != b.index {
+        b.index = index
+        change(b, false)
+    }
+}
+
+fn same(x: *state.Repo, y: *state.Repo) -> bool {
+    x.device == y.device && x.inode == y.inode && equal(x.path, y.path)
+}
+
+fn rebuild(b: *Board, previous: Row) {
+    b.count = 0
+    b.index = 0
+    var found = false
+    var i = 0
+    while i < b.snapshot.count {
+        let r = b.snapshot.repos[i]
+        i += 1
+        if !visible(b, r) { r.marked = false; continue }
+        let active = previous.repo != null && same(previous.repo, r)
+        if active { b.index = b.count; found = previous.file == null }
+        b.rows[b.count] = Row { repo: r, file: null }
+        b.count += 1
+        if !r.expanded { continue }
+        var j = 0
+        while j < r.count {
+            let f = &r.files[j]
+            // A staged deletion and an untracked replacement can have the
+            // same name. Stay on the same side of that pair after a scan.
+            if active && previous.file != null && equal(previous.file.path, f.path) &&
+               (!found || (previous.file.xy[0] == '?') == (f.xy[0] == '?')) {
+                b.index = b.count
+                found = true
+            }
+            b.rows[b.count] = Row { repo: r, file: f }
+            b.count += 1
+            j += 1
+        }
+    }
+    change(b, found)
+}
+
+pub fn expand(b: *Board, open: bool) {
+    let row = current(b)
+    if row.repo == null || row.repo.count == 0 { return }
+    row.repo.expanded = open
+    rebuild(b, row)
+}
+
+pub fn filter(b: *Board, value: i64) {
+    if b.since || b.snapshot == null || value < 0 || value >= FILTERS { return }
+    b.filter = value
+    b.top = 0
+    b.full = false
+    rebuild(b, current(b))
+}
+
+fn publish(b: *Board, s: *state.Snapshot) {
+    let previous = current(b)
+    let old = b.snapshot
+    var i = 0
+    while old != null && i < s.count {
+        let r = s.repos[i]
+        var j = 0
+        while j < old.count {
+            let prev = old.repos[j]
+            if same(prev, r) {
+                r.expanded = prev.expanded
+                r.marked = !b.since && prev.marked && selectable(r) && prev.error == null && equal(r.branch, prev.branch)
+                break
+            }
+            j += 1
+        }
+        i += 1
+    }
+    b.snapshot = s
+    b.rescan = false
+    b.rows = mem.alloc_array(Row, s.storage, s.count + s.files)
+    rebuild(b, previous)
+    if old != null { mem.release(old.storage) }
+    if b.clearing && !s.since {
+        mem.release(b.base.storage)
+        b.base = null
+        b.clearing = false
+    }
+}
+
+pub fn refresh(b: *Board) {
+    b.next = 0
+    b.warning = null
+    if b.job.kind == PREVIEW { cancel(b) }
+}
+
+pub fn compare_view(b: *Board, clear: bool) {
+    if b.base == null || b.clearing || b.plan != null || waiting(b) { return }
+    pause(b)
+    b.since = !clear && !b.since
+    b.clearing = clear
+    b.filter = ALL
+    b.full = false
+    drop_page(b)
+    refresh(b)
+}
+
+pub fn checkpoint(b: *Board) {
+    if b.plan != null || waiting(b) || b.clearing { return }
+    if b.base != null { compare_view(b, false); return }
+    pause(b)
+    b.warning = null
+    b.pending = CAPTURE
+}
+
+pub fn review(b: *Board, action: i64, message: *u8) {
+    let row = current(b)
+    if row.repo == null || b.plan != null || b.since || waiting(b) { return }
+    cancel(b)
+    b.plan = op.create(b.snapshot, action, row.repo, row.file)
+    if action == op.COMMIT {
+        let text = mem.substring(b.plan.storage, message, length(message))
+        var i = 0
+        while i < b.plan.count { b.plan.items[i].message = text; i += 1 }
+    }
+    b.full = false
+    b.progress = 0
+    b.target = 0
+    b.plan_top = 0
+    b.offset = 0
+    b.left = 0
+    b.pending = PREPARE
+}
+
+pub fn confirm(b: *Board) {
+    if b.plan == null || waiting(b) || b.plan.done || b.plan.ready == 0 { return }
+    b.full = false
+    b.offset = 0
+    b.pending = APPLY
+}
+
+fn release_plan(b: *Board) {
+    let plan = b.plan
+    if plan.done {
+        // The old index or branch no longer describes the next operation.
+        b.rescan = true
+        var i = 0
+        while i < plan.count {
+            let t = &plan.items[i]
+            // A skipped step (e.g. already staged) is not a failed command.
+            // Keep the selection through stage -> commit -> push.
+            if plan.succeeded < plan.ready { t.repo.marked = !t.success && !t.skipped }
+            else if plan.action == op.PUSH { t.repo.marked = false }
+            else if !t.skipped && t.only == null { t.repo.marked = true }
+            i += 1
+        }
+    }
+    mem.release(plan.storage)
+    b.plan = null
+    b.offset = 0
+    b.left = 0
+    b.full = false
+    refresh(b)
+}
+
+pub fn dismiss(b: *Board) {
+    if b.plan == null || mode(b) == APPLY { return }
+    if b.pending == PREPARE { b.pending = 0 }
+    if b.job.kind == PREPARE { cancel(b) }
+    else { release_plan(b) }
+}
+
+fn worker(j: *Job) {
+    let c = &j.client
+    if j.kind == SCAN || j.kind == CAPTURE {
+        j.snapshot = state.scan(c, j.root)
+        if j.kind == CAPTURE { j.problem = cp.capture(c, j.snapshot) }
+        else if j.base != null { cp.compare_with(c, j.base, j.snapshot) }
+    }
+    else if j.kind == PREVIEW {
+        j.page = preview.page(mem.arena())
+        if j.row.file != null { preview.file(c, j.page, j.row.repo, j.row.file) }
+        else { preview.commits(c, j.page, j.row.repo); }
+    } else if j.kind == PREPARE { op.prepare(c, j.plan) }
+    else if j.kind == APPLY { op.apply(c, j.plan) }
+}
+
+fn finish(b: *Board) {
+    let j = &b.job
+    thread.join(&j.task)
+    let kind = j.kind
+    j.kind = 0
+    if kind == SCAN {
+        if git.cancelled(&j.client) { mem.release(j.snapshot.storage) }
+        else { publish(b, j.snapshot); b.next = os_millis() + 2000 }
+        j.snapshot = null
+    } else if kind == CAPTURE {
+        if j.problem == null && !git.cancelled(&j.client) {
+            b.base = j.snapshot
+            compare_view(b, false)
+        } else { b.warning = j.problem; mem.release(j.snapshot.storage) }
+        j.snapshot = null
+    } else if kind == PREVIEW {
+        if git.cancelled(&j.client) { mem.release(j.page.arena) }
+        else {
+            if b.page != null { mem.release(b.page.arena) }
+            b.page = j.page
+        }
+        j.page = null
+    } else if kind == PREPARE && git.cancelled(&j.client) { release_plan(b) }
+    j.plan = null
+    j.base = null
+}
+
+pub fn tick(b: *Board, active: bool, now: i64) -> bool {
+    let j = &b.job
+    var redraw = false
+    if j.kind != 0 {
+        if thread.finished(&j.task) { finish(b); redraw = true }
+        else if j.kind == APPLY {
+            let n = atomic.load_acquire(&b.plan.completed)
+            if n != b.progress { b.progress = n; redraw = true }
+        }
+    }
+    if j.kind != 0 { return redraw }
+    if b.pending != 0 { j.kind = b.pending; j.plan = b.plan; b.pending = 0 }
+    else if active && b.plan == null {
+        if now >= b.next { j.kind = SCAN; j.base = if b.since { b.base } else { null } }
+        else if b.need_page { j.kind = PREVIEW; j.row = current(b); b.need_page = false }
+    }
+    if j.kind == 0 { return redraw }
+    j.client.cancel = 0
+    b.error = null
+    if thread.spawn(Job, &j.task, j, worker) <= 0 {
+        j.kind = 0
+        if b.plan != null { release_plan(b) }
+        b.error = "Cannot start Git worker"
+        b.next = now + 2000
+    }
+    true
+}
+
+pub fn timeout(b: *Board, active: bool, now: i64) -> i64 {
+    if b.job.kind != 0 || b.pending != 0 { return 16 }
+    if !active || b.plan != null { return -1 }
+    if b.need_page || b.next <= now { return 0 }
+    b.next - now
+}
+
+pub fn close(b: *Board) {
+    if b.job.kind != 0 { cancel(b); finish(b) }
+    if b.plan != null { mem.release(b.plan.storage) }
+    drop_page(b)
+    if b.snapshot != null { mem.release(b.snapshot.storage) }
+    if b.base != null { mem.release(b.base.storage) }
+}

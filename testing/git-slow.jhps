@@ -1,0 +1,29 @@
+import "@jway/automation.jhps" as way
+import "@termtests/terminal.jhps" { wait_file, line }
+import "window.jhps" { reaped, toggle }
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "--safe-mode", "draft"])
+    let w = way.window(d, "Jem", app)
+    way.type_text(w, "kept")
+    way.key(w, "Alt+g")
+    wait_file("pid")
+    way.key(w, "Escape")
+    way.type_text(w, " typing")
+    way.key(w, "Ctrl+s")
+    wait_file("draft", "kept typing")
+    reaped("pid")
+    unlink("pid")
+    toggle(w)
+    line(w, "greeting=continued; echo ready >ready")
+    wait_file("ready")
+    way.key(w, "Alt+g")
+    wait_file("pid")
+    way.key(w, "Alt+g")
+    line(w, "echo $greeting >result; exit")
+    wait_file("result", "continued\n")
+    reaped("pid")
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+})

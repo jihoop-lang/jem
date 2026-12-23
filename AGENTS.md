@@ -122,6 +122,9 @@ When refreshing them, keep this section with the project.
   results for the UI to sample. Avoid queuing a redraw per notification.
   Keep language-specific server integrations and highlighting for languages
   beyond Jihoop and Jihoop Script in optional extensions.
+- Keep Git processes and comparisons on the worker in `src/git/`. Pass
+  raw paths as literal arguments. Keep the reviewed snapshot alive until
+  the operation finishes and recheck each worktree before a write.
 - Read [README.md](README.md) and [README.ko.md](README.ko.md) and keep
   them in sync when behavior changes.
 
@@ -137,6 +140,11 @@ From the workspace root, run `jbuild -C jem build` and inspect
   `extensions/buffers` and `extensions/terminal` for worker replies.
 - Use `extensions/live` for stale edits and failed reloads and
   `extensions/limits` for cancellation and size limits.
+- Use `git/discover`, `git/preview`, `git/checkpoint` and `git/index`
+  for discovery and diffs. Use `git/literal`, `git/guard`, `git/retry`,
+  `git/upstream` and `git/batch` for writes to temporary repositories and
+  local bare remotes. The optional `git-ui` group drives a private jway
+  display for review, message editing, publishing and background refresh.
 - Use `workers/fragments` and `workers/shutdown` for stream boundaries and
   cancellation. Use `workers/flood` for bursts and `workers/large` for a
   single large notification.

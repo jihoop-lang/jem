@@ -1,0 +1,83 @@
+import "@jway/automation.jhps" as way
+import "window.jhps" { compose_hangul }
+import "@termtests/terminal.jhps" { line }
+
+fn git(...argv) {
+    let result = run(["git", ...argv])
+    assert(result.status == 0)
+    result
+}
+
+let mint = b"\xc0\xe1\x73\xff"
+let gold = b"\x85\xce\xff\xff"
+fn color(img, x, y) {
+    let p = (y*980 + x)*4
+    img[p:p+4]
+}
+
+fn dashboard(w) {
+    way.wait_pixels(w, img => color(img, 0, 150) == mint && color(img, 844, 120) != mint)
+}
+
+fn review(w, push=false) {
+    let button = if push { gold } else { mint }
+    way.wait_pixels(w, img => color(img, 845, 120) == button && color(img, 0, 150) == mint)
+}
+
+fn confirm(w) {
+    // Wait for the result page, not merely the keyboard acknowledgement.
+    let frame = way.info(w).frame
+    way.key(w, "y")
+    way.wait_pixels(w, img => color(img, 845, 120) == mint &&
+        color(img, 0, 150) == mint && b"\xc0\xe1\x73\xff" in img[630*980*4:], after=frame)
+    way.key(w, "Return")
+    dashboard(w)
+}
+
+for name in ["a", "b"] {
+    git("init", "-q", "--bare", "remotes/{name}")
+    git("init", "-q", "-b", "main", name)
+    git("-C", name, "commit", "--allow-empty", "-qm", "start")
+    git("-C", name, "remote", "add", "origin", "../remotes/{name}")
+    git("-C", name, "push", "-qu", "origin", "main")
+    write_text("{name}/note", "review this")
+}
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "--safe-mode"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Alt+g")
+    dashboard(w)
+    way.key(w, "a")
+    way.key(w, "s")
+    review(w)
+    way.key(w, "Escape")
+    dashboard(w)
+    for name in ["a", "b"] {
+        assert(run(["git", "-C", name, "diff", "--cached", "--quiet"]).status == 0)
+    }
+    way.key(w, "s")
+    review(w)
+    confirm(w)
+    // The selected repository's count changes from gold to mint.
+    way.wait_pixels(w, img => any([mint in img[(y*980+347)*4:(y*980+378)*4] for y in range(147,170)]))
+    way.key(w, "c")
+    compose_hangul(w)
+    way.key(w, "Return")
+    review(w)
+    way.key(w, "Down")
+    way.key(w, "m")
+    way.key(w, "Ctrl+u")
+    line(w, "Only b")
+    way.key(w, "Up")
+    review(w)
+    way.screenshot(d, args[0])
+    confirm(w)
+    way.wait_pixels(w, img => b"\xff\xba\x94\xff" in img[144*980*4:202*980*4])
+    way.key(w, "p")
+    review(w, true)
+    confirm(w)
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+}, width=980, height=660)

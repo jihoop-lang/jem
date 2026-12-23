@@ -1,0 +1,56 @@
+// Shared by painting, scrolling and pointer hit testing.
+import "board.jhp" as board
+import "../tabs.jhp" as tabs
+
+pub const ROW = 29
+pub const LINE = 24
+pub const TOOL = 42
+pub const ACTION = 100
+
+pub struct Layout {
+    bar: i64, top: i64, bottom: i64, split: i64, rows: i64
+    detail: i64, lines: i64, actions: i64, filter: i64
+}
+
+pub fn layout(b: *board.Board, width: i64, height: i64) -> Layout {
+    var g = zeroed(Layout)
+    g.bar = tabs.HEIGHT + (if height >= 320 { 56 } else { 0 })
+    g.top = g.bar + TOOL
+    g.bottom = height - tabs.FOOTER
+    g.rows = (g.bottom - g.top) / ROW
+    g.split = if b.full { 0 } else if width < 780 { width }
+              else if width > 1250 { 470 } else { width * 39 / 100 }
+    g.detail = g.top + (if height >= 320 { 76 } else { 26 })
+    g.lines = (g.bottom - g.detail) / LINE
+    g.actions = width - 14 - 4 * ACTION
+    g.filter = (g.actions - 20) / board.FILTERS
+    if g.filter > 100 { g.filter = 100 }
+    g
+}
+
+pub fn focus(top: i64, index: i64, count: i64, rows: i64) -> i64 {
+    var next = top
+    if index < next { next = index }
+    if index >= next + rows { next = index - rows + 1 }
+    if next + rows > count { next = count - rows }
+    if next < 0 { 0 } else { next }
+}
+
+pub fn detail_count(b: *board.Board) -> i64 {
+    if b.plan != null {
+        if board.waiting(b) { return 0 }
+        let t = &b.plan.items[b.target]
+        return t.details.count
+    }
+    let row = board.current(b)
+    let extra = if b.page == null { 0 } else { b.page.count }
+    if row.repo == null || row.file != null { return extra }
+    row.repo.count + (if row.repo.ahead > 0 { 2 + extra } else { 0 })
+}
+
+pub fn scroll(b: *board.Board, g: Layout, amount: i64) {
+    let last = detail_count(b) - g.lines
+    b.offset += amount
+    if b.offset > last { b.offset = last }
+    if b.offset < 0 { b.offset = 0 }
+}

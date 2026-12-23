@@ -1,0 +1,387 @@
+import "../src/git/status.jhp" as status
+import "../src/git/preview.jhp" as view
+import "../src/git/checkpoint.jhp" as cp
+import "../src/git/board.jhp" as board
+import "../src/git/process.jhp" as git
+import "../src/git/actions.jhp" as op
+import libjihoop.linux *
+import std.arena as mem
+import std.bytes *
+
+fn client(a: *mem.Arena) -> *git.Client {
+    let c = mem.alloc_one(git.Client, a)
+    var env: [10]*u8 = ["GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=file",
+                      "GIT_AUTHOR_NAME=Jem", "GIT_AUTHOR_EMAIL=jem@example.invalid",
+                      "GIT_COMMITTER_NAME=Jem", "GIT_COMMITTER_EMAIL=jem@example.invalid",
+                      "GIT_DIR=/missing", "GIT_INDEX_FILE=/missing", null]
+    c.entries = git.environment(a, &env[0])
+    c
+}
+
+pub fn discover() -> i64 {
+    let a = mem.arena()
+    let s = status.scan(client(a), ".")
+    if s.error != null || s.count != 3 || s.changed != 2 || s.errors != 0 { return 1 }
+    let hidden = s.repos[0]
+    let linked = s.repos[1]
+    if !equal(hidden.name, ".hidden") || !equal(hidden.branch, "trunk") || hidden.count != 1 ||
+       !equal(hidden.files[0].label, "한 글") || !equal(hidden.files[0].xy, "??") { return 2 }
+    if !equal(linked.name, "other work") || !equal(linked.branch, "linked") || linked.staged != 1 ||
+       !linked.stats || linked.added != 1 || linked.removed != 0 { return 3 }
+    if !equal(s.repos[2].path, ".") || s.repos[2].count != 0 { return 4 }
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}
+
+fn contains(p: *view.Page, line: *u8) -> bool {
+    var i = 0
+    while i < p.count {
+        if equal(p.lines[i].text, line) { return true }
+        i += 1
+    }
+    false
+}
+
+pub fn preview() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    let s = status.scan(c, ".")
+    if s.count != 1 || s.changed != 1 || s.files != 3 { return 1 }
+    let r = s.repos[0]
+    if r.staged != 2 || r.work != 2 || !r.stats || r.added != 1 || r.removed != 1 { return 2 }
+    let f = &r.files[0]
+    if !equal(f.path, ":(glob)*") || !equal(f.xy, "MM") { return 3 }
+    let p = view.page(a)
+    view.file(c, p, r, f)
+    if !contains(p, "Staged") || !contains(p, "Working tree") || !contains(p, "-original") ||
+       !contains(p, "+staged") || !contains(p, "-staged") || !contains(p, "+work") ||
+       contains(p, "rename from old") { return 4 }
+    let rename = &r.files[1]
+    if rename.old == null || !equal(rename.old, "old") || !equal(rename.path, "한 글") { return 5 }
+    let renamed = view.page(a)
+    view.file(c, renamed, r, rename)
+    if !contains(renamed, "rename from old") || !contains(renamed, "rename to 한 글") { return 6 }
+    let fresh = &r.files[2]
+    if !equal(fresh.label, "-new\\x0aline") || !equal(fresh.path, "-new\nline") { return 7 }
+    let added = view.page(a)
+    view.file(c, added, r, fresh)
+    if !contains(added, "+new content") { return 8 }
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}
+
+fn record(b: *mem.Buffer, s: *u8) {
+    mem.append_string(b, s)
+    mem.push(b, 0)
+}
+
+pub fn conflict() -> i64 {
+    let a = mem.arena()
+    let b = mem.buffer(a)
+    record(b, "# branch.head (detached)")
+    record(b, "# branch.oid 123")
+    record(b, "u UU N... 100644 100644 100644 100644 a b c  conflict")
+    var r = zeroed(status.Repo)
+    if !status.parse(a, &r, b.data, b.len, 2) || r.conflicts != 1 || r.count != 1 ||
+       r.staged != 0 || r.work != 0 || !equal(r.files[0].path, " conflict") { return 1 }
+    r = zeroed(status.Repo)
+    if status.parse(a, &r, b.data, b.len - 1, 2) { return 2 }
+    record(b, "2 R. N... 100644 100644 100644 a b R100 incomplete")
+    r = zeroed(status.Repo)
+    if status.parse(a, &r, b.data, b.len, 2) { return 3 }
+    mem.release(a)
+    0
+}
+
+fn all(c: *git.Client, s: *status.Snapshot, action: i64) -> *op.Plan {
+    var i = 0
+    while i < s.count { s.repos[i].marked = true; i += 1 }
+    let p = op.create(s, action, s.repos[0], null)
+    op.prepare(c, p)
+    p
+}
+
+pub fn batch() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    let s = status.scan(c, ".")
+    if s.count != 2 || s.changed != 2 || s.errors != 0 { return 1 }
+    let plan = all(c, s, op.COMMIT)
+    if plan.count != 2 || plan.ready != 2 { return 2 }
+    plan.items[0].message = "한 글 $USER"
+    plan.items[1].message = "second"
+    op.apply(c, plan)
+    if plan.succeeded != 2 { return 3 }
+    let next = status.scan(c, ".")
+    if next.changed != 1 || next.ahead != 2 || next.repos[0].work != 1 { return 4 }
+    let push = all(c, next, op.PUSH)
+    if push.ready != 2 || !equal(push.items[0].ref, "refs/heads/review") ||
+       !equal(push.items[1].ref, "refs/heads/main") { return 5 }
+    op.apply(c, push)
+    if push.succeeded != 2 || !push.done || push.completed != 2 { return 6 }
+    mem.release(push.storage)
+    mem.release(next.storage)
+    mem.release(plan.storage)
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}
+
+pub fn literal() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    let s = status.scan(c, ".")
+    if s.count != 1 || s.files != 2 { return 1 }
+    let r = s.repos[0]
+    let target = if equal(r.files[0].path, ":(glob)*") { &r.files[0] } else { &r.files[1] }
+    let one = op.create(s, op.STAGE, r, target)
+    op.prepare(c, one)
+    if one.ready != 1 || one.items[0].count != 1 { return 2 }
+    op.apply(c, one)
+    if one.succeeded != 1 { return 3 }
+    let staged = status.scan(c, ".")
+    let next = staged.repos[0]
+    if next.staged != 1 || next.work != 1 || !equal(next.files[0].path, ":(glob)*") { return 4 }
+    let undo = all(c, staged, op.UNSTAGE)
+    op.apply(c, undo)
+    if undo.succeeded != 1 { return 5 }
+    mem.release(undo.storage)
+    mem.release(staged.storage)
+    mem.release(one.storage)
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}
+
+pub fn guard() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    let s = status.scan(c, ".")
+    if s.count != 2 || s.files != 2 { return 1 }
+    let stage = all(c, s, op.STAGE)
+    if stage.ready != 2 { return 2 }
+    if os_rename("replacement", "a/document") != 0 { return 3 }
+    op.apply(c, stage)
+    if stage.succeeded != 1 || stage.items[0].error == null || !stage.items[1].success { return 4 }
+    let staged = status.scan(c, ".")
+    let commit = all(c, staged, op.COMMIT)
+    if commit.ready != 1 { return 5 }
+    commit.items[1].message = "must not commit"
+    if os_rename("replacement2", "b/document") != 0 ||
+       git.read(c, a, "b", ["add", "--", "document"][..]).code != 0 { return 6 }
+    op.apply(c, commit)
+    if commit.succeeded != 0 || !has_prefix(commit.items[1].error, "Status changed") { return 7 }
+    mem.release(commit.storage)
+    mem.release(staged.storage)
+    mem.release(stage.storage)
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}
+
+pub fn checkpoint() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    let s = status.scan(c, ".")
+    if s.count != 1 || s.files != 3 || cp.capture(c, s) != null { return 1 }
+    let initial = status.scan(c, ".")
+    cp.compare_with(c, s, initial)
+    if initial.changed != 0 || initial.errors != 0 || initial.files != 0 { return 2 }
+    if os_rename("after", "repo/in-progress") != 0 || os_rename("fresh", "repo/new") != 0 ||
+       os_rename("later", "repo/tracked") != 0 || os_rename("repo/gone", "removed") != 0 { return 3 }
+    if git.read(c, a, "repo", ["add", "-A"][..]).code != 0 ||
+       git.read(c, a, "repo", ["commit", "-qm", "finish"][..]).code != 0 { return 4 }
+    let final = status.scan(c, ".")
+    if final.changed != 0 { return 5 }
+    cp.compare_with(c, s, final)
+    let r = final.repos[0]
+    if final.changed != 1 || r.count != 4 || !equal(r.files[0].path, "gone") ||
+       !equal(r.files[1].path, "in-progress") || !equal(r.files[2].path, "new") ||
+       !equal(r.files[3].path, "tracked") { return 6 }
+    let p = view.page(a)
+    var i = 0
+    while i < 4 { view.file(c, p, r, &r.files[i]); i += 1 }
+    if !contains(p, "-pre-existing edit") || contains(p, "-original") || !contains(p, "+after") ||
+       !contains(p, "-gone") || !contains(p, "+new") || !contains(p, "-tracked") || !contains(p, "+later") { return 7 }
+    mem.release(final.storage)
+    mem.release(initial.storage)
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}
+
+pub fn index_only() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    let base = status.scan(c, ".")
+    if base.count != 1 || base.files != 0 || cp.capture(c, base) != null { return 1 }
+    if git.read(c, a, "repo", ["rm", "--cached", "note"][..]).code != 0 { return 2 }
+    let same = status.scan(c, ".")
+    if same.files != 2 { return 3 }
+    cp.compare_with(c, base, same)
+    if same.changed != 0 || same.errors != 0 { return 4 }
+    var b = zeroed(board.Board)
+    board.init(&b, a, c.entries, ".")
+    if !settled(&b) { return 8 }
+    board.expand(&b, true)
+    board.select(&b, 1)
+    board.refresh(&b)
+    if !settled(&b) || b.index != 1 || board.current(&b).file.xy[0] != 'D' { return 9 }
+    board.select(&b, 2)
+    board.refresh(&b)
+    if !settled(&b) || b.index != 2 || board.current(&b).file.xy[0] != '?' { return 10 }
+    board.close(&b)
+    if os_rename("later", "repo/note") != 0 { return 5 }
+    let edited = status.scan(c, ".")
+    cp.compare_with(c, base, edited)
+    if edited.files != 1 || edited.repos[0].files[0].xy[0] != 'M' { return 6 }
+    let p = view.page(a)
+    view.file(c, p, edited.repos[0], &edited.repos[0].files[0])
+    if !contains(p, "-original") || !contains(p, "+edited") { return 7 }
+    mem.release(edited.storage)
+    mem.release(same.storage)
+    mem.release(base.storage)
+    mem.release(a)
+    0
+}
+
+fn settled(b: *board.Board) -> bool {
+    let end = os_millis() + 5000
+    while os_millis() < end {
+        board.tick(b, true, os_millis())
+        if board.mode(b) == 0 { return b.error == null }
+        os_poll(null, 0, 1)
+    }
+    false
+}
+
+pub fn retry() -> i64 {
+    let a = mem.arena()
+    var b = zeroed(board.Board)
+    board.init(&b, a, client(a).entries, ".")
+    if !settled(&b) || b.count != 2 { return 1 }
+    board.mark_all(&b)
+    board.review(&b, op.COMMIT, "first")
+    if !settled(&b) || b.plan.ready != 2 { return 2 }
+    board.confirm(&b)
+    if !settled(&b) || !b.plan.done || b.plan.succeeded != 1 || !b.plan.items[0].success ||
+       b.plan.items[1].skipped || !contains(b.plan.items[1].details, "review failed") { return 3 }
+    board.dismiss(&b)
+    if !board.waiting(&b) || !settled(&b) || board.waiting(&b) ||
+       board.marked(&b) != 1 || b.snapshot.repos[0].marked { return 4 }
+    if os_rename("allow", "b/.git/allow") != 0 { return 5 }
+    board.review(&b, op.COMMIT, "retry b")
+    if !settled(&b) || b.plan.count != 1 || !equal(b.plan.items[0].repo.name, "b") { return 6 }
+    board.confirm(&b)
+    if !settled(&b) || b.plan.succeeded != 1 { return 7 }
+    board.close(&b)
+    mem.release(a)
+    0
+}
+
+pub fn upstream() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    let s = status.scan(c, ".")
+    if s.count != 2 || s.ahead != 1 || s.repos[0].ahead != 1 { return 1 }
+    let p = all(c, s, op.PUSH)
+    if p.ready != 1 || !p.items[1].skipped { return 2 }
+    if git.read(c, a, "client", ["remote", "set-url", "--push", "origin", "../remotes/unexpected"][..]).code != 0 { return 3 }
+    op.apply(c, p)
+    if p.succeeded != 0 || p.items[0].error == null || !has_prefix(p.items[0].error, "Upstream changed") { return 4 }
+    mem.release(p.storage)
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}
+
+pub fn unavailable() -> i64 {
+    let a = mem.arena()
+    let c = mem.alloc_one(git.Client, a)
+    var env: [2]*u8 = ["PATH=/nonexistent", null]
+    c.entries = git.environment(a, &env[0])
+    let s = status.scan(c, ".")
+    if s.errors != 1 || s.count != 1 || s.changed != 0 || s.repos[0].error == null ||
+       !has_prefix(s.repos[0].error, "Cannot start Git") { return 1 }
+    let p = all(c, s, op.STAGE)
+    if p.ready != 0 || p.items[0].error == null { return 2 }
+    mem.release(p.storage)
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}
+
+pub fn branches() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    var b = zeroed(board.Board)
+    board.init(&b, a, c.entries, ".")
+    if !settled(&b) || b.count != 3 || b.snapshot.conflicts != 1 { return 1 }
+    if !equal(board.current(&b).repo.name, "merge") { return 2 }
+    board.filter(&b, board.CONFLICTS)
+    if b.count != 1 || !equal(board.current(&b).repo.files[0].xy, "UU") { return 3 }
+    board.filter(&b, board.AHEAD)
+    if b.count != 0 { return 4 }
+    board.filter(&b, board.CHANGED)
+    if b.count != 2 { return 5 }
+    board.filter(&b, board.ALL)
+    let commit = all(c, b.snapshot, op.COMMIT)
+    if commit.ready != 0 || !has_prefix(commit.items[0].error, "Resolve conflicts") ||
+       !has_prefix(commit.items[1].error, "Detached") { return 6 }
+    let push = all(c, b.snapshot, op.PUSH)
+    if push.ready != 0 || push.items[2].repo.behind != 1 ||
+       !has_prefix(push.items[2].error, "Behind") { return 7 }
+    mem.release(push.storage)
+    mem.release(commit.storage)
+    board.close(&b)
+    mem.release(a)
+    0
+}
+
+pub fn reorder() -> i64 {
+    let a = mem.arena()
+    var b = zeroed(board.Board)
+    board.init(&b, a, client(a).entries, ".")
+    if !settled(&b) || !equal(board.current(&b).repo.name, "z") { return 1 }
+    board.toggle(&b)
+    board.expand(&b, true)
+    board.select(&b, 1)
+    if !settled(&b) || !contains(b.page, "+original") { return 2 }
+    if os_rename("incoming", "a/new") != 0 || os_rename("replace", "z/old") != 0 { return 3 }
+    board.refresh(&b)
+    if !settled(&b) || b.index != 2 || !board.current(&b).repo.marked ||
+       !equal(board.current(&b).file.path, "old") || !contains(b.page, "+updated") { return 4 }
+    board.select(&b, 0)
+    board.expand(&b, true)
+    board.select(&b, 1)
+    board.tick(&b, true, os_millis())
+    board.select(&b, 3)
+    if !settled(&b) || !contains(b.page, "+updated") || contains(b.page, "+incoming") { return 5 }
+    board.close(&b)
+    mem.release(a)
+    0
+}
+
+pub fn limits() -> i64 {
+    let a = mem.arena()
+    let c = client(a)
+    let bytes = git.read(c, a, "repo", ["show", ":binary"][..])
+    if bytes.code != 0 || !bytes.truncated || bytes.error == null || bytes.len != 1048576 { return 1 }
+    let s = status.scan(c, ".")
+    if s.count != 1 || s.files != 2 || cp.capture(c, s) == null { return 2 }
+    let p = view.page(a)
+    let b = mem.buffer(a)
+    var i = 0
+    while i < 5000 { mem.append_string(b, "+content\n"); i += 1 }
+    view.lines(p, b.data, b.len, true)
+    if p.count != 4097 || p.lines[4096].kind != view.WARNING { return 3 }
+    let review = view.page(a)
+    i = 0
+    while i < status.FILES { view.add(review, "A.  staged path", 0); i += 1 }
+    if review.count != status.FILES || !equal(review.lines[status.FILES-1].text, "A.  staged path") { return 4 }
+    mem.release(s.storage)
+    mem.release(a)
+    0
+}

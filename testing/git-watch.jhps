@@ -1,0 +1,32 @@
+import "@jway/automation.jhps" as way
+
+let mint = b"\xc0\xe1\x73\xff"
+let cell = 150*980*4
+let button = (120*980+20)*4
+let green = b"\x2f\x33\x17\xff"
+let red = b"\x2e\x23\x38\xff"
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "--safe-mode", "--git"])
+    let w = way.window(d, "Jem", app)
+    way.wait_pixels(w, img => img[cell:cell+4] == mint)
+    way.key(w, "b")
+    // This dirty worktree has no changes relative to the new checkpoint.
+    way.wait_pixels(w, img => img[button:button+4] == b"\x44\x31\x29\xff" && img[cell:cell+4] != mint)
+    write_text("work/note", "later\n")
+    way.wait_pixels(w, img => img[cell:cell+4] == mint, timeout=6000)
+    way.key(w, "Return")
+    way.key(w, "Down")
+    way.wait_pixels(w, img => green in img && red in img)
+    way.screenshot(d, args[0])
+    way.key(w, "s")
+    way.key(w, "y")
+    way.key(w, "v")
+    way.wait_pixels(w, img => green in img && !(red in img))
+    way.key(w, "v")
+    way.wait_pixels(w, img => green in img && red in img)
+    way.key(w, "Shift+b")
+    way.wait_pixels(w, img => img[button:button+4] == b"\x78\x4f\x34\xff" && green in img && !(red in img))
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+}, width=980, height=660)

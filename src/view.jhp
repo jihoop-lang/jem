@@ -8,6 +8,11 @@ import std.arena as mem
 import std.env
 import "editor.jhp" *
 import "buffer.jhp" as doc
+import "git/board.jhp" as board
+import "git/layout.jhp" as layout
+import "git/status.jhp" as status
+import "git/actions.jhp" as op
+import "git/preview.jhp" as preview
 
 const BG = 0x10141e
 const BAR = 0x181e2b
@@ -20,6 +25,8 @@ const GOLD = 0xffce85
 const BLUE = 0x94baff
 const ACTIVE = 0x1a2435
 const SELECT = 0x344f78
+
+include "git_view.jhp"
 
 pub fn fonts(e: *Editor, entries: **u8) -> bool {
     let w = &e.window
@@ -94,12 +101,17 @@ fn header(e: *Editor) -> bool {
        !ui.rounded(w, ui.rect(r.terminal + 5, 10, 34, 25), 5, RULE) ||
        !label(e, r.terminal + 13, 9, ">_", MINT) { return false }
     let count = mem.int_string(e.temp, e.buffers.count)
+    if r.git < r.buffers {
+        let selected = e.prompt == GIT || e.prompt == MESSAGE
+        if !ui.rounded(w, ui.rect(r.git + 4, 10, 44, 25), 5, if selected { MINT } else { RULE }) ||
+           !label(e, r.git + 13, 9, "Git", if selected { BG } else { MINT }) { return false }
+    }
     let title = if w.width >= 520 { mem.join(e.temp, "Buffers ", count) } else { count }
     if !clipped(e, r.buffers + 7, 10, r.commands - r.buffers - 12, title, MUTED) { return false }
     if r.commands == w.width { return true }
-    label(e, w.width - 167, 10, "Commands", MUTED) &&
-        ui.rounded(w, ui.rect(w.width - 82, 11, 64, 24), 5, RULE) &&
-        label(e, w.width - 72, 10, "Alt X", TEXT)
+    label(e, r.commands + 6, 10, "Commands", MUTED) &&
+        ui.rounded(w, ui.rect(w.width - 66, 11, 58, 24), 5, RULE) &&
+        label(e, w.width - 59, 10, "Alt X", TEXT)
 }
 
 fn cursor(e: *Editor, x: i64, y: i64) -> bool {
@@ -200,7 +212,7 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64) -> bo
 
 fn menu(e: *Editor, y: i64) -> bool {
     let w = &e.window
-    let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" } else if e.prompt == RENAME { "Rename" } else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
+    let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" } else if e.prompt == MESSAGE { "Message" } else if e.prompt == RENAME { "Rename" } else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
     let text = mem.as_c_string(e.input)
     let cols = tui.width(text, e.input.len)
     let offset = if 130 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { 104 }
@@ -235,6 +247,7 @@ fn footer(e: *Editor) -> bool {
     let y = w.height - 32
     if !ui.fill(w, ui.rect(0, y - 8, w.width, 40), BAR) ||
        !ui.fill(w, ui.rect(0, y - 9, w.width, 1), RULE) { return false }
+    if e.prompt == GIT { return git_footer(e, y) }
     if e.prompt != 0 { return menu(e, y) }
     if e.notice != null && !equal(e.notice, "Script ready") {
         return label(e, 18, y, e.notice, if e.confirm != 0 { GOLD } else { TEXT })
@@ -327,6 +340,7 @@ pub fn draw(e: *Editor) -> bool {
     let b = visible(e, false)
     let shell = visible(e, true)
     if !ui.clear(w, BG) || !header(e) { return false }
+    if e.prompt == GIT || e.prompt == MESSAGE { return git_view(e) && footer(e) && ui.present(w) }
     if b != null && !document(e, b) { return false }
     if shell != null {
         if split(e) && !panel_bar(e, shell) { return false }

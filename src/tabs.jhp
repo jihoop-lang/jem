@@ -10,7 +10,7 @@ pub const FOOTER = 41
 
 pub struct Layout {
     left: i64, width: i64, start: i64, count: i64
-    plus: i64, terminal: i64, buffers: i64, commands: i64
+    plus: i64, terminal: i64, git: i64, buffers: i64, commands: i64
 }
 
 // Keep the number in names like "*terminal*<12>" visible. Paths need
@@ -43,6 +43,8 @@ pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
     r.commands = if width >= 700 { width - 180 } else { width }
     r.buffers = r.commands - (if width >= 520 { 116 } else { 62 })
     r.terminal = r.buffers - 46
+    r.git = r.buffers
+    if width >= 700 { r.buffers += 50; r.commands += 34 }
     r.plus = r.terminal - 38
     r.left = if width >= 600 { 104 } else { 50 }
     let available = r.plus - 6 - r.left

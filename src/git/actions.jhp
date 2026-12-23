@@ -1,0 +1,247 @@
+// A plan borrows one immutable workspace snapshot until the user dismisses
+// it. Nothing here can stage implicitly as part of a commit, or push one.
+import "process.jhp" as git
+import "status.jhp" as state
+import "preview.jhp" as view
+import std.arena as mem
+import std.bytes *
+import std.atomic
+import libjihoop.linux *
+
+pub const STAGE = 1
+pub const UNSTAGE = 2
+pub const COMMIT = 3
+pub const PUSH = 4
+
+pub struct Target {
+    repo: *state.Repo, only: *state.Change, message: *u8, details: *view.Page
+    paths: **u8, count: i64, fingerprint: *u8
+    remote: *u8, ref: *u8, url: *u8
+    error: *u8, skipped: bool, success: bool
+}
+
+pub struct Plan {
+    storage: *mem.Arena, action: i64, items: *Target, count: i64
+    ready: i64, completed: i64, succeeded: i64, done: bool
+}
+
+pub fn title(action: i64) -> *u8 {
+    if action == STAGE { "Stage" } else if action == UNSTAGE { "Unstage" }
+    else if action == COMMIT { "Commit" } else { "Push" }
+}
+
+pub fn create(s: *state.Snapshot, action: i64, current: *state.Repo, file: *state.Change) -> *Plan {
+    let a = mem.arena()
+    let plan = mem.alloc_one(Plan, a)
+    plan.storage = a
+    plan.action = action
+    plan.items = mem.alloc_array(Target, a, s.count)
+    let single = (action == STAGE || action == UNSTAGE) && file != null
+    var marked = false
+    var i = 0
+    while i < s.count {
+        if s.repos[i].marked { marked = true }
+        i += 1
+    }
+    i = 0
+    while i < s.count {
+        let r = s.repos[i]
+        i += 1
+        let include_repo = if single || !marked { r == current } else { r.marked }
+        if !include_repo { continue }
+        let t = &plan.items[plan.count]
+        t.repo = r
+        t.details = view.page(a)
+        t.message = ""
+        if single { t.only = file }
+        plan.count += 1
+    }
+    plan
+}
+
+fn unchanged(c: *git.Client, temp: *mem.Arena, r: *state.Repo) -> bool {
+    if !state.same_dir(r) { return false }
+    let result = state.status(c, temp, r.path)
+    result.error == null && result.len == r.size && equal_bytes(result.data, r.raw, r.size)
+}
+
+fn list_paths(a: *mem.Arena, t: *Target, action: i64) -> *u8 {
+    let r = t.repo
+    t.paths = mem.alloc_array(*u8, a, 2 * r.count)
+    var i = 0
+    while i < r.count {
+        let f = &r.files[i]
+        i += 1
+        if t.only != null && f != t.only { continue }
+        if action == STAGE && !f.work || action != STAGE && !f.staged { continue }
+        if f.nested && action == STAGE { return "Stage nested worktrees and submodules separately" }
+        t.paths[t.count] = f.path
+        t.count += 1
+        if f.old != null && f.xy[0] == 'R' && action == UNSTAGE {
+            t.paths[t.count] = f.old
+            t.count += 1
+        }
+        view.add(t.details, mem.join(a, mem.join(a, f.xy, "  "), f.label), 0)
+    }
+    if t.count != 0 { return null }
+    if action == STAGE { "No unstaged changes" } else { "No staged changes" }
+}
+
+// Porcelain has the index object ID but no digest of a modified worktree
+// file. Check the bytes again before adding, without writing any objects.
+fn fingerprint(c: *git.Client, a: *mem.Arena, t: *Target) -> *u8 {
+    let args = mem.alloc_array(*u8, a, t.count + 3)
+    args[0] = "hash-object"
+    args[1] = "--no-filters"
+    args[2] = "--"
+    var n = 3
+    let b = mem.buffer(a)
+    var i = 0
+    while i < t.count {
+        let path = state.path_in(a, t.repo.path, t.paths[i])
+        let info = os_file_info(path, false)
+        mem.append_int(b, info.mode)
+        mem.push(b, ':')
+        if info.kind == OS_REGULAR { args[n] = t.paths[i]; n += 1 }
+        else if info.kind == OS_SYMLINK {
+            let link = mem.alloc(a, 4096)
+            let size = os_readlink(path, link, 4096)
+            if size < 0 || size == 4096 { return null }
+            mem.append_int(b, size)
+            mem.push(b, ':')
+            mem.append(b, link, size)
+        } else if info.status != -2 { return null }
+        mem.push(b, 10)
+        i += 1
+    }
+    if n > 3 {
+        let hashes = git.read(c, a, t.repo.path, slice_from(args, n))
+        if hashes.error != null { return null }
+        mem.append(b, hashes.data, hashes.len)
+    }
+    mem.as_c_string(b)
+}
+
+// Resolve the actual remote and branch instead of splitting a display
+// string on '/'. Do not depend on push.default, push refspecs or HEAD
+// still pointing at the reviewed commit when a later repository runs.
+fn destination(c: *git.Client, a: *mem.Arena, t: *Target, check: bool) -> bool {
+    let r = t.repo
+    let branch = mem.join(a, "refs/heads/", r.branch)
+    let fmt = "--format=%(upstream:remotename)%00%(upstream:remoteref)%00"
+    let data = git.read(c, a, r.path, ["for-each-ref", fmt, branch][..])
+    if data.error != null || data.len < 4 || data.data[data.len-2] != 0 { return false }
+    let remote = data.data
+    let ref = remote + length(remote) + 1
+    if remote[0] == 0 || remote[0] == '-' || equal(remote, ".") ||
+       !has_prefix(ref, "refs/heads/") || length(remote) + length(ref) + 3 != data.len { return false }
+    let url = git.read(c, a, r.path, ["remote", "get-url", "--push", "--all", remote][..])
+    if url.error != null || url.len < 2 || url.data[url.len-1] != 10 { return false }
+    var i = 0
+    while i < url.len - 1 {
+        if url.data[i] < 32 { return false }
+        i += 1
+    }
+    if check { return equal(t.remote, remote) && equal(t.ref, ref) && equal(t.url, url.data) }
+    t.remote = remote
+    t.ref = ref
+    t.url = url.data
+    true
+}
+
+fn review(c: *git.Client, plan: *Plan, temp: *mem.Arena, t: *Target) -> *u8 {
+    let r = t.repo
+    let a = plan.storage
+    let action = plan.action
+    if r.error != null { return r.error }
+    if r.base_head != null { return "Checkpoint comparisons are read-only" }
+    if !state.same_dir(r) { return "Worktree changed. Refresh and review again." }
+    if r.conflicts != 0 { return "Resolve conflicts in this repository first" }
+    if (action == COMMIT || action == PUSH) && equal(r.branch, "(detached)") { return "Detached HEAD" }
+    if action == PUSH {
+        if r.upstream == null || !r.tracking { return "No local upstream reference" }
+        if r.behind > 0 { return "Behind upstream. Integrate those commits first." }
+        if r.ahead == 0 { return "Nothing to push" }
+        if !destination(c, a, t, false) { return "Expected one upstream push destination" }
+        if !view.commits(c, t.details, r) { return "Cannot list outgoing commits" }
+    } else {
+        let error = list_paths(a, t, action)
+        if error != null { return error }
+        if action == STAGE {
+            let key = fingerprint(c, temp, t)
+            if key == null { return "Cannot check worktree files" }
+            t.fingerprint = mem.substring(a, key, length(key))
+        }
+    }
+    if !unchanged(c, temp, r) { return "Status changed. Refresh and review again." }
+    null
+}
+
+pub fn prepare(c: *git.Client, plan: *Plan) {
+    let temp = mem.arena()
+    var i = 0
+    while i < plan.count && !git.cancelled(c) {
+        mem.reset_arena(temp)
+        let t = &plan.items[i]
+        t.error = review(c, plan, temp, t)
+        if t.error == null { plan.ready += 1 }
+        else { t.skipped = true; explain(plan, t) }
+        i += 1
+    }
+    mem.release(temp)
+}
+
+fn explain(plan: *Plan, t: *Target) {
+    t.details = view.page(plan.storage)
+    view.lines(t.details, t.error, length(t.error), false)
+}
+
+fn perform(c: *git.Client, a: *mem.Arena, t: *Target, action: i64) -> *u8 {
+    let r = t.repo
+    if !state.same_dir(r) { return "Worktree changed. Review again." }
+    if action == STAGE {
+        let key = fingerprint(c, a, t)
+        if key == null || !equal(t.fingerprint, key) { return "File contents changed. Review again." }
+    }
+    if action == PUSH && !destination(c, a, t, true) { return "Upstream changed. Review again." }
+    if !unchanged(c, a, r) { return "Status changed. Review again." }
+    var result = zeroed(git.Output)
+    if action == PUSH {
+        let spec = mem.join(a, mem.join(a, r.head, ":"), t.ref)
+        result = git.execute(c, a, r.path, ["push", "--no-follow-tags", "--recurse-submodules=no",
+                                            "--", t.remote, spec][..], 120000)
+    } else if action == COMMIT {
+        if t.message[0] == 0 { return "Missing commit message" }
+        result = git.execute(c, a, r.path, ["commit", "-m", t.message][..], 60000)
+    } else {
+        let args = mem.alloc_array(*u8, a, t.count + 3)
+        args[0] = if action == STAGE { "add" } else { "reset" }
+        args[1] = if action == STAGE { "-A" } else { "-q" }
+        args[2] = "--"
+        mem.copy_array(*u8, args + 3, t.paths, t.count)
+        result = git.execute(c, a, r.path, slice_from(args, t.count + 3), 30000)
+    }
+    if result.code == 0 { return null }
+    result.error
+}
+
+pub fn apply(c: *git.Client, plan: *Plan) {
+    let temp = mem.arena()
+    var i = 0
+    while i < plan.count {
+        let t = &plan.items[i]
+        if t.error == null {
+            mem.reset_arena(temp)
+            let error = if git.cancelled(c) { "Cancelled" } else { perform(c, temp, t, plan.action) }
+            if error != null {
+                let n = length(error)
+                t.error = mem.substring(plan.storage, error, if n > 4096 { 4096 } else { n })
+                explain(plan, t)
+            } else { t.success = true; plan.succeeded += 1 }
+        }
+        i += 1
+        atomic.store_release(&plan.completed, i)
+    }
+    mem.release(temp)
+    plan.done = true
+}

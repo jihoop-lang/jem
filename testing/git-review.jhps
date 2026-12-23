@@ -1,0 +1,75 @@
+import "@jway/automation.jhps" as way
+import "@termtests/terminal.jhps" { line }
+
+fn git(name, ...argv) {
+    let result = run(["git", "-C", "jihoop-project/{name}", ...argv])
+    assert(result.status == 0)
+}
+
+mkdir("jihoop-project")
+for name in ["jem", "gui", "jterm", "tui", "jbuild", "folio", "jsh", "jihoop", ".github",
+             "libmath", "jihoop-script", "jihoop-lang.github.io", "jpm", "jway"] {
+    mkdir("jihoop-project/{name}")
+    git(name, "init", "-q", "-b", "main")
+}
+let root = "jihoop-project/jem"
+mkdir(root + "/src")
+let file = root + "/src/main.jhp"
+write_text(file, "import std.io\n\nfn main() \x7b\n    io.println(\"Hello\")\n\x7d\n")
+git("jem", "add", ".")
+git("jem", "commit", "-qm", "First version")
+write_text(file, "import std.io\n\nfn main() \x7b\n    let name = \"Jem\"\n    io.println(\"안녕하세요, \" + name)\n\x7d\n")
+write_text(root + "/src/workspace.jhp", "// More buffers\n")
+git("jem", "add", "src/workspace.jhp")
+write_text(root + "/README.ko.md", "새 문서")
+write_text("jihoop-project/gui/window.jhp", "// Window")
+assert(run(["git", "init", "-q", "--bare", "upstream"]).status == 0)
+git("jterm", "commit", "--allow-empty", "-qm", "Base")
+git("jterm", "remote", "add", "origin", "../../upstream")
+git("jterm", "push", "-qu", "origin", "main")
+git("jterm", "commit", "--allow-empty", "-qm", "Keep hidden terminals running")
+write_text("jihoop-project/jterm/terminal.jhp", "// Terminal")
+git("jterm", "add", ".")
+let mint = b"\xc0\xe1\x73\xff"
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "--safe-mode", "--git", "draft"], directory="jihoop-project")
+    let w = way.window(d, "Jem", app)
+    let row = 150 * 980 * 4
+    way.wait_pixels(w, img => img[row:row+4] == mint)
+    way.key(w, "a")
+    way.key(w, "Down")
+    way.key(w, "Return")
+    way.key(w, "Down")
+    way.wait_pixels(w, img => b"\x2f\x33\x17\xff" in img && b"\x2e\x23\x38\xff" in img)
+    way.resize(w, 980, 720)
+    way.screenshot(d, args[0])
+    way.key(w, "Return")
+    way.resize(w, 360, 180)
+    way.key(w, "PageDown")
+    way.key(w, "Escape")
+    way.resize(w, 980, 660)
+    // A file that disappeared while viewing the diff must not open as a new buffer.
+    assert(run(["mv", file, "moved"]).status == 0)
+    way.key(w, "o")
+    way.sync(w)
+    let active = (20 * 980 + 692) * 4
+    assert(way.pixels(w)[active:active+4] == mint)
+    assert(run(["mv", "moved", file]).status == 0)
+    way.key(w, "o")
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "// unsaved")
+    way.motion(w, 710, 23)
+    way.click(w)
+    way.wait_pixels(w, img => img[active:active+4] == mint)
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+s")
+    way.sync(w)
+    assert(read_text(file).ends_with("// unsaved"))
+    way.key(w, "Alt+x")
+    line(w, "workspace-git")
+    way.wait_pixels(w, img => img[active:active+4] == mint)
+    way.key(w, "Alt+g")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+}, width=980, height=720)

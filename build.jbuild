@@ -62,6 +62,22 @@ fixture desktop {
 }
 
 include "tests/buffers.jtest"
+fixture git_identity {
+    unset "GIT_DIR"
+    unset "GIT_WORK_TREE"
+    unset "GIT_INDEX_FILE"
+    unset "GIT_COMMON_DIR"
+    unset "GIT_OBJECT_DIRECTORY"
+    unset "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+    env "GIT_ALLOW_PROTOCOL" "file"
+    env "GIT_CONFIG_NOSYSTEM" "1"
+    env "GIT_CONFIG_GLOBAL" "/dev/null"
+    env "GIT_AUTHOR_NAME" "Jem"
+    env "GIT_AUTHOR_EMAIL" "jem@example.invalid"
+    env "GIT_COMMITTER_NAME" "Jem"
+    env "GIT_COMMITTER_EMAIL" "jem@example.invalid"
+}
+include "tests/git.jtest"
 
 group display "Wayland interaction on a private jway display" optional {
     before {

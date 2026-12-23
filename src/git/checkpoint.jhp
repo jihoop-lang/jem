@@ -1,0 +1,234 @@
+// A checkpoint owns the old HEAD plus the actual worktree bytes of paths
+// which differed from it. Never create an index, Git object, stash or ref.
+import "process.jhp" as git
+import "status.jhp" as state
+import std.arena as mem
+import std.bytes *
+import std.vec
+import std.sort
+import libjihoop.linux *
+import libjihoop.numbers { LINUX_NR_OPENAT, LINUX_O_NOFOLLOW }
+
+const FILE_LIMIT = 8 * 1024 * 1024
+const TOTAL_LIMIT = 32 * 1024 * 1024
+
+fn image(a: *mem.Arena, path: *u8, remaining: i64) -> *state.Image {
+    let info = os_file_info(path, false)
+    let v = mem.alloc_one(state.Image, a)
+    if info.status == -2 || info.status == -20 { return v }
+    if info.size < 0 || info.size > FILE_LIMIT || info.size > remaining { return null }
+    if info.kind == OS_SYMLINK {
+        v.data = mem.alloc(a, info.size + 1)
+        v.len = os_readlink(path, v.data, info.size + 1)
+        if v.len != info.size { return null }
+        v.mode = OS_SYMLINK
+        return v
+    }
+    if info.kind != OS_REGULAR { return null }
+    // O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC in case the path was replaced.
+    let fd = syscall(LINUX_NR_OPENAT, -100, path, LINUX_O_NOFOLLOW | 0x800 | 0x80000, 0)
+    if fd < 0 { return null }
+    let current = os_fd_info(fd)
+    v.data = mem.alloc(a, info.size + 1)
+    v.mode = OS_REGULAR | (info.mode & 0o100)
+    while v.len <= info.size {
+        let n = os_read(fd, v.data + v.len, info.size + 1 - v.len)
+        if n == -4 { continue }
+        if n < 0 { v.len = -1; break }
+        if n == 0 { break }
+        v.len += n
+    }
+    os_close(fd)
+    if current.kind != OS_REGULAR || current.inode != info.inode || current.device != info.device ||
+       v.len != info.size { return null }
+    v
+}
+
+pub fn capture(c: *git.Client, s: *state.Snapshot) -> *u8 {
+    if s.error != null || s.errors != 0 { return "Cannot checkpoint an incomplete scan" }
+    if s.count == 0 { return "No worktrees to checkpoint" }
+    let a = s.storage
+    var left = TOTAL_LIMIT
+    var i = 0
+    while i < s.count {
+        let r = s.repos[i]
+        var j = 0
+        while j < r.count {
+            if git.cancelled(c) { return "Checkpoint cancelled" }
+            let f = &r.files[j]
+            if f.nested { return "Cannot checkpoint changed nested worktrees" }
+            f.before = image(a, state.path_in(a, r.path, f.path), left)
+            if f.before == null { return "Cannot read checkpoint file (8 MiB per file, 32 MiB total)" }
+            left -= f.before.len
+            if f.old != null {
+                f.prior = image(a, state.path_in(a, r.path, f.old), left)
+                if f.prior == null { return "Cannot read a renamed checkpoint file" }
+                left -= f.prior.len
+            }
+            j += 1
+        }
+        i += 1
+    }
+    null
+}
+
+struct Path { name: *u8, before: *state.Image, kind: u8 }
+
+fn before(x: Path, y: Path) -> bool { compare(x.name, y.name) < 0 }
+
+// Get tracked paths relative to the original commit even if HEAD moved.
+// An unborn branch started with an empty tree.
+fn tracked(c: *git.Client, a: *mem.Arena, v: *vec.Vec(Path), old: *state.Repo, r: *state.Repo) -> bool {
+    if equal(r.head, old.head) && r.count == 0 { return true }
+    let empty = equal(old.head, "(initial)")
+    var result = zeroed(git.Output)
+    if empty { result = git.read(c, a, r.path, ["ls-files", "-z", "--cached"][..]) }
+    else {
+        result = git.read(c, a, r.path, ["diff", "--name-status", "-z", "--no-renames", "--no-textconv",
+                                         "--no-ext-diff", old.head, "--"][..])
+    }
+    if result.error != null || (result.len > 0 && result.data[result.len-1] != 0) { return false }
+    var i = 0
+    while i < result.len {
+        var kind: u8 = 'A'
+        if !empty {
+            kind = result.data[i]
+            i += length(result.data + i) + 1
+        }
+        if i >= result.len || v.len > state.FILES * 4 { return false }
+        vec.push(v, Path { name: result.data + i, before: null, kind: kind })
+        i += length(result.data + i) + 1
+    }
+    true
+}
+
+// A staged removal can leave the same path on disk. In that case Git
+// reports a deletion relative to HEAD, but we need the file's old bytes.
+fn committed(c: *git.Client, a: *mem.Arena, old: *state.Repo, path: *u8) -> *state.Image {
+    let entry = git.read(c, a, old.path, ["ls-tree", "-z", old.head, "--", path][..])
+    if entry.error != null { return null }
+    let v = mem.alloc_one(state.Image, a)
+    if has_prefix(entry.data, "100644 blob ") { v.mode = OS_REGULAR }
+    else if has_prefix(entry.data, "100755 blob ") { v.mode = OS_REGULAR | 0o100 }
+    else if has_prefix(entry.data, "120000 blob ") { v.mode = OS_SYMLINK }
+    else { return null }
+    let spec = mem.join(a, mem.join(a, old.head, ":"), path)
+    let blob = git.read(c, a, old.path, ["cat-file", "blob", spec][..])
+    if blob.error != null { return null }
+    v.data = blob.data
+    v.len = blob.len
+    v
+}
+
+fn delta(c: *git.Client, s: *state.Snapshot, r: *state.Repo, old: *state.Repo, temp: *mem.Arena, left: *i64) -> *u8 {
+    let a = s.storage
+    let v = vec.new(Path, temp)
+    if !tracked(c, temp, v, old, r) { return "Cannot compare with checkpoint commit" }
+    var i = 0
+    while i < old.count {
+        let f = &old.files[i]
+        vec.push(v, Path { name: f.path, before: f.before, kind: 0 })
+        if f.old != null { vec.push(v, Path { name: f.old, before: f.prior, kind: 0 }) }
+        i += 1
+    }
+    i = 0
+    while i < r.count {
+        let f = &r.files[i]
+        if f.xy[0] == '?' && !f.nested { vec.push(v, Path { name: f.path, before: null, kind: 'A' }) }
+        i += 1
+    }
+    sort.by(vec.view(v), before)
+    r.count = 0
+    r.files = null
+    r.staged = 0
+    r.work = 0
+    r.stats = false
+    r.base_head = old.head
+    var cap = 0
+    let scratch = mem.arena()
+    var error: *u8 = null
+    i = 0
+    while i < v.len && !git.cancelled(c) {
+        var p = v.data[i]
+        i += 1
+        while i < v.len && equal(p.name, v.data[i].name) {
+            let other = v.data[i]
+            if other.before != null { p.before = other.before }
+            if other.kind != 0 && other.kind != 'A' { p.kind = other.kind }
+            i += 1
+        }
+        mem.reset_arena(scratch)
+        let path = state.path_in(scratch, r.path, p.name)
+        var restore = false
+        if p.before == null && p.kind == 'D' {
+            let kind = os_file_info(path, false).kind
+            if kind == OS_REGULAR || kind == OS_SYMLINK {
+                p.before = committed(c, scratch, old, p.name)
+                if p.before == null { error = "Cannot read original file removed from index"; break }
+                restore = true
+            }
+        }
+        if p.before != null {
+            let now = image(scratch, path, FILE_LIMIT)
+            if now == null { error = "Cannot read worktree file for comparison"; break }
+            if now.mode == p.before.mode && now.len == p.before.len &&
+               equal_bytes(now.data, p.before.data, now.len) { continue }
+            p.kind = if now.mode == 0 { 'D' } else if p.before.mode == 0 { 'A' } else { 'M' }
+            if restore {
+                if p.before.len > *left { error = "Comparison exceeds 32 MiB"; break }
+                *left = *left - p.before.len
+                let saved = mem.alloc_one(state.Image, a)
+                *saved = *p.before
+                saved.data = mem.substring(a, saved.data, saved.len)
+                p.before = saved
+            }
+        } else if p.kind == 'A' && os_file_info(path, false).status == -2 { continue }
+        if s.files + r.count >= state.FILES { error = "Checkpoint exceeds 16384 paths"; break }
+        mem.reserve_array(state.Change, a, &r.files, r.count, &cap, r.count + 1)
+        let f = &r.files[r.count]
+        f.path = mem.substring(a, p.name, length(p.name))
+        f.label = state.display(a, f.path)
+        f.before = p.before
+        f.xy = if p.kind == 'A' { "A " } else if p.kind == 'D' { "D " } else { "M " }
+        f.work = true
+        r.count += 1
+    }
+    mem.release(scratch)
+    error
+}
+
+pub fn compare_with(c: *git.Client, base: *state.Snapshot, s: *state.Snapshot) {
+    let temp = mem.arena()
+    s.since = true
+    s.changed = 0
+    s.files = 0
+    var i = 0
+    var matched = 0
+    var left = TOTAL_LIMIT
+    while i < s.count && !git.cancelled(c) {
+        let r = s.repos[i]
+        i += 1
+        if r.error != null { continue }
+        var j = 0
+        var old: *state.Repo = null
+        while j < base.count {
+            let candidate = base.repos[j]
+            if r.device == candidate.device && r.inode == candidate.inode && equal(r.path, candidate.path) {
+                old = candidate
+                break
+            }
+            j += 1
+        }
+        if old == null { r.error = "Worktree not present at checkpoint" }
+        else {
+            matched += 1
+            mem.reset_arena(temp)
+            r.error = delta(c, s, r, old, temp, &left)
+        }
+        if r.error != null { r.count = 0; s.errors += 1 }
+        else if r.count > 0 { s.changed += 1; s.files += r.count }
+    }
+    if matched < base.count { s.error = "Some checkpoint worktrees are missing or unreadable" }
+    state.order(s)
+    mem.release(temp)
+}

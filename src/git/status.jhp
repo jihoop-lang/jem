@@ -1,0 +1,295 @@
+// Porcelain v2 with -z keeps filenames as bytes. A display label is never
+// used as a pathspec or as an identifier across refreshes.
+import "process.jhp" as git
+import std.arena as mem
+import std.bytes *
+import std.directory
+import std.utf8
+import std.sort
+import libjihoop.linux *
+
+pub const REPOS = 128
+pub const FILES = 16384
+const BYTES = 8 * 1024 * 1024
+
+pub struct Image { data: *u8, len: i64, mode: i64 }
+
+pub struct Change {
+    path: *u8, old: *u8, label: *u8, xy: *u8
+    staged: bool, work: bool, conflict: bool, nested: bool
+    before: *Image, prior: *Image
+}
+
+pub struct Repo {
+    path: *u8, name: *u8, device: i64, inode: i64, error: *u8
+    branch: *u8, head: *u8, upstream: *u8, tracking: bool, ahead: i64, behind: i64
+    raw: *u8, size: i64, files: *Change, count: i64, staged: i64, work: i64, conflicts: i64
+    stats: bool, added: i64, removed: i64
+    marked: bool, expanded: bool
+    base_head: *u8
+}
+
+pub struct Snapshot {
+    storage: *mem.Arena, repos: **Repo, count: i64, error: *u8
+    changed: i64, ahead: i64, conflicts: i64, errors: i64, files: i64, bytes: i64
+    since: bool
+}
+
+pub fn path_in(a: *mem.Arena, path: *u8, leaf: *u8) -> *u8 {
+    mem.join(a, mem.join(a, path, "/"), leaf)
+}
+
+pub fn display(a: *mem.Arena, s: *u8) -> *u8 {
+    let n = length(s)
+    let hex = "0123456789abcdef"
+    var b: *mem.Buffer = null
+    var i = 0
+    var start = 0
+    while i < n {
+        let ch = utf8.decode(s + i, n - i)
+        if !ch.valid || ch.code < 32 || (ch.code >= 127 && ch.code <= 159) ||
+           ch.code == 92 || (ch.code >= 0x202a && ch.code <= 0x202e) ||
+           (ch.code >= 0x2066 && ch.code <= 0x2069) {
+            if b == null { b = mem.buffer(a) }
+            mem.append(b, s + start, i - start)
+            start = i + ch.width
+            while i < start {
+                mem.append_string(b, "\\x")
+                mem.push(b, hex[s[i] as i64 >> 4])
+                mem.push(b, hex[s[i] as i64 & 15])
+                i += 1
+            }
+        } else { i += ch.width }
+    }
+    if b == null { return s }
+    mem.append(b, s + start, n - start)
+    mem.as_c_string(b)
+}
+
+fn number(p: *u8) -> i64 {
+    var value = 0
+    var i = 0
+    while ascii_digit(p[i]) {
+        if value > 1000000000 { return -1 }
+        value = value * 10 + p[i] as i64 - 48
+        i += 1
+    }
+    if i == 0 { -1 } else { value }
+}
+
+fn header(r: *Repo, line: *u8) -> bool {
+    if has_prefix(line, "# branch.oid ") { r.head = line + 13 }
+    else if has_prefix(line, "# branch.head ") { r.branch = line + 14 }
+    else if has_prefix(line, "# branch.upstream ") { r.upstream = line + 18 }
+    else if has_prefix(line, "# branch.ab +") {
+        let p = line + 13
+        var i = 0
+        while ascii_digit(p[i]) { i += 1 }
+        if p[i] != ' ' || p[i+1] != '-' { return false }
+        r.ahead = number(p)
+        r.behind = number(p + i + 2)
+        if r.ahead < 0 || r.behind < 0 { return false }
+        r.tracking = true
+    }
+    true
+}
+
+fn skip_fields(p: *u8, fields: i64) -> *u8 {
+    var count = 0
+    var i = 0
+    while p[i] != 0 {
+        if count == fields { return p + i }
+        if p[i] == ' ' { count += 1 }
+        i += 1
+    }
+    null
+}
+
+fn change(a: *mem.Arena, f: *Change, p: *u8) -> bool {
+    if p[1] != ' ' { return false }
+    if p[0] == '?' {
+        f.path = p + 2
+        f.work = true
+        f.xy = "??"
+        f.nested = has_suffix(f.path, "/")
+        return f.path[0] != 0
+    }
+    if p[0] != '1' && p[0] != '2' && p[0] != 'u' { return false }
+    f.conflict = p[0] == 'u'
+    f.path = skip_fields(p, if f.conflict { 10 } else if p[0] == '2' { 9 } else { 8 })
+    if f.path == null || p[2] == ' ' || p[3] == ' ' || p[4] != ' ' { return false }
+    f.xy = mem.substring(a, p + 2, 2)
+    f.nested = p[5] == 'S'
+    f.staged = !f.conflict && p[2] != '.'
+    f.work = !f.conflict && p[3] != '.'
+    true
+}
+
+// The caller owns the exact status bytes for later validation. Preserve
+// the second NUL-delimited path of a rename, including leading spaces.
+pub fn parse(a: *mem.Arena, r: *Repo, data: *u8, n: i64, limit: i64) -> bool {
+    if n <= 0 || data[n - 1] != 0 { return false }
+    r.raw = data
+    r.size = n
+    var capacity = 0
+    var pos = 0
+    while pos < n {
+        let p = data + pos
+        if p[0] == 0 { return false }
+        pos += length(p) + 1
+        if p[0] == '#' {
+            if !header(r, p) { return false }
+            continue
+        }
+        if r.count >= limit { return false }
+        mem.reserve_array(Change, a, &r.files, r.count, &capacity, r.count + 1)
+        let f = &r.files[r.count]
+        if !change(a, f, p) { return false }
+        f.label = display(a, f.path)
+        if p[0] == '2' {
+            if pos >= n || data[pos] == 0 { return false }
+            f.old = data + pos
+            pos += length(f.old) + 1
+            f.label = mem.join(a, mem.join(a, display(a, f.old), " -> "), f.label)
+        }
+        if f.staged { r.staged += 1 }
+        if f.work { r.work += 1 }
+        if f.conflict { r.conflicts += 1 }
+        r.count += 1
+    }
+    r.head != null && r.head[0] != 0 && r.branch != null && r.branch[0] != 0
+}
+
+pub fn status(c: *git.Client, temp: *mem.Arena, path: *u8) -> git.Output {
+    // A broken or removed marker can make Git walk up to a parent
+    // repository. Its status and paths must never stand in for this one.
+    var root = git.read(c, temp, path, ["rev-parse", "--show-prefix"][..])
+    if root.error != null { return root }
+    if root.len != 1 || root.data[0] != 10 {
+        root.error = "Expected the root of a Git worktree"
+        return root
+    }
+    git.read(c, temp, path, ["status", "--porcelain=v2", "--branch", "--ahead-behind",
+                             "--renames", "--untracked-files=all", "-z"][..])
+}
+
+// A binary path has two dashes as its counts. A rename has an empty
+// name field followed by two more NUL-delimited entries.
+fn line_counts(r: *Repo, data: *u8, n: i64) -> bool {
+    if n > 0 && data[n-1] != 0 { return false }
+    var i = 0
+    while i < n {
+        let x = number(data + i)
+        while data[i] != 0 && data[i] != 9 { i += 1 }
+        if data[i] == 0 { return false }
+        i += 1
+        let y = number(data + i)
+        while data[i] != 0 && data[i] != 9 { i += 1 }
+        if data[i] == 0 { return false }
+        i += 1
+        if x >= 0 && y >= 0 { r.added += x; r.removed += y }
+        if data[i] == 0 {
+            i += 1
+            if i >= n { return false }
+            i += length(data + i) + 1
+        }
+        if i >= n { return false }
+        i += length(data + i) + 1
+    }
+    true
+}
+
+pub fn same_dir(r: *Repo) -> bool {
+    let info = os_file_info(r.path, false)
+    info.kind == OS_DIRECTORY && r.device == info.device && r.inode == info.inode
+}
+
+fn repository(a: *mem.Arena, path: *u8) -> bool {
+    let marker = path_in(a, path, ".git")
+    let kind = os_file_info(marker, false).kind
+    kind == OS_REGULAR || (kind == OS_DIRECTORY && os_file_info(mem.join(a, marker, "/HEAD"), true).kind == OS_REGULAR)
+}
+
+fn inspect(c: *git.Client, s: *Snapshot, temp: *mem.Arena, path: *u8, name: *u8) {
+    let info = os_file_info(path, false)
+    if info.kind != OS_DIRECTORY || !repository(temp, path) { return }
+    if s.count == REPOS { s.error = "Showing the first 128 repositories"; return }
+    let a = s.storage
+    let r = mem.alloc_one(Repo, a)
+    r.name = display(a, mem.substring(a, name, length(name)))
+    r.path = mem.substring(a, path, length(path))
+    r.device = info.device
+    r.inode = info.inode
+    s.repos[s.count] = r
+    s.count += 1
+    let result = status(c, temp, path)
+    if result.error != null {
+        let n = length(result.error)
+        r.error = mem.substring(a, result.error, if n > 4096 { 4096 } else { n })
+    }
+    else if s.bytes + result.len > BYTES { r.error = "Workspace status exceeds 8 MiB" }
+    else {
+        s.bytes += result.len
+        if !parse(a, r, mem.substring(a, result.data, result.len), result.len, FILES - s.files) {
+            r.error = "Invalid status or over 16384 paths in workspace"
+        }
+        s.files += r.count
+    }
+    if r.error != null {
+        r.count = 0
+        r.ahead = 0
+        r.behind = 0
+        r.conflicts = 0
+        s.errors += 1
+        return
+    }
+    if r.ahead > 0 { s.ahead += 1 }
+    if r.conflicts > 0 { s.conflicts += 1 }
+    if r.count == 0 { return }
+    s.changed += 1
+    let base = if equal(r.head, "(initial)") { "--cached" } else { "HEAD" }
+    let stats = git.read(c, temp, path, ["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", base, "--"][..])
+    r.stats = stats.error == null && line_counts(r, stats.data, stats.len)
+}
+
+fn rank(r: *Repo) -> i64 {
+    if r.conflicts > 0 { return 0 }
+    if r.count > 0 { return 1 }
+    if r.ahead > 0 { return 2 }
+    if r.error != null || r.behind > 0 { return 3 }
+    4
+}
+
+fn before(x: *Repo, y: *Repo) -> bool {
+    let a = rank(x)
+    let b = rank(y)
+    if a == b { compare(x.path, y.path) < 0 } else { a < b }
+}
+
+pub fn order(s: *Snapshot) { sort.by(slice_from(s.repos, s.count), before) }
+
+// Only worktree roots and immediate children. Do not follow directory
+// symlinks or walk through build output and dependency caches.
+pub fn scan(c: *git.Client, root: *u8) -> *Snapshot {
+    let a = mem.arena()
+    let temp = mem.arena()
+    let s = mem.alloc_one(Snapshot, a)
+    s.storage = a
+    s.repos = mem.alloc_array(*Repo, a, REPOS)
+    inspect(c, s, temp, root, ".")
+    let d = directory.open_dir(a, root)
+    var entries = 0
+    while !git.cancelled(c) && s.error == null {
+        let name = directory.next_file(d)
+        if name == null { break }
+        entries += 1
+        if entries > 32768 { s.error = "Stopped after 32768 directory entries"; break }
+        if equal(name, ".git") { continue }
+        mem.reset_arena(temp)
+        inspect(c, s, temp, path_in(temp, root, name), name)
+    }
+    if directory.close_dir(d) != 0 { s.error = "Cannot read workspace directory" }
+    mem.release(temp)
+    order(s)
+    s
+}

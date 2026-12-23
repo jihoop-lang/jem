@@ -7,12 +7,16 @@ import "tabs.jhp" as tabs
 import "commands.jhp" as commands
 import "script.jhp" as script
 import "stream.jhp" as stream
+import "git/board.jhp" as board
+import "git/status.jhp" as status
+import "git/actions.jhp" as op
+import "git/layout.jhp" as layout
 import std.arena as mem
 import std.bytes *
 import std.env
 import std.utf8
 import std.atomic { load_acquire }
-import libjihoop.linux { PollFd }
+import libjihoop.linux { PollFd, os_file_info, OS_REGULAR }
 
 pub const CW = 10
 pub const CH = 25
@@ -25,6 +29,8 @@ pub const SAVE = 3
 pub const FIND = 4
 pub const BUFFERS = 5
 pub const RENAME = 6
+pub const GIT = 7
+pub const MESSAGE = 8
 pub const DIVIDER = 32
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -34,6 +40,7 @@ pub struct Editor {
     window: ui.Window, font: ui.CellFont, small: ui.CellFont
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
+    git: board.Board, pointer_x: i64
     host: script.Host, safe: bool, monitor: stream.Monitor
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
@@ -113,6 +120,7 @@ fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
 }
 
 include "sessions.jhp"
+include "git_panel.jhp"
 
 pub fn split(e: *Editor) -> bool { e.panel && e.window.height >= MIN_SPLIT }
 
@@ -177,6 +185,12 @@ pub fn visit(e: *Editor, path: *u8) -> bool {
 }
 
 pub fn request_quit(e: *Editor) {
+    if board.mode(&e.git) == board.APPLY {
+        e.notice = "Git operation in progress. Wait before quitting."
+        e.dirty = true
+        return
+    }
+    if e.git.plan != null { board.dismiss(&e.git) }
     let w = &e.buffers
     var unsaved = false
     var i = 0
@@ -281,6 +295,12 @@ pub fn run(e: *Editor, name: *u8) {
     if equal(name, "open-file") { prompt(e, OPEN); return }
     if equal(name, "new-buffer") { visit(e, null); return }
     if equal(name, "switch-buffer") { prompt(e, BUFFERS); return }
+    if equal(name, "workspace-git") {
+        if e.git.root == null { board.init(&e.git, w.arena, e.entries, ".") }
+        if e.git.plan == null { board.refresh(&e.git) }
+        prompt(e, GIT)
+        return
+    }
     if equal(name, "rename-buffer") { prompt(e, RENAME); return }
     if equal(name, "save-all-buffers") { save_all(e); return }
     if equal(name, "next-buffer") || equal(name, "previous-buffer") {
@@ -321,6 +341,7 @@ fn accept(e: *Editor) {
     let mode = e.prompt
     let text = mem.as_c_string(e.input)
     let n = e.input.len
+    if mode == MESSAGE { accept_message(e, text, n); return }
     if mode == BUFFERS {
         let choice = ws.choice(&e.buffers, text, e.menu)
         if choice != null { select_buffer(e, choice) }
@@ -341,11 +362,18 @@ fn accept(e: *Editor) {
 }
 
 fn insert(e: *Editor, s: *u8, n: i64) {
-    if n <= 0 { return }
+    if n <= 0 || e.prompt == GIT { return }
     e.dirty = true
     e.notice = null
     e.confirm = 0
     if e.prompt != 0 {
+        if e.prompt == MESSAGE {
+            var i = 0
+            while i < n {
+                if s[i] < 32 || s[i] == 127 { return }
+                i += 1
+            }
+        }
         if n + e.input.len <= 4095 && doc.valid(s, n) {
             mem.append(e.input, s, n)
             e.menu = 0
@@ -381,6 +409,11 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     let b = e.buffers.active
     let d = &b.d
     let c = if code < 128 { ascii_lower(code as u8) } else { 0 as u8 }
+    if e.prompt == GIT { git_key(e, code, c, mods); return }
+    if e.prompt == MESSAGE {
+        if code == 27 || (mods == ui.CTRL && c == 'g') { prompt(e, GIT); return }
+        if mods == ui.CTRL && c == 'u' { e.input.len = 0; return }
+    }
     if code == 27 && e.confirm != 0 { e.confirm = 0; return }
     if e.prompt == 0 {
         if (mods == ui.ALT && c == 'x') || (b.terminal == null && mods == ui.CTRL && c == 'p') {
@@ -459,6 +492,7 @@ fn header_click(e: *Editor, x: i64) {
     let r = tabs.layout(w, e.window.width)
     if x >= r.commands { prompt(e, COMMAND) }
     else if x >= r.buffers { prompt(e, BUFFERS) }
+    else if x >= r.git { run(e, "workspace-git") }
     else if x >= r.terminal {
         run(e, if (ui.modifiers(&e.window) & ui.SHIFT) != 0 { "toggle-terminal-panel" } else { "terminal" })
     }
@@ -472,7 +506,10 @@ fn header_click(e: *Editor, x: i64) {
 }
 
 fn click(e: *Editor, x: i64, y: i64) {
+    e.pointer_x = x
     e.pointer_y = y
+    if e.prompt == MESSAGE { prompt(e, GIT); return }
+    if e.prompt == GIT { git_click(e, x, y); return }
     if e.prompt != 0 {
         let row = (e.window.height - 43 - y) / 30
         if (e.prompt == COMMAND || e.prompt == BUFFERS) && y < e.window.height - 42 &&
@@ -509,6 +546,7 @@ fn click(e: *Editor, x: i64, y: i64) {
 }
 
 fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
+    if e.prompt == GIT { git_wheel(e, dy); return }
     if e.prompt != 0 { return }
     let b = if split(e) { visible(e, e.pointer_y >= divider(e)) } else { e.buffers.active }
     if b.terminal != null {
@@ -543,6 +581,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             else { insert(e, data, n) }
         }
         ui.Preedit(data, n, begin, end) => {
+            if e.prompt == GIT { return }
             if term { terminal_event(e, ev); return }
             e.pending.len = 0
             mem.append(e.pending, data, n)
@@ -566,6 +605,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
                (!down || (y >= terminal_area(e).y && y < e.window.height - tabs.FOOTER)) { terminal_event(e, ev) }
         }
         ui.Motion(x, y) => {
+            e.pointer_x = x
             e.pointer_y = y
             if e.resizing && split(e) {
                 e.panel_height = e.window.height - y + DIVIDER / 2

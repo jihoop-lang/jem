@@ -1,0 +1,147 @@
+import "process.jhp" as git
+import "status.jhp" as state
+import std.arena as mem
+import std.bytes *
+import libjihoop.linux *
+
+pub const TITLE = 1
+pub const ADD = 2
+pub const REMOVE = 3
+pub const HUNK = 4
+pub const DIM = 5
+pub const WARNING = 6
+const MAX_LINES = 4096
+
+pub struct Line { text: *u8, kind: i64 }
+pub struct Page { arena: *mem.Arena, lines: *Line, count: i64, capacity: i64 }
+
+pub fn page(a: *mem.Arena) -> *Page {
+    let p = mem.alloc_one(Page, a)
+    p.arena = a
+    p
+}
+
+pub fn add(p: *Page, text: *u8, kind: i64) {
+    mem.reserve_array(Line, p.arena, &p.lines, p.count, &p.capacity, p.count + 1)
+    p.lines[p.count] = Line { text: text, kind: kind }
+    p.count += 1
+}
+
+fn ink(s: *u8) -> i64 {
+    if has_prefix(s, "@@") { return HUNK }
+    if has_prefix(s, "diff --git ") || has_prefix(s, "index ") ||
+       has_prefix(s, "--- ") || has_prefix(s, "+++ ") { return DIM }
+    if s[0] == '+' { return ADD }
+    if s[0] == '-' { return REMOVE }
+    0
+}
+
+pub fn lines(p: *Page, data: *u8, n: i64, diff: bool) {
+    // Limit Git's text output only. A review must list every target path.
+    var i = 0
+    while i < n {
+        if p.count >= MAX_LINES { add(p, "Preview limited to 4096 lines", WARNING); return }
+        let start = i
+        while i < n && data[i] != 10 { i += 1 }
+        var end = i
+        if end > start && data[end-1] == 13 { end -= 1 }
+        let long = end - start > 4096
+        if long { end = start + 4096 }
+        let b = mem.buffer(p.arena)
+        var pos = start
+        while pos < end {
+            if data[pos] == 9 { mem.append_string(b, "    ") }
+            else if data[pos] == 0 { mem.append_string(b, "\\0") }
+            else { mem.push(b, data[pos]) }
+            pos += 1
+        }
+        if long { mem.append_string(b, "…") }
+        let text = mem.as_c_string(b)
+        add(p, text, if diff { ink(text) } else { 0 })
+        i += 1
+    }
+}
+
+fn patch(p: *Page, result: git.Output, new_file: bool) {
+    if result.code != 0 && !(new_file && result.code == 1) {
+        lines(p, result.error, length(result.error), false)
+    } else if result.len == 0 { add(p, "No patch available", DIM) }
+    else {
+        lines(p, result.data, result.len, true)
+        if result.truncated { add(p, "Preview limited to 1 MiB", WARNING) }
+    }
+}
+
+fn diff(c: *git.Client, a: *mem.Arena, r: *state.Repo, f: *state.Change, cached: bool) -> git.Output {
+    let args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames",
+                if cached { "--cached" } else { "--patch" }, "--", f.path, f.old]
+    git.read(c, a, r.path, args[..if cached && f.old != null && f.xy[0] == 'R' { 9 } else { 8 }])
+}
+
+fn since(c: *git.Client, p: *Page, r: *state.Repo, f: *state.Change) {
+    add(p, "Since checkpoint", TITLE)
+    let a = p.arena
+    if f.before == null && f.xy[0] != 'A' {
+        patch(p, git.read(c, a, r.path, ["diff", "--no-color", "--no-ext-diff", "--no-textconv",
+                                        "--no-renames", r.base_head, "--", f.path][..]), false)
+        return
+    }
+    let exists = f.xy[0] != 'D'
+    let path = if exists { mem.join(a, "./", f.path) } else { "/dev/null" }
+    if exists {
+        let info = os_file_info(state.path_in(a, r.path, f.path), false)
+        if info.kind != OS_REGULAR && info.kind != OS_SYMLINK {
+            add(p, "Cannot preview a directory or special file", WARNING)
+            return
+        }
+        if f.before != null && f.before.mode != 0 && f.before.mode != (info.kind | (info.mode & 0o100)) {
+            add(p, "File mode changed", WARNING)
+        }
+    }
+    let old = f.before
+    let stdin = old != null && old.mode != 0
+    let args = ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--",
+                if stdin { "-" } else { "/dev/null" }, path]
+    if stdin { patch(p, git.with_input(c, a, r.path, args[..], 10000, old.data, old.len), true) }
+    else { patch(p, git.read(c, a, r.path, args[..]), true) }
+}
+
+pub fn file(c: *git.Client, p: *Page, r: *state.Repo, f: *state.Change) {
+    let a = p.arena
+    if !state.same_dir(r) { add(p, "Worktree changed. Refresh first.", WARNING); return }
+    if r.base_head != null { since(c, p, r, f); return }
+    if f.staged {
+        add(p, "Staged", TITLE)
+        patch(p, diff(c, a, r, f, true), false)
+        if f.work && p.count >= MAX_LINES {
+            add(p, "Working tree diff omitted due to preview limit", WARNING)
+            return
+        }
+    }
+    if f.work || f.conflict {
+        if f.staged { add(p, "", DIM) }
+        if f.xy[0] == '?' {
+            add(p, "Untracked", TITLE)
+            let info = os_file_info(state.path_in(a, r.path, f.path), false)
+            if info.kind != OS_REGULAR && info.kind != OS_SYMLINK {
+                add(p, "Cannot preview a directory or special file", WARNING)
+                return
+            }
+            let path = mem.join(a, "./", f.path)
+            patch(p, git.read(c, a, r.path, ["diff", "--no-index", "--no-ext-diff", "--no-textconv",
+                                             "--no-color", "--", "/dev/null", path][..]), true)
+        } else {
+            add(p, if f.conflict { "Unmerged" } else { "Working tree" }, TITLE)
+            patch(p, diff(c, a, r, f, false), false)
+        }
+    }
+}
+
+pub fn commits(c: *git.Client, p: *Page, r: *state.Repo) -> bool {
+    let result = git.read(c, p.arena, r.path, ["log", "--no-show-signature", "--no-color", "-100",
+                                              "--format=%h  %s", "@{upstream}..HEAD", "--"][..])
+    if result.error != null { add(p, "Cannot read outgoing commits", WARNING); return false }
+    lines(p, result.data, result.len, false)
+    if r.ahead > 100 { add(p, "Showing the latest 100 commits", DIM) }
+    result.len > 0
+}

@@ -1,0 +1,188 @@
+// Only the Git worker owns the streams and waits for children. Keep diagnostics
+// separate from machine-readable stdout, including paths containing line breaks.
+import std.arena as mem
+import std.bytes *
+import std.atomic
+import std.io { write_all }
+import libjihoop.linux *
+import libjihoop.numbers as nr
+
+pub struct Client { entries: **u8, cancel: i64 }
+
+pub struct Output {
+    data: *u8, len: i64, code: i64, error: *u8, truncated: bool
+}
+
+const LIMIT = 1024 * 1024
+
+// In particular, an editor started from a Git hook must never apply the
+// hook's index or worktree to every child repository.
+pub fn environment(a: *mem.Arena, entries: **u8) -> **u8 {
+    var n = 0
+    while entries != null && entries[n] != null { n += 1 }
+    let env = mem.alloc_array(*u8, a, n + 4)
+    var i = 0
+    var j = 0
+    while i < n {
+        let s = entries[i]
+        i += 1
+        if has_prefix(s, "GIT_") {
+            let skip = ["DIR=", "WORK_TREE=", "INDEX_FILE=", "COMMON_DIR=", "NAMESPACE=",
+                        "OBJECT_DIRECTORY=", "ALTERNATE_OBJECT_DIRECTORIES=", "PREFIX=",
+                        "GLOB_PATHSPECS=", "NOGLOB_PATHSPECS=", "ICASE_PATHSPECS=",
+                        "LITERAL_PATHSPECS=", "TERMINAL_PROMPT=", "NO_LAZY_FETCH="]
+            var k = 0
+            while k < skip[..].len && !has_prefix(s + 4, skip[k]) { k += 1 }
+            if k < skip[..].len { continue }
+        }
+        env[j] = s
+        j += 1
+    }
+    env[j] = "GIT_TERMINAL_PROMPT=0"
+    env[j + 1] = "GIT_NO_LAZY_FETCH=1"
+    env
+}
+
+pub fn cancelled(c: *Client) -> bool { atomic.load_acquire(&c.cancel) != 0 }
+
+fn failure(message: *u8) -> Output {
+    var r = zeroed(Output)
+    r.code = -1
+    r.data = ""
+    r.error = message
+    r
+}
+
+struct Stream { pipe: Pipe, bytes: *mem.Buffer, clipped: bool }
+
+fn prepare(s: *Stream, a: *mem.Arena) -> bool {
+    s.bytes = mem.buffer(a)
+    if os_pipe(&s.pipe) != 0 { return false }
+    if s.pipe.write_fd <= 2 {
+        let high = os_duplicate(s.pipe.write_fd)
+        if high < 0 { os_close_pipe(&s.pipe); return false }
+        os_close(s.pipe.write_fd)
+        s.pipe.write_fd = high
+    }
+    if os_nonblocking(s.pipe.read_fd, true) != 0 {
+        os_close_pipe(&s.pipe)
+        return false
+    }
+    true
+}
+
+// Drain even after reaching the display limit. Closing the reader early
+// could interrupt a successful commit or push with SIGPIPE.
+fn drain(s: *Stream, limit: i64) -> bool {
+    var buf = zeroed([8192]u8)
+    let n = os_read(s.pipe.read_fd, &buf[0], 8192)
+    if n == -4 || n == -11 { return true }
+    if n < 0 { return false }
+    if n == 0 {
+        os_close(s.pipe.read_fd)
+        s.pipe.read_fd = -1
+        return true
+    }
+    let left = limit - s.bytes.len
+    if n > left { s.clipped = true }
+    mem.append(s.bytes, &buf[0], if n > left { left } else { n })
+    true
+}
+
+fn stop(pid: i64) {
+    syscall(nr.LINUX_NR_KILL, -pid, 15)
+    syscall(nr.LINUX_NR_KILL, pid, 15)
+    os_poll(null, 0, 30)
+    syscall(nr.LINUX_NR_KILL, -pid, 9)
+    syscall(nr.LINUX_NR_KILL, pid, 9)
+    var status = 0
+    while os_wait(pid, &status) == -4 {}
+}
+
+fn collect(c: *Client, pid: i64, out: *Stream, err: *Stream, timeout: i64) -> Output {
+    let deadline = os_millis() + timeout
+    var status = 0
+    while true {
+        if cancelled(c) || os_millis() >= deadline {
+            stop(pid)
+            return failure(if cancelled(c) { "Cancelled" } else { "Git timed out" })
+        }
+        let x = out.pipe.read_fd
+        let y = err.pipe.read_fd
+        if x < 0 && y < 0 {
+            let done = syscall(nr.LINUX_NR_WAIT4, pid, &status, 1, 0)
+            if done == pid { break }
+            if done < 0 && done != -4 { return failure("Cannot wait for Git") }
+            os_poll(null, 0, 1)
+            continue
+        }
+        var fds = [poll_fd(x, POLLIN), poll_fd(y, POLLIN)]
+        let ready = os_poll_fds(&fds[0], 2, 25)
+        if ready == -4 { continue }
+        if ready < 0 || (poll_events(fds[0]) != 0 && !drain(out, LIMIT)) ||
+           (poll_events(fds[1]) != 0 && !drain(err, 4096)) {
+            stop(pid)
+            return failure("Cannot read Git output")
+        }
+    }
+    var r = zeroed(Output)
+    r.code = if (status & 127) == 0 { (status >> 8) & 255 } else { -1 }
+    r.truncated = out.clipped
+    r.data = mem.as_c_string(out.bytes)
+    r.len = out.bytes.len
+    if r.code == 126 || r.code == 127 { r.error = "Cannot start Git. Check PATH." }
+    else if r.code != 0 {
+        let detail = if err.bytes.len > 0 { mem.as_c_string(err.bytes) } else { r.data }
+        r.error = if detail[0] != 0 { detail } else { "Git command failed" }
+    } else if r.truncated { r.error = "Git output exceeds 1 MiB" }
+    r
+}
+
+// An optional read-only snapshot can be passed to diff --no-index as "-".
+// Prepare it in the child so no other worker can inherit the descriptor.
+fn input(data: *u8, n: i64) -> bool {
+    os_close(0)
+    if os_open("/dev/null") != 0 { return false }
+    if data == null { return true }
+    let fd = os_memfd("jem-checkpoint")
+    fd >= 0 && write_all(fd, data, n) && syscall(nr.LINUX_NR_LSEEK, fd, 0, 0) == 0 && os_dup(fd, 0) == 0
+}
+
+pub fn with_input(c: *Client, a: *mem.Arena, path: *u8, args: []*u8, timeout: i64, data: *u8, n: i64) -> Output {
+    if cancelled(c) { return failure("Cancelled") }
+    var prefix = ["/usr/bin/env", "git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
+                  "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.quotePath=false", "-C", path]
+    let argv = mem.alloc_array(*u8, a, prefix[..].len + args.len + 1)
+    mem.copy_array(*u8, argv, &prefix[0], prefix[..].len)
+    var i = 0
+    while i < args.len { argv[prefix[..].len + i] = args[i]; i += 1 }
+    var out = zeroed(Stream)
+    var err = zeroed(Stream)
+    if !prepare(&out, a) || !prepare(&err, a) {
+        os_close_pipe(&out.pipe)
+        return failure("Cannot create Git pipes")
+    }
+    let pid = os_fork()
+    if pid == 0 {
+        if syscall(nr.LINUX_NR_SETSID) > 0 && os_dup(out.pipe.write_fd, 1) == 1 &&
+           os_dup(err.pipe.write_fd, 2) == 2 && input(data, n) {
+            syscall(nr.LINUX_NR_EXECVE, argv[0], argv, c.entries)
+        }
+        os_exit(127)
+    }
+    os_close(out.pipe.write_fd)
+    os_close(err.pipe.write_fd)
+    var result = failure("Cannot start Git")
+    if pid > 0 { result = collect(c, pid, &out, &err, timeout) }
+    if out.pipe.read_fd >= 0 { os_close(out.pipe.read_fd) }
+    if err.pipe.read_fd >= 0 { os_close(err.pipe.read_fd) }
+    result
+}
+
+pub fn execute(c: *Client, a: *mem.Arena, path: *u8, args: []*u8, timeout: i64) -> Output {
+    with_input(c, a, path, args, timeout, null, 0)
+}
+
+pub fn read(c: *Client, a: *mem.Arena, path: *u8, args: []*u8) -> Output {
+    execute(c, a, path, args, 10000)
+}

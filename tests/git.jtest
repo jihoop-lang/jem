@@ -1,0 +1,221 @@
+group git "Git across independent worktrees" {
+    before {
+        cwd "${tmp}"
+        env "HOME" "${tmp}"
+        use git_identity
+    }
+    test discover "Find the root, hidden siblings and a linked worktree, skipping links and grandchildren" {
+        exec "git" "init" "-q" "-b" "main"
+        write ".gitignore" "*/\nalias\njbuild-check-*.jhp\n"
+        exec "git" "add" ".gitignore"
+        exec "git" "commit" "-qm" "root"
+        exec "git" "init" "-q" "-b" "trunk" ".hidden"
+        exec "git" "init" "-q" "-b" "main" "nested/ignored"
+        exec "git" "worktree" "add" "-q" "-b" "linked" "other work"
+        exec "ln" "-s" ".hidden" "alias"
+        write ".hidden/한 글" "new"
+        write "other work/change" "line\n"
+        exec "git" "-C" "other work" "add" "change"
+        native "${root}/tests/git.jhp" "discover" timeout 10
+    }
+    test preview "Keep rename pairs, literal pathspecs and separate staged, unstaged and new file diffs" {
+        exec "git" "init" "-q" "-b" "main" "repo"
+        write "repo/old" "unchanged\n"
+        write "repo/:(glob)*" "original\n"
+        exec "git" "-C" "repo" "add" "."
+        exec "git" "-C" "repo" "commit" "-qm" "start"
+        exec "git" "-C" "repo" "mv" "old" "한 글"
+        write "next" "staged\n"
+        exec "mv" "next" "repo/:(glob)*"
+        exec "git" "-C" "repo" "add" "-u"
+        write "more" "work\n"
+        exec "mv" "more" "repo/:(glob)*"
+        write "repo/-new\nline" "new content\n"
+        native "${root}/tests/git.jhp" "preview" timeout 10
+    }
+    test conflict "Read unmerged paths and reject truncated status and incomplete rename records" {
+        native "${root}/tests/git.jhp" "conflict"
+    }
+    test branches "Filter real conflicts and skip detached or behind branches in batch operations" {
+        exec "git" "init" "-q" "-b" "main" "merge"
+        write "merge/text" "base"
+        exec "git" "-C" "merge" "add" "text"
+        exec "git" "-C" "merge" "commit" "-qm" "base"
+        exec "git" "-C" "merge" "checkout" "-qb" "feature"
+        write "side" "theirs"
+        exec "mv" "side" "merge/text"
+        exec "git" "-C" "merge" "commit" "-qam" "theirs"
+        exec "git" "-C" "merge" "checkout" "-q" "main"
+        write "mine" "ours"
+        exec "mv" "mine" "merge/text"
+        exec "git" "-C" "merge" "commit" "-qam" "ours"
+        exec "git" "-C" "merge" "merge" "--no-edit" "feature" status 1
+        exec "git" "init" "-q" "-b" "main" "other"
+        exec "git" "-C" "other" "commit" "--allow-empty" "-qm" "base"
+        exec "git" "-C" "other" "checkout" "-q" "--detach"
+        write "other/staged" "new"
+        exec "git" "-C" "other" "add" "staged"
+        exec "git" "init" "-q" "-b" "main" "behind"
+        exec "git" "-C" "behind" "commit" "--allow-empty" "-qm" "base"
+        exec "git" "-C" "behind" "checkout" "-qb" "next"
+        exec "git" "-C" "behind" "commit" "--allow-empty" "-qm" "advance"
+        exec "git" "-C" "behind" "checkout" "-q" "main"
+        exec "git" "-C" "behind" "branch" "--set-upstream-to=next"
+        native "${root}/tests/git.jhp" "branches" timeout 10
+    }
+    test reorder "Retain checked paths and discard obsolete diff output during a live reorder" {
+        exec "git" "init" "-q" "-b" "main" "a"
+        exec "git" "init" "-q" "-b" "main" "z"
+        write "z/old" "original\n"
+        write "incoming" "incoming\n"
+        write "replace" "updated\n"
+        native "${root}/tests/git.jhp" "reorder" "-O3" timeout 10
+    }
+    test limits "Bound binary Git output, huge checkpoints and many-line previews" {
+        exec "git" "init" "-q" "-b" "main" "repo"
+        exec "truncate" "-s" "1048600" "repo/binary"
+        exec "git" "-C" "repo" "add" "binary"
+        exec "truncate" "-s" "8388609" "repo/large"
+        native "${root}/tests/git.jhp" "limits" timeout 10
+    }
+    test literal "Stage one literal filename and unstage on an unborn branch without losing edits" {
+        exec "git" "init" "-q" "-b" "main" "repo"
+        write "repo/:(glob)*" "literal\n"
+        write "repo/other" "untouched\n"
+        native "${root}/tests/git.jhp" "literal" timeout 10
+        exec "git" "-C" "repo" "ls-files" stdout ""
+        exec "cat" "repo/:(glob)*" stdout "literal\n"
+    }
+    test guard "Skip stale file contents and replaced index entries while finishing another repository" {
+        exec "git" "init" "-q" "-b" "main" "a"
+        exec "git" "init" "-q" "-b" "main" "b"
+        write "a/document" "old"
+        write "b/document" "old"
+        write "replacement" "new"
+        write "replacement2" "new"
+        native "${root}/tests/git.jhp" "guard" timeout 10
+        exec "git" "-C" "a" "ls-files" stdout ""
+        exec "git" "-C" "b" "show" ":document" stdout "new"
+        exec "git" "-C" "b" "rev-parse" "--verify" "--quiet" "HEAD" status 1
+    }
+    test checkpoint "Compare an existing edit and untracked bytes even after Git has committed all changes" {
+        exec "git" "init" "-q" "-b" "main" "repo"
+        write "repo/in-progress" "original\n"
+        write "repo/tracked" "tracked\n"
+        exec "git" "-C" "repo" "add" "."
+        exec "git" "-C" "repo" "commit" "-qm" "start"
+        write "before" "pre-existing edit\n"
+        exec "mv" "before" "repo/in-progress"
+        write "repo/gone" "gone\n"
+        write "repo/still" "same\n"
+        write "after" "after\n"
+        write "fresh" "new\n"
+        write "later" "later\n"
+        native "${root}/tests/git.jhp" "checkpoint" timeout 15
+        exec "git" "-C" "repo" "status" "--porcelain" stdout ""
+    }
+    test index "Compare disk contents after removing a path from the index while leaving the file in place" {
+        exec "git" "init" "-q" "-b" "main" "repo"
+        write "repo/note" "original\n"
+        exec "git" "-C" "repo" "add" "note"
+        exec "git" "-C" "repo" "commit" "-qm" "base"
+        write "later" "edited\n"
+        native "${root}/tests/git.jhp" "index_only" timeout 10
+        exec "git" "-C" "repo" "ls-files" stdout ""
+        exec "cat" "repo/note" stdout "edited\n"
+    }
+    test retry "Keep only the failed repository marked after a commit hook rejects a batch member" {
+        exec "git" "init" "-q" "-b" "main" "a"
+        exec "git" "init" "-q" "-b" "main" "b"
+        write "a/first" "one"
+        write "a/keep" "leave unstaged"
+        write "b/second" "two"
+        write "allow" "ok"
+        exec "mkdir" "-p" "b/.git/hooks"
+        write "b/.git/hooks/pre-commit" `
+            #!/bin/sh
+            test -f .git/allow && exit 0
+            echo 'review failed' >&2
+            exit 1
+        `
+        exec "chmod" "+x" "b/.git/hooks/pre-commit"
+        exec "git" "-C" "a" "add" "first"
+        exec "git" "-C" "b" "add" "second"
+        native "${root}/tests/git.jhp" "retry" timeout 15
+        exec "git" "-C" "a" "log" "--format=%s" stdout "first\n"
+        exec "git" "-C" "b" "log" "--format=%s" stdout "retry b\n"
+    }
+    test upstream "Skip an unset upstream and refuse a push when its configured destination changed during review" {
+        exec "git" "init" "-q" "--bare" "remotes/original"
+        exec "git" "init" "-q" "--bare" "remotes/unexpected"
+        exec "git" "init" "-q" "-b" "main" "client"
+        exec "git" "init" "-q" "-b" "main" "local"
+        exec "git" "-C" "client" "commit" "--allow-empty" "-qm" "base"
+        exec "git" "-C" "client" "remote" "add" "origin" "../remotes/original"
+        exec "git" "-C" "client" "push" "-qu" "origin" "main"
+        exec "git" "-C" "client" "commit" "--allow-empty" "-qm" "pending"
+        native "${root}/tests/git.jhp" "upstream" timeout 10
+        exec "git" "-C" "remotes/original" "log" "-1" "--format=%s" "main" stdout "base\n"
+        exec "git" "-C" "remotes/unexpected" "for-each-ref" stdout ""
+    }
+    test unavailable "Report missing Git per worktree without offering write operations" {
+        exec "git" "init" "-q" "-b" "main" "repo"
+        native "${root}/tests/git.jhp" "unavailable" timeout 10
+    }
+    test batch "Commit only staged files with distinct messages and push each reviewed upstream to local remotes" {
+        exec "git" "init" "-q" "--bare" "remotes/a"
+        exec "git" "init" "-q" "--bare" "remotes/b"
+        exec "git" "init" "-q" "-b" "main" "a"
+        exec "git" "init" "-q" "-b" "main" "b"
+        exec "git" "-C" "a" "commit" "--allow-empty" "-qm" "base"
+        exec "git" "-C" "b" "commit" "--allow-empty" "-qm" "base"
+        exec "git" "-C" "a" "remote" "add" "origin" "../remotes/a"
+        exec "git" "-C" "b" "remote" "add" "origin" "../remotes/b"
+        exec "git" "-C" "a" "push" "-qu" "origin" "HEAD:refs/heads/review"
+        exec "git" "-C" "b" "push" "-qu" "origin" "main"
+        write "a/publish" "first"
+        write "a/keep" "private"
+        write "b/publish" "second"
+        exec "git" "-C" "a" "add" "publish"
+        exec "git" "-C" "b" "add" "publish"
+        native "${root}/tests/git.jhp" "batch" timeout 15
+        exec "git" "-C" "remotes/a" "log" "-1" "--format=%s" "review" stdout "한 글 $USER\n"
+        exec "git" "-C" "remotes/b" "log" "-1" "--format=%s" "main" stdout "second\n"
+        exec "git" "-C" "remotes/a" "ls-tree" "--name-only" "review" stdout "publish\n"
+        exec "git" "-C" "a" "status" "--porcelain" stdout "?? keep\n"
+    }
+}
+
+group git-ui "Git dashboard on a private jway display" optional {
+    before {
+        use desktop
+        use git_identity
+    }
+    test review "Browse a diff, resize, open the file and return to unsaved text with the toolbar" {
+        exec "${script}" "run" "--offline" "${root}/testing/git-review.jhps" "--" "${root}/out/git.bmp" timeout 20
+    }
+    test publish "Cancel staging, approve two commits with Hangul and override one message, then push to local remotes" {
+        exec "${script}" "run" "--offline" "${root}/testing/git-publish.jhps" "--" "${root}/out/commit.bmp" timeout 25
+        exec "git" "-C" "remotes/a" "log" "-1" "--format=%s" "main" stdout "한글\n"
+        exec "git" "-C" "remotes/b" "log" "-1" "--format=%s" "main" stdout "Only b\n"
+    }
+    test watch "Detect another writer automatically, keep the comparison read-only and forget a checkpoint" {
+        exec "git" "init" "-q" "-b" "main" "work"
+        write "work/note" "original\n"
+        exec "${script}" "run" "--offline" "${root}/testing/git-watch.jhps" "--" "${root}/out/checkpoint.bmp" timeout 20
+        exec "git" "-C" "work" "ls-files" stdout ""
+        exec "cat" "work/note" stdout "later\n"
+    }
+    test slow "Leave a blocked status command, reap its process and keep editing and using a shell" {
+        exec "git" "init" "-q" "-b" "main" "repo"
+        write "git" `
+            #!/bin/sh
+            echo $$ >pid
+            exec sleep 30
+        `
+        exec "chmod" "+x" "git"
+        env "JEM_SHELL" "/bin/sh"
+        env "PATH" "${tmp}:${path}"
+        exec "${script}" "run" "--offline" "${root}/testing/git-slow.jhps" timeout 15
+    }
+}
