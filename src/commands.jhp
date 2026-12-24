@@ -25,7 +25,8 @@ fn buffer_command(name: *u8) -> bool {
 pub fn suggestion(m: *script.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
     var i = 0
     var n = 0
-    var editing = ["save-buffer", "save-as", "find", "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region"]
+    var editing = ["save-buffer", "save-as", "find", "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region",
+                   "goto-definition", "show-hover", "complete-symbol"]
     let count = if read_only { 0 } else { m.count + editing[..].len }
     while true {
         var name: *u8 = null
@@ -65,6 +66,7 @@ pub fn shortcut(m: *script.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 
         if c == 't' { return "new-terminal" }
     }
     if term { return null }
+    if mods == ui.CTRL && code == 32 { return "complete-symbol" }
     if mods == (ui.CTRL | ui.SHIFT) {
         if c == 'z' { return "redo" }
         if c == 's' { return "save-as" }

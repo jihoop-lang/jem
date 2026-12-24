@@ -10,6 +10,7 @@ import std.arena as mem
 import std.env
 import "editor.jhp" *
 import "buffer.jhp" as doc
+import "lsp.jhp" as lsp
 import "git/board.jhp" as board
 import "git/layout.jhp" as layout
 import "git/status.jhp" as status
@@ -24,6 +25,7 @@ const MUTED = 0x9baac4
 const FAINT = 0x71829e
 const MINT = 0x73e1c0
 const GOLD = 0xffce85
+const ERROR = 0xff8989
 const BLUE = 0x94baff
 const ACTIVE = 0x1a2435
 const SELECT = 0x344f78
@@ -178,15 +180,16 @@ fn ink(state: *Ink, data: *u8, i: i64, n: i64) -> i64 {
     state.color
 }
 
-fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64) -> bool {
+fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64, result: *lsp.Result) -> bool {
     let w = &e.window
     let d = &b.d
     let active = row == d.row && b == e.buffers.active
+    let error = result != null && result.ok && result.error[0] != 0 && result.row == row
     if active && (!ui.fill(w, ui.rect(0, y, w.width, CH), ACTIVE) ||
        !ui.fill(w, ui.rect(0, y, 3, CH), MINT)) { return false }
     var num = zeroed(IntBuffer)
     let digits = format_int(&num, row + 1)
-    if !label(e, 58 - length(digits) * 9, y, digits, if active { MINT } else { FAINT }) { return false }
+    if !label(e, 58 - length(digits) * 9, y, digits, if error { ERROR } else if active { MINT } else { FAINT }) { return false }
     var col = 0
     var p = start
     let colors = syntax(b.file.path)
@@ -199,12 +202,16 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64) -> bo
             let box = ui.rect(LEFT + (col - b.left) * CW, y, g.cells * CW, CH)
             if p >= doc.first(d) && p < doc.last(d) && !ui.fill(w, box, SELECT) { return false }
             if g.safe && g.bytes < 4096 && !ui.cell_text(w, e.font, box, doc.at(d, p), g.bytes, color) { return false }
+            if error && p + g.bytes > start + result.start && p < start + result.end &&
+               !ui.fill(w, ui.rect(box.x, y + CH - 2, box.width, 2), ERROR) { return false }
         }
         col += g.cells
         p += g.bytes
     }
     if p == end && end >= doc.first(d) && end < doc.last(d) && col >= b.left &&
        !ui.fill(w, ui.rect(LEFT + (col - b.left) * CW, y, CW, CH), SELECT) { return false }
+    if error && start + result.start == end && p == end && col >= b.left &&
+       !ui.fill(w, ui.rect(LEFT + (col - b.left) * CW, y + CH - 2, CW, 2), ERROR) { return false }
     if active && e.prompt == 0 {
         let x = LEFT + (doc.column(d) - b.left) * CW
         if x >= LEFT && x < w.width && !cursor(e, x, y) { return false }
@@ -214,17 +221,17 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64) -> bo
 
 fn menu(e: *Editor, y: i64) -> bool {
     let w = &e.window
-    let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" } else if e.prompt == MESSAGE { "Message" } else if e.prompt == RENAME { "Rename" } else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
+    let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" } else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" } else if e.prompt == RENAME { "Rename" } else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
     let text = mem.as_c_string(e.input)
     let cols = tui.width(text, e.input.len)
     let offset = if 130 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { 104 }
     if !label(e, 19, y, title, MINT) || !ui.clip(w, ui.rect(104, y, w.width - 104, CH)) ||
        !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * 9, y) || !ui.unclip(w) { return false }
-    if e.prompt == COMMAND || e.prompt == BUFFERS {
+    if e.prompt == COMMAND || e.prompt == BUFFERS || e.prompt == COMPLETE {
         var i = 0
         while i < 5 && y - (i + 1) * 30 > TOP {
             let b = if e.prompt == BUFFERS { ws.choice(&e.buffers, text, e.menu + i) } else { null }
-            let name = if b != null { ws.name(b) } else if e.prompt == COMMAND { suggestion(e, e.menu + i) } else { null }
+            let name = suggestion(e, e.menu + i)
             if name == null { break }
             let top = y - 10 - (i + 1) * 30
             let color = if i == 0 { TEXT } else { MUTED }
@@ -237,6 +244,11 @@ fn menu(e: *Editor, y: i64) -> bool {
                 let title = tabs.shorten(e.temp, name, (split - 90) / 9, false)
                 let hint = tabs.shorten(e.temp, path, (w.width - split - 12) / 9, true)
                 if !label(e, 74, top + 2, title, color) || !label(e, split, top + 2, hint, MUTED) { return false }
+            } else if e.prompt == COMPLETE {
+                let item = lsp.choice(&e.language, text, e.menu + i)
+                let split = if w.width > 700 { 330 } else { w.width - 10 }
+                if !clipped(e, 104, top + 2, split - 120, name, color) { return false }
+                if split == 330 && !clipped(e, split, top + 2, w.width - split - 10, item.detail, MUTED) { return false }
             } else if !label(e, 104, top + 2, name, color) { return false }
             i += 1
         }
@@ -290,7 +302,7 @@ fn footer(e: *Editor) -> bool {
     if e.prompt == GIT { return git_footer(e, y) }
     if e.prompt != 0 { return menu(e, y) }
     if e.notice != null && !equal(e.notice, "Script ready") {
-        return label(e, 18, y, e.notice, if e.confirm != 0 { GOLD } else { TEXT })
+        return clipped(e, 18, y, w.width - 36, e.notice, if e.confirm != 0 { GOLD } else { TEXT })
     }
     let active = e.buffers.active
     if active.image != null { return image_footer(e, active.image, y) }
@@ -323,6 +335,27 @@ fn footer(e: *Editor) -> bool {
     if right < 130 { return true }
     let state = if e.safe { "SAFE" } else if e.host.busy { "BUSY" } else { "EDIT" }
     if !ui.rounded(w, ui.rect(16, y + 1, 58, 23), 5, 0x203e3e) || !label(e, 27, y, state, MINT) { return false }
+    if e.language.enabled && lsp.supported(active) {
+        let r = lsp.report(&e.language, &e.buffers)
+        var hint = "LSP checking…"
+        var color = MUTED
+        if e.language.issue != null { hint = e.language.issue; color = GOLD }
+        else if r != null && !r.ok {
+            hint = "LSP unavailable. Check JIHOOP_SCRIPT and retry with F1."
+            color = GOLD
+        } else if r != null && r.error[0] != 0 {
+            b.len = 0
+            mem.append_string(b, "Line ")
+            mem.append_int(b, r.row + 1)
+            mem.append_string(b, "  ")
+            mem.append_string(b, r.error)
+            hint = mem.as_c_string(b)
+            color = ERROR
+        } else if r != null && !e.language.busy {
+            hint = "LSP    F1  Info    F12  Definition    Ctrl Space  Complete"
+        }
+        return clipped(e, 94, y, right - 102, hint, color)
+    }
     if right < 480 { return true }
     if e.watching {
         b.len = 0
@@ -369,11 +402,12 @@ fn document(e: *Editor, b: *ws.Buffer) -> bool {
         return true
     }
     reveal(e, b)
+    let result = if b == e.buffers.active { lsp.report(&e.language, &e.buffers) } else { null }
     var pos = b.top
     var i = 0
     while i < rows(e) {
         let end = doc.finish(&b.d, pos)
-        if !line(e, b, TOP + i * CH, b.line + i, pos, end) { return false }
+        if !line(e, b, TOP + i * CH, b.line + i, pos, end, result) { return false }
         if end == b.d.size { break }
         pos = end + 1
         i += 1

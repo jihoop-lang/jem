@@ -1,0 +1,11 @@
+// Counted byte fields shared by the bundled Script workers.
+import std.arena as mem
+
+pub fn field(b: *mem.Buffer, n: i64) {
+    var i = 0
+    while i < 4 { mem.push(b, (n >> (8 * i)) & 255); i += 1 }
+}
+
+pub fn number(p: *u8) -> i64 {
+    (p[0] as i64) | ((p[1] as i64) << 8) | ((p[2] as i64) << 16) | ((p[3] as i64) << 24)
+}

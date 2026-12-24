@@ -1,4 +1,4 @@
-# Jem 0.1.0
+# Jem 0.2.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhps) · [테스트 계획](build.jbuild)
 
@@ -16,12 +16,12 @@ Wayland를 사용하는 Linux x86-64 또는 AArch64에서 확장 기능에 필�
 Jihoop Script와 내장 터미널이 있는 편집기 Jem을 설치합니다.
 
 ```sh
-jpm install jihoop-script --tag v0.2.0
-jpm install jem --tag v0.1.0
+jpm install jihoop-script --tag v0.3.0
+jpm install jem --tag v0.2.0
 jem
 ```
 
-[배포본](https://github.com/jihoop-lang/jem/releases/tag/v0.1.0)에는 기본 확장과
+[배포본](https://github.com/jihoop-lang/jem/releases/tag/v0.2.0)에는 기본 확장과
 나눔고딕 글꼴이 들어 있습니다. Script 없이 편집하려면 `jem --safe-mode`로
 실행하세요.
 
@@ -42,7 +42,7 @@ jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 이 단축키는 예제 설정에 들어 있습니다. **Alt+T**로 패널을 숨길 수 있고
 **F5**로 임시 설정을 해제할 수 있습니다.
 
-Jihoop 0.16.1, Jihoop Script 0.2.0, jbuild 0.2.0, Linux x86-64 또는 AArch64, glibc
+Jihoop 0.17.0, Jihoop Script 0.3.0, jbuild 0.2.0, Linux x86-64 또는 AArch64, glibc
 2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 세션이 필요합니다.
 위의 fetch 명령은 [jihoop.jihoop](jihoop.jihoop)에 지정한 릴리스 태그에 해당하는
 커밋을 [jihoop.lock](jihoop.lock)에서 읽어 이웃한 Git 저장소에서 가져옵니다.
@@ -58,7 +58,7 @@ Noto Emoji와 Symbola를 지원합니다. `jbuild test emoji/terminal`로 전용
 
 ## 버퍼
 
-`jem [--git] [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
+`jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
 이름이 하이픈으로 시작하는 파일 앞에는 `--`를 붙이세요. 파일을 지정하지
 않으면 `*scratch*`가 열립니다. 안전 모드에서는 Script가 꺼지고 기본 버퍼와
 터미널은 계속 쓸 수 있습니다. 텍스트 버퍼마다 편집 내용, 커서와 선택 영역,
@@ -221,6 +221,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
+| F12, F1, Ctrl+Space | [정의로 이동, 이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
 | Ctrl+G, Escape | 실행 중인 스크립트 중단, 입력창 닫기 또는 선택 해제 |
 
 마우스 드래그로 선택하고 휠로 스크롤할 수 있습니다. 한글 조합 중인
@@ -279,6 +280,34 @@ VM이 없으면 회색입니다. 한 번에 명령 하나를 처리합니다. �
 설정 파일, 입력, 응답은 각각 64 KiB까지입니다. 3초 초과 또는 취소로 VM이
 중단되면 F5로 복구하세요.
 
+## Jihoop 언어 서버
+
+Jem과 Jihoop Script 0.3.0 이상을 빌드하세요. 작업 공간
+최상위 디렉터리에서 로컬 빌드로 예제를 열 수 있습니다.
+
+```sh
+export JIHOOP_SCRIPT="$PWD/jihoop-script/out/jihoop-script"
+jem/out/jem --lsp jihoop-script/examples/script/native.jhps
+```
+
+파이프라인의 `square`에 커서를 놓으세요. **F1**(`show-hover`)으로 함수 시그니처를
+보고 **F12**(`goto-definition`)로 `math.jhp`의 선언에 이동할 수 있습니다.
+**Ctrl+Tab**으로 스크립트에 돌아와 새 줄에 `pri`를 입력하고 **Ctrl+Space**
+(`complete-symbol`)를 누르세요. 이어서 글자를 입력하거나 방향키로 후보를 골라
+Enter로 확정하고 Escape로 취소할 수 있습니다. **Ctrl+Z**로 자동 완성을 되돌립니다.
+세 명령 모두 Alt+X에서 실행할 수 있습니다.
+
+`--lsp`로 시작하거나 처음으로 언어 명령을 실행하면 실시간 진단이 켜집니다.
+Jem은 첫 오류에 밑줄을 긋고 하단에 설명을 표시합니다. [클라이언트](extensions/lsp.jhps)는
+열린 `.jhp`와 `.jhps` 버퍼를 로컬 `jihoop-script lsp` 프로세스 하나로 보냅니다.
+저장하지 않은 의존 파일의 변경도 반영됩니다. 잠시 입력을 멈추면 백그라운드에서
+검사하며, 스크립트 본문은 실행하지 않습니다. 안전 모드에서는 이 기능이 꺼집니다.
+실행에 실패하면 `JIHOOP_SCRIPT`를 확인한 뒤 F1으로 다시 시도하세요.
+
+최대 128개 파일, 합계 32 MiB까지 동기화합니다. 처음 검사한 뒤에는 바뀐 파일의
+내용만 보냅니다. 요청당 제한 시간은 20초입니다. 파일이 바뀌면 이전 결과를 버리고
+커서를 옮기거나 버퍼를 전환하면 대기 중인 정의 이동과 자동 완성을 취소합니다.
+
 ## 응답성과 LSP 입력
 
 ```sh
@@ -289,8 +318,7 @@ jem/out/jem --lsp-stream - app.jhp < capture.bin
 서버에서 클라이언트로 보내는 JSON-RPC 프레임을 입력합니다. 헤더는 CRLF,
 Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 전체 URI 중
 마지막 textDocument/publishDiagnostics 목록의 크기가 표시됩니다.
-현재는 수신 스트림을 관찰하는 기능입니다. 언어 서버 실행, 문서 변경 전송, 자동 완성,
-파일별 진단 연결은 지원하지 않습니다. 잘못된 JSON은 집계하고, 프레임 오류나
+별도 옵션인 `--lsp-stream`은 수신 스트림을 관찰하고 잘못된 JSON을 집계합니다. 프레임 오류나
 4 KiB 초과 헤더, 8 MiB 초과 본문은 읽기를 중단합니다. 중첩 깊이는 64까지이며
 메서드와 필드 이름은 이스케이프 없이 작성된 경우를 인식합니다.
 
@@ -304,6 +332,10 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
   Script 컴파일러가 종료되거나 명령이 느려져도 편집과 입력을 계속할 수 있습니다.
 
 ## 검증
+
+`lsp`를 지원하는 Script 빌드에서 `jbuild test lsp`로 두 언어 간 이동, 오래된
+응답 무시, 자동 완성과 오류 복구를 검사하세요. jway와 Vulkan이 있다면
+`jbuild test lsp-ui/edit`으로 비공개 화면에서 밑줄, F12와 자동 완성을 확인할 수 있습니다.
 
 `jbuild test input/version compile/linux`는 창을 열지 않고 버전을 확인하고
 두 Linux 아키텍처용 실행 파일을 빌드해 CPU와 코드 영역을 검사합니다.

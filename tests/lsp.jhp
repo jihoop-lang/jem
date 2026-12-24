@@ -1,0 +1,144 @@
+import gui as ui
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/workspace.jhp" as ws
+import "../src/lsp.jhp" as lsp
+import std.arena as mem
+import std.bytes *
+import libjihoop.linux *
+
+fn settle(e: *ed.Editor) -> bool {
+    let deadline = os_millis() + 6000
+    while os_millis() < deadline {
+        if ed.poll_language(e, os_millis()) < 0 { return true }
+        os_poll(null, 0, 3)
+    }
+    false
+}
+
+fn bridge(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let lib = mem.join(w.arena, root, "/math.jhp")
+    if !ed.visit(e, lib) { return 1 }
+    let math = w.active
+    let native = "pub fn square(x: i64) -> i64 { x*x }\n"
+    doc.insert(&math.d, native, length(native))
+    ed.select_buffer(e, src)
+    let code = "import \"math.jhp\" { square }\nprintln(square(4))"
+    doc.insert(&src.d, code, length(code))
+    doc.move(&src.d, src.d.size - 6, false)
+    ed.key(e, ui.F1, 0)
+    if !settle(e) || e.notice == null || !equal(e.notice, "fn square(x: i64) -> i64") { return 2 }
+    let pid = e.language.child.pid
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || w.active != math || math.d.point != 7 || w.count != 2 { return 3 }
+    if pid <= 0 || pid != e.language.child.pid { return 4 }
+    // Change the unsaved dependency, leaving the Script version unchanged.
+    doc.replace(&math.d, 7, 13, "other", 5)
+    ed.select_buffer(e, src)
+    if !settle(e) { return 5 }
+    let bad = lsp.report(&e.language, w)
+    if bad == null || !bad.ok || bad.row != 0 || bad.start != 20 || bad.end != 26 ||
+        !has_prefix(bad.error, "module does not export square") { return 6 }
+    doc.undo(&math.d)
+    if lsp.report(&e.language, w) != null || !settle(e) { return 7 }
+    let good = lsp.report(&e.language, w)
+    if good == null || !good.ok || good.error[0] != 0 { return 8 }
+    ws.remove(w, math)
+    if !settle(e) || e.language.last.error[0] == 0 { return 9 }
+    if os_file_info(lib, false).status != -2 { return 10 }
+    ed.visit(e, null)
+    ws.remove(w, src)
+    if !settle(e) || e.language.child.pid != 0 || e.language.last.count != 0 { return 11 }
+    0
+}
+
+fn complete(e: *ed.Editor) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "let 이름 = \"😀\"\npri"
+    doc.insert(d, code, length(code))
+    ed.key(e, 32, ui.CTRL)
+    if !settle(e) || e.prompt != ed.COMPLETE { return 1 }
+    if !equal(mem.as_c_string(e.input), "pri") { return 2 }
+    ed.key(e, 'n', 0)
+    ed.key(e, 't', 0)
+    ed.key(e, 'l', 0)
+    let suggestion = ed.suggestion(e, 0)
+    if suggestion == null || !equal(suggestion, "println") { return 3 }
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || d.size != length(code) + 4 || !equal_bytes(doc.at(d, d.size - 7), "println", 7) { return 4 }
+    doc.undo(d)
+    if d.size != length(code) || !equal_bytes(doc.at(d, d.size - 3), "pri", 3) { return 5 }
+    if !lsp.jump(d, 0, 10) || d.point != 10 || !lsp.jump(d, 0, 5) || d.point != 4 { return 6 }
+    if lsp.jump(d, 20, 0) || lsp.jump(d, 0, 999) { return 7 }
+    doc.move(d, d.size, false)
+    ed.key(e, 32, ui.CTRL)
+    if !settle(e) || e.prompt != ed.COMPLETE { return 8 }
+    ed.event(e, ui.Click(110, 595))
+    if e.prompt != 0 || d.size != length(code) + 4 { return 9 }
+    0
+}
+
+fn stale(e: *ed.Editor) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let name = 3\nprintln(name)"
+    doc.insert(d, source, length(source))
+    doc.move(d, d.size - 3, false)
+    ed.run(e, "goto-definition")
+    if ed.poll_language(e, os_millis()) < 0 { return 1 }
+    doc.move(d, 0, false)
+    if !settle(e) || d.point != 0 { return 2 }
+    ed.run(e, "complete-symbol")
+    if ed.poll_language(e, os_millis()) < 0 { return 3 }
+    doc.insert(d, " ", 1)
+    if !settle(e) || e.prompt != 0 || d.point != 1 { return 4 }
+    ed.run(e, "show-hover")
+    if ed.poll_language(e, os_millis()) < 0 { return 5 }
+    ed.key(e, 27, 0)
+    if !settle(e) || e.notice != null { return 6 }
+    let original = e.buffers.active
+    doc.move(d, d.size - 3, false)
+    ed.run(e, "goto-definition")
+    if ed.poll_language(e, os_millis()) < 0 { return 7 }
+    ed.visit(e, null)
+    ed.select_buffer(e, original)
+    if !settle(e) || d.point != d.size - 3 { return 8 }
+    0
+}
+
+fn unavailable(e: *ed.Editor) -> i64 {
+    e.safe = true
+    ed.key(e, ui.F12, 0)
+    if e.notice == null || e.language.enabled || e.language.busy { return 1 }
+    e.safe = false
+    let runtime = e.language.runtime
+    e.language.runtime = "/no-such-jem-runtime"
+    ed.run(e, "show-hover")
+    if !settle(e) || e.language.last == null || e.language.last.ok { return 2 }
+    e.language.runtime = runtime
+    ed.run(e, "show-hover")
+    if !settle(e) || !e.language.last.ok { return 3 }
+    0
+}
+
+fn main(argc: i64, argv: **u8) -> i64 {
+    if argc != 3 { return 100 }
+    let a = mem.arena()
+    let e = mem.alloc_one(ed.Editor, a)
+    ed.init(e, a)
+    e.entries = argv + argc + 1
+    e.window.width = 980
+    e.window.height = 660
+    lsp.init(&e.language, a, e.entries, "extensions", null)
+    if !ed.visit(e, mem.join(a, argv[2], "/한 #%.jhps")) { return 101 }
+    let status = if equal(argv[1], "bridge") { bridge(e, argv[2]) }
+        else if equal(argv[1], "complete") { complete(e) }
+        else if equal(argv[1], "stale") { stale(e) }
+        else { unavailable(e) }
+    lsp.close(&e.language)
+    ws.close(&e.buffers)
+    mem.release(e.temp)
+    mem.release(a)
+    status
+}

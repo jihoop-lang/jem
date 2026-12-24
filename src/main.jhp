@@ -4,6 +4,7 @@ import "workspace.jhp" as ws
 import "view.jhp" as view
 import "script.jhp" as script
 import "stream.jhp" as stream
+import "lsp.jhp" as lsp
 import "git/board.jhp" as board
 import std.arena as mem
 import std.bytes { equal }
@@ -12,7 +13,7 @@ import std.io { put, println }
 import libjihoop.linux *
 
 fn usage() -> *u8 {
-    "Usage: jem [--git] [--safe-mode] [--lsp-stream FILE|-] [--] [FILE ...]\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--safe-mode disables Script. --lsp-stream reads framed JSON-RPC notifications.\n"
+    "Usage: jem [--git] [--safe-mode] [--lsp] [--lsp-stream FILE|-] [--] [FILE ...]\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--lsp checks Jihoop and Script. F12 definition   F1 hover   Ctrl+Space completion\n--safe-mode disables Script and the live language server. --lsp-stream reads framed JSON-RPC notifications.\n"
 }
 
 fn error(s: *u8) -> i64 { put(2, "jem: "); put(2, s); put(2, "\n"); 1 }
@@ -41,6 +42,7 @@ fn loop(e: *ed.Editor) -> i64 {
     while !e.quit {
         let now = os_millis()
         if board.tick(&e.git, e.prompt == ed.GIT, now) { e.dirty = true }
+        let language_wait = ed.poll_language(e, now)
         let b = e.buffers.active
         let version = b.d.version
         let notice = ed.poll_script(e)
@@ -65,6 +67,7 @@ fn loop(e: *ed.Editor) -> i64 {
         var wait = if e.dirty { frame - now } else { ed.image_wait(e, os_millis()) }
         let git_wait = board.timeout(&e.git, e.prompt == ed.GIT, now)
         if git_wait >= 0 && (wait < 0 || wait > git_wait) { wait = git_wait }
+        if language_wait >= 0 && (wait < 0 || wait > language_wait) { wait = language_wait }
         if e.host.busy && (wait < 0 || wait > 8) { wait = 8 }
         if e.watching && e.status == 0 && (wait < 0 || wait > sample - now) { wait = sample - now }
         if dismiss != 0 && (wait < 0 || wait > dismiss - now) { wait = dismiss - now }
@@ -105,6 +108,7 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
         let local = mem.join(a, root, "jihoop-script")
         let info = os_file_info(local, true)
         if info.status == 0 && info.kind == OS_REGULAR { e.host.runtime = local }
+        lsp.init(&e.language, a, entries, e.host.root, e.host.runtime)
         ed.run(e, "reload-config")
     }
     if input != null {
@@ -131,15 +135,17 @@ fn main(argc: i64, argv: **u8) -> i64 {
     var input: *u8 = null
     var safe = false
     var git = false
+    var language = false
     var flags = true
     var i = 1
     while i < argc {
         let arg = argv[i]
         if flags && equal(arg, "--help") { put(1, usage()); return 0 }
-        if flags && equal(arg, "--version") { println("jem 0.1.0"); return 0 }
+        if flags && equal(arg, "--version") { println("jem 0.2.0"); return 0 }
         if flags && equal(arg, "--") { flags = false }
         else if flags && equal(arg, "--safe-mode") { safe = true }
         else if flags && equal(arg, "--git") { git = true }
+        else if flags && equal(arg, "--lsp") { language = true }
         else if flags && equal(arg, "--lsp-stream") && i + 1 < argc && input == null { i += 1; input = argv[i] }
         else if flags && arg[0] == '-' { put(2, usage()); return 2 }
         else { paths[count] = arg; count += 1 }
@@ -148,8 +154,10 @@ fn main(argc: i64, argv: **u8) -> i64 {
     let e = mem.alloc_one(ed.Editor, a)
     ed.init(e, a)
     e.safe = safe
+    e.language.enabled = language && !safe
     let rc = open(e, a, argv + argc + 1, paths, count, input, git)
     board.close(&e.git)
+    lsp.close(&e.language)
     if e.watching {
         stream.close(&e.monitor)
         if e.monitor.fd > 0 { os_close(e.monitor.fd) }

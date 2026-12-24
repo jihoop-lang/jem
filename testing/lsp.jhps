@@ -1,0 +1,57 @@
+import "@jway/automation.jhps" as way
+import "window.jhps" { ready }
+
+fn pixel(img, x, y) {
+    let start = 4 * (980*y + x)
+    img[start:start+4]
+}
+
+way.session(fn(d) {
+    let file = "한 글 #%.jhps"
+    let source = "import \"math.jhp\" {{ square }}\nprintln(squarx(4))"
+    let native = "pub fn square(n: i64) -> i64 {{ n * n }}\n"
+    write_text(file, source)
+    write_text("math.jhp", native)
+    let app = way.launch(d, [env("JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    // Only squarx on line 2 should be underlined.
+    let red = b"\x89\x89\xff\xff"
+    way.wait_pixels(w, img => pixel(img, 166, 106) == red && pixel(img, 154, 106) != red)
+    way.screenshot(d, args[0] + "/lsp-error.bmp")
+    way.key(w, "Ctrl+End")
+    for i in range(5) { way.key(w, "Left") }
+    way.key(w, "Delete")
+    way.key(w, "e")
+    way.wait_pixels(w, img => pixel(img, 166, 106) != red)
+    assert(read_text(file) == source)
+    // Linux KEY_F12. A fresh native tab opens at column seven.
+    way.raw_key(w, 88, true)
+    way.raw_key(w, 88, false)
+    let mint = b"\xc0\xe1\x73\xff"
+    way.wait_pixels(w, img => pixel(img, 150, 70) == mint)
+    way.key(w, "Shift+End")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    assert(way.clipboard_get(d) == native[7:-1])
+    way.key(w, "Ctrl+Tab")
+    way.key(w, "Ctrl+End")
+    way.key(w, "Return")
+    way.type_text(w, "pri")
+    way.key(w, "Ctrl+Space")
+    way.wait_pixels(w, img => pixel(img, 35, 595) == b"\x78\x4f\x34\xff")
+    way.screenshot(d, args[0] + "/lsp-complete.bmp")
+    way.type_text(w, "ntl")
+    way.key(w, "Return")
+    way.key(w, "Ctrl+s")
+    way.sync(w)
+    let corrected = source.replace("squarx", "square")
+    assert(read_text(file) == corrected + "\nprintln", read_text(file))
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    way.sync(w)
+    assert(read_text(file) == corrected + "\npri")
+    assert(read_text("math.jhp") == native)
+    way.request_close(w)
+    assert(way.wait(app) == 0)
+}, width=980, height=660)

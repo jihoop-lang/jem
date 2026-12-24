@@ -16,7 +16,7 @@ group input "Command line and file validation before opening the window" {
         unset "WAYLAND_DISPLAY"
         unset "WAYLAND_SOCKET"
         env "JIHOOP_SCRIPT" "${tmp}/missing"
-        run "--version" stdout "jem 0.1.0\n" stderr ""
+        run "--version" stdout "jem 0.2.0\n" stderr ""
     }
     test invalid "Reject broken, oversized and symlinked images after opening a valid GIF" {
         needs build

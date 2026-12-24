@@ -74,6 +74,7 @@ fixture desktop {
 }
 
 include "tests/buffers.jtest"
+include "tests/lsp.jtest"
 fixture git_identity {
     unset "GIT_DIR"
     unset "GIT_WORK_TREE"

@@ -8,6 +8,7 @@ import "tabs.jhp" as tabs
 import "commands.jhp" as commands
 import "script.jhp" as script
 import "stream.jhp" as stream
+import "lsp.jhp" as lsp
 import "git/board.jhp" as board
 import "git/status.jhp" as status
 import "git/actions.jhp" as op
@@ -32,6 +33,7 @@ pub const BUFFERS = 5
 pub const RENAME = 6
 pub const GIT = 7
 pub const MESSAGE = 8
+pub const COMPLETE = 9
 pub const DIVIDER = 32
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -43,6 +45,7 @@ pub struct Editor {
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
     host: script.Host, safe: bool, monitor: stream.Monitor
+    language: lsp.Client, hover: [2049]u8
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
     prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
@@ -300,6 +303,10 @@ fn paste(e: *Editor) {
 
 pub fn suggestion(e: *Editor, index: i64) -> *u8 {
     let prefix = mem.as_c_string(e.input)
+    if e.prompt == COMPLETE {
+        let item = lsp.choice(&e.language, prefix, index)
+        return if item == null { null } else { item.label }
+    }
     if e.prompt == BUFFERS {
         let choice = ws.choice(&e.buffers, prefix, index)
         return if choice == null { null } else { ws.name(choice) }
@@ -338,6 +345,15 @@ pub fn run(e: *Editor, name: *u8) {
     let config = equal(name, "reload-config")
     if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
+    if equal(name, "goto-definition") || equal(name, "show-hover") || equal(name, "complete-symbol") {
+        if e.safe { e.notice = "Language server disabled in safe mode"; return }
+        if !lsp.supported(b) { e.notice = "Open a .jhp or .jhps file first"; return }
+        let action = if equal(name, "goto-definition") { lsp.DEFINITION }
+            else if equal(name, "show-hover") { lsp.HOVER } else { lsp.COMPLETE }
+        if action == lsp.COMPLETE && d.point != d.mark { e.notice = "Clear the selection first"; return }
+        lsp.request(&e.language, w, action)
+        return
+    }
     let reload = config || equal(name, "eval-region")
     if reload || script.has(&e.host.active, name) {
         if e.safe { e.notice = "Scripts disabled in safe mode" }
@@ -367,6 +383,14 @@ fn accept(e: *Editor) {
     let text = mem.as_c_string(e.input)
     let n = e.input.len
     if mode == MESSAGE { accept_message(e, text, n); return }
+    if mode == COMPLETE {
+        let name = suggestion(e, e.menu)
+        let ok = name != null && lsp.complete(&e.language, &e.buffers, name)
+        prompt(e, 0)
+        if ok { e.buffers.active.follow = true }
+        else { e.notice = "No matching completion" }
+        return
+    }
     if mode == BUFFERS {
         let choice = ws.choice(&e.buffers, text, e.menu)
         if choice != null { select_buffer(e, choice) }
@@ -419,7 +443,7 @@ fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
         return
     }
     if mods == ui.CTRL && c == 'v' { paste(e); return }
-    if e.prompt == COMMAND || e.prompt == BUFFERS {
+    if e.prompt == COMMAND || e.prompt == BUFFERS || e.prompt == COMPLETE {
         if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
         if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
         if code == 9 {
@@ -477,8 +501,9 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         terminal_event(e, ui.Stroke(code, mods))
         return
     }
-    if mods == ui.CTRL && c == 'g' { script.cancel(&e.host); prompt(e, 0); return }
+    if mods == ui.CTRL && c == 'g' { lsp.dismiss(&e.language); script.cancel(&e.host); prompt(e, 0); return }
     if code == 27 {
+        lsp.dismiss(&e.language)
         if e.prompt == 0 { d.mark = d.point }
         prompt(e, 0)
         return
@@ -490,6 +515,8 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         if code == ui.F1 + 4 { run(e, "reload-config"); return }
         if mods == ui.CTRL && code == 13 { run(e, "eval-region"); return }
         if b.image != null { image_key(e, b.image, code, c); return }
+        if code == ui.F12 && mods == 0 { run(e, "goto-definition"); return }
+        if code == ui.F1 && mods == 0 { run(e, "show-hover"); return }
         if e.host.busy && e.host.reload && (mods & (ui.CTRL | ui.ALT)) != 0 && c >= 'a' && c <= 'z' {
             e.notice = "Loading commands. Try the shortcut again."
             return
@@ -553,7 +580,7 @@ fn click(e: *Editor, x: i64, y: i64) {
     if e.prompt == GIT { git_click(e, x, y); return }
     if e.prompt != 0 {
         let row = (e.window.height - 43 - y) / 30
-        if (e.prompt == COMMAND || e.prompt == BUFFERS) && y < e.window.height - 42 &&
+        if (e.prompt == COMMAND || e.prompt == BUFFERS || e.prompt == COMPLETE) && y < e.window.height - 42 &&
            row >= 0 && row < 5 && e.window.height - 32 - (row+1)*30 > TOP &&
            suggestion(e, e.menu + row) != null {
             e.menu += row
@@ -690,6 +717,40 @@ pub fn event(e: *Editor, ev: ui.Event) {
         ui.Scroll(_, dy) => { wheel(e, ev, dy) }
         _ => {}
     }
+}
+
+pub fn poll_language(e: *Editor, now: i64) -> i64 {
+    let c = &e.language
+    let action = lsp.poll(c, &e.buffers)
+    if action != 0 {
+        e.dirty = true
+        let r = c.last
+        if e.prompt == 0 && e.confirm == 0 {
+            if action == lsp.DEFINITION {
+                if r.path == null { e.notice = "No definition at cursor" }
+                else if visit(e, r.path) {
+                    let b = e.buffers.active
+                    if ws.editable(b) && lsp.jump(&b.d, r.line, r.column) { b.follow = true }
+                    else { e.notice = "Definition location has changed" }
+                }
+            } else if action == lsp.HOVER {
+                if r.hover == null || length(r.hover) > 2048 { e.notice = "No information at cursor" }
+                else {
+                    copy_bytes(&e.hover[0], r.hover, length(r.hover) + 1)
+                    e.notice = &e.hover[0]
+                }
+            } else if action == lsp.COMPLETE {
+                let d = &e.buffers.active.d
+                if r.offered == 0 { e.notice = "No matching completion" }
+                else {
+                    prompt(e, COMPLETE)
+                    let start = lsp.prefix(d)
+                    mem.append(e.input, doc.at(d, start), d.point - start)
+                }
+            }
+        }
+    }
+    lsp.tick(c, &e.buffers, now)
 }
 
 pub fn poll_script(e: *Editor) -> *u8 {

@@ -4,7 +4,7 @@ Ctrl+O로 `examples/hello.jhp`를 열고 Ctrl+N으로 만든 메모에 한 줄�
 
 ## 버퍼 찾기와 닫기
 
-`jem [--git] [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
+`jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
 이름이 하이픈으로 시작하는 파일 앞에는 `--`를 붙이세요. 파일을 지정하지
 않으면 `*scratch*`가 열립니다. 안전 모드에서는 Script가 꺼지고 기본 버퍼와
 터미널은 계속 쓸 수 있습니다. 텍스트 버퍼마다 편집 내용, 커서와 선택 영역,
@@ -52,6 +52,24 @@ Ctrl+O로 `examples/hello.jhp`를 열고 Ctrl+N으로 만든 메모에 한 줄�
 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
 따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)과 Jihoop Script(`.jhps`)에만
 적용합니다. 그 밖의 텍스트 파일은 일반 텍스트로 엽니다.
+
+## Jihoop과 Script 언어 도구
+
+Jihoop Script 0.3.0 이상을 준비하고 `jem --lsp example.jhps`를
+실행하세요. 필요하면 `JIHOOP_SCRIPT`로 실행 파일 경로를 지정합니다. 첫 언어
+명령을 실행할 때도 서버를 시작할 수 있습니다. 안전 모드에서는 서버가 꺼집니다.
+Jem은 컴파일러가 처음 발견한 오류에 밑줄을 긋고 하단에 원인을 표시합니다.
+열린 `.jhp`와 `.jhps` 파일에서 아직 저장하지 않은 변경까지 백그라운드에서
+검사합니다. 스크립트 본문은 실행하지 않습니다.
+
+| 키 | Alt+X 명령 | 동작 |
+| --- | --- | --- |
+| F12 | `goto-definition` | 선언 열기. Script에서 가져온 네이티브 Jihoop 함수에도 사용 가능 |
+| F1 | `show-hover` | 커서에 있는 이름의 시그니처나 타입 보기 |
+| Ctrl+Space | `complete-symbol` | 자동 완성 후보를 좁히고 Enter로 확정 |
+
+스크립트에 `pri`를 입력하고 Ctrl+Space를 누른 뒤 `println`을 골라 보세요.
+Escape로 목록을 닫거나 확정 후 Ctrl+Z로 변경을 취소할 수 있습니다.
 
 ## 파일 크기와 저장 충돌
 

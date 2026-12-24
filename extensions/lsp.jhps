@@ -1,0 +1,176 @@
+// One local, persistent LSP connection for Jem. Only this bundled client
+// translates between editor jobs and JSON-RPC. It never loads user commands.
+import "@std/io.jhps" { read_exact }
+import "@std/path.jhps" as path
+
+fn word(n) { to_bytes(n, 4, "little") }
+fn number() { int_from_bytes(read_exact(0, 4), "little") }
+fn field() { read_exact(0, number()).decode() }
+
+fn file_uri(name) {
+    let out = ["file://"]
+    for c in bytes(path.join(cwd(), name)) {
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c in [45,46,47,95,126] {
+            out.push(chr(c))
+        } else { out.push("%{c:02X}") }
+    }
+    join(out, "")
+}
+
+fn local_file(uri) {
+    assert(uri.starts_with("file:///"))
+    let parts = uri[7:].split("%")
+    let chunks = [bytes(parts[0])]
+    for part in parts[1:] {
+        assert(len(part) >= 2)
+        chunks.push(from_hex(part[:2]))
+        chunks.push(bytes(part[2:]))
+    }
+    let name = join(chunks, b"").decode()
+    assert(len(bytes(name)) < 4096 && !("\0" in name))
+    name
+}
+
+let fd, peer = socket_pair()
+let server = spawn_process([args[0], "lsp", "--stdio"], {"stdin_fd": peer, "stdout_fd": peer})
+fd_close(peer)
+let versions = {}
+let errors = {}
+var serial = 0
+
+fn send(method, params, id=null) {
+    let msg = {"jsonrpc": "2.0", "method": method, "params": params}
+    if id != null { msg.id = id }
+    let body = bytes(json_stringify(msg))
+    assert(len(body) <= 33554432)
+    write_fd(fd, bytes("Content-Length: {len(body)}\r\n\r\n") + body)
+}
+
+fn receive() {
+    var header = b""
+    while !header.ends_with(b"\r\n\r\n") {
+        assert(len(header) < 4096)
+        header += read_exact(fd, 1)
+    }
+    var size = null
+    for line in header.decode().split("\r\n") {
+        if line.lower().starts_with("content-length:") {
+            assert(size == null)
+            size = int(line[15:].trim())
+        }
+    }
+    assert(size != null && size > 0 && size <= 33554432)
+    json_parse(read_exact(fd, size).decode())
+}
+
+fn call(method, params) {
+    serial += 1
+    send(method, params, serial)
+    while true {
+        let msg = receive()
+        if get(msg, "id", null) == serial { return msg.result }
+        if get(msg, "method", "") == "textDocument/publishDiagnostics" {
+            let p = msg.params
+            if p.uri in versions && get(p, "version", null) == versions[p.uri] {
+                errors[p.uri] = if len(p.diagnostics) == 0 { null } else { p.diagnostics[0] }
+            }
+        }
+    }
+}
+
+let hello = call("initialize", {"processId": null, "rootUri": null,
+    "capabilities": {"general": {"positionEncodings": ["utf-8"]}}})
+assert(hello.capabilities.positionEncoding == "utf-8")
+send("initialized", {})
+
+fn query(uri, method, row=0, col=0) {
+    call("textDocument/" + method, {"textDocument": {"uri": uri}, "position": {"line": row, "character": col}})
+}
+
+// The server checks each notification synchronously. Drain its diagnostics
+// before writing another large snapshot to the same duplex socket.
+fn synchronize(files, active) {
+    for uri in versions.keys() {
+        if !(uri in files) {
+            versions.pop(uri)
+            if uri in errors { errors.pop(uri) }
+            send("textDocument/didClose", {"textDocument": {"uri": uri}})
+            query(uri, "hover")
+        }
+    }
+    for uri, change in files.items() {
+        let doc = {"uri": uri}
+        if change == null { continue }
+        if change == false {
+            send("textDocument/didSave", {"textDocument": doc})
+        } else if uri in versions {
+            versions[uri] += 1
+            doc.version = versions[uri]
+            send("textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": change}]})
+        } else {
+            versions[uri] = 1
+            doc.version = 1
+            doc.languageId = if uri.ends_with(".jhps") { "jihoop-script" } else { "jihoop" }
+            doc.text = change
+            send("textDocument/didOpen", {"textDocument": doc})
+        }
+        if uri != active { query(uri, "hover") }
+    }
+}
+
+fn clean(text, limit) {
+    bytes(text[:limit].replace("\0", " ").replace("\n", " ").replace("\r", " ").replace("\t", " "))
+}
+
+fn diagnostic(uri) {
+    assert(uri in errors, "missing diagnostics")
+    let err = errors[uri]
+    if err == null { return bytes(13) }
+    let first = err.range.start
+    let last = err.range.end
+    let end = if first.line == last.line { last.character } else { first.character + 1 }
+    word(first.line) + word(first.character) + word(end) + clean(err.message, 400) + b"\0"
+}
+
+fn answer(action, result) {
+    if result == null || action == b"S" { return b"" }
+    if action == b"D" {
+        let start = result.range.start
+        return word(start.line) + word(start.character) + bytes(local_file(result.uri)) + b"\0"
+    }
+    if action == b"H" { return clean(result.contents.value, 500) + b"\0" }
+    let chunks = []
+    var total = 0
+    for item in result[:128] {
+        let label = bytes(item.label)
+        if len(label) == 0 || len(label) > 256 || b"\0" in label { continue }
+        let pair = label + b"\0" + clean(get(item, "detail", ""), 120) + b"\0"
+        total += len(pair)
+        if total > 60000 { break }
+        chunks.push(pair)
+    }
+    join(chunks, b"")
+}
+
+while true {
+    let action = read_fd(0, 1)
+    if len(action) == 0 || action == b"Q" { break }
+    let row, col, count = number(), number(), number()
+    let files = {}
+    var active = null
+    for i in range(count) {
+        let uri = file_uri(field())
+        let mode = read_exact(0, 1)
+        files[uri] = if mode == b"T" { field() } else if mode == b"V" { false } else { null }
+        active = uri
+    }
+    synchronize(files, active)
+    let method = if action == b"D" { "definition" } else if action == b"C" { "completion" } else { "hover" }
+    let result = query(active, method, row, col)
+    let body = diagnostic(active) + answer(action, result)
+    write_fd(1, word(len(body)) + body)
+}
+call("shutdown", null)
+send("exit", null)
+fd_close(fd)
+if wait_process(server, 500) == null { stop_process(server) }

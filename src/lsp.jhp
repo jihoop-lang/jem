@@ -1,0 +1,396 @@
+// The editor snapshots changed documents on the UI thread. A single job
+// owns the child process until join. The bundled Script client keeps one
+// stdio language server alive across edits and buffer switches.
+import std.arena as mem
+import std.bytes *
+import std.thread
+import std.atomic
+import std.env
+import std.process
+import libjihoop.linux *
+import "buffer.jhp" as doc
+import "workspace.jhp" as ws
+import "packet.jhp" { field, number }
+
+pub const SYNC = 83       // S
+pub const DEFINITION = 68 // D
+pub const HOVER = 72      // H
+pub const COMPLETE = 67   // C
+
+struct Revision { id: i64, version: i64, saved: i64, name: *u8 }
+struct Action {
+    kind: i64, serial: i64, visits: i64, id: i64, version: i64, point: i64, mark: i64
+}
+
+pub struct Choice { label: *u8, detail: *u8 }
+
+pub struct Result {
+    storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
+    ok: bool, error: *u8, row: i64, start: i64, end: i64
+    path: *u8, line: i64, column: i64, hover: *u8
+    choices: [128]Choice, offered: i64
+}
+
+pub struct Client {
+    enabled: bool, runtime: *u8, extension: *u8, entries: **u8
+    busy: bool, task: thread.Thread, cancel: i64, deadline: i64
+    child: process.Child, input: i64, output: i64, job: *mem.Buffer
+    pending: Action, serial: i64, next: *Result, last: *Result
+    due: i64, observed: i64, version: i64, count: i64, issue: *u8
+}
+
+pub fn init(c: *Client, a: *mem.Arena, entries: **u8, root: *u8, runtime: *u8) {
+    c.runtime = env.nonempty(entries, "JIHOOP_SCRIPT")
+    if c.runtime == null { c.runtime = runtime }
+    if c.runtime == null { c.runtime = "jihoop-script" }
+    c.entries = entries
+    c.extension = mem.join(a, root, "/lsp.jhps")
+}
+
+pub fn supported(b: *ws.Buffer) -> bool {
+    ws.editable(b) && (has_suffix(b.file.path, ".jhp") || has_suffix(b.file.path, ".jhps"))
+}
+
+fn action(c: *Client, w: *ws.Workspace, kind: i64) -> Action {
+    let d = &w.active.d
+    Action { kind: kind, serial: c.serial, visits: w.visits, id: d.id, version: d.version, point: d.point, mark: d.mark }
+}
+
+fn same_cursor(c: *Client, w: *ws.Workspace, request: *Action) -> bool {
+    let d = &w.active.d
+    request.serial == c.serial && request.visits == w.visits && request.id == d.id &&
+        request.version == d.version && request.point == d.point && request.mark == d.mark
+}
+
+pub fn request(c: *Client, w: *ws.Workspace, kind: i64) {
+    c.enabled = true
+    c.serial += 1
+    c.pending = action(c, w, kind)
+}
+
+pub fn dismiss(c: *Client) {
+    c.serial += 1
+    c.pending.kind = 0
+}
+
+fn same_files(r: *Result, w: *ws.Workspace) -> bool {
+    if r == null { return false }
+    var i = 0
+    var n = 0
+    while i < w.count {
+        let b = w.items[i]
+        i += 1
+        if !supported(b) { continue }
+        if n == r.count { return false }
+        let file = &r.files[n]
+        if file.id != b.d.id || file.version != b.d.version || file.saved != b.d.saved ||
+            !equal(file.name, b.file.path) { return false }
+        n += 1
+    }
+    n == r.count
+}
+
+fn current(r: *Result, w: *ws.Workspace) -> bool {
+    r != null && r.action.id == w.active.d.id && same_files(r, w)
+}
+
+pub fn report(c: *Client, w: *ws.Workspace) -> *Result {
+    if !c.enabled || !supported(w.active) || !current(c.last, w) { return null }
+    c.last
+}
+
+fn previous(r: *Result, b: *ws.Buffer) -> *Revision {
+    if r == null || !r.ok { return null }
+    var i = 0
+    while i < r.count {
+        let file = &r.files[i]
+        if file.id == b.d.id && equal(file.name, b.file.path) { return file }
+        i += 1
+    }
+    null
+}
+
+fn snapshot(job: *mem.Buffer, last: *Result, b: *ws.Buffer) {
+    let file = previous(last, b)
+    let n = length(b.file.path)
+    field(job, n)
+    mem.append(job, b.file.path, n)
+    if file == null || file.version != b.d.version {
+        mem.push(job, 'T')
+        field(job, b.d.size)
+        mem.reserve(job, b.d.size)
+        doc.copy(&b.d, 0, b.d.size, job.data + job.len)
+        job.len += b.d.size
+    } else { mem.push(job, if file.saved != b.d.saved { 'V' } else { 'K' }) }
+}
+
+fn prepare(c: *Client, w: *ws.Workspace) -> bool {
+    let a = mem.arena()
+    let r = mem.alloc_one(Result, a)
+    r.storage = a
+    r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
+    c.pending.kind = 0
+    var i = 0
+    var total = 0
+    while i < w.count {
+        let b = w.items[i]
+        i += 1
+        if !supported(b) { continue }
+        total += b.d.size
+        let n = length(b.file.path)
+        if r.count == 128 || total > 33554432 || !doc.valid(b.file.path, n) { mem.release(a); return false }
+        let file = &r.files[r.count]
+        file.id = b.d.id
+        file.version = b.d.version
+        file.saved = b.d.saved
+        file.name = mem.substring(a, b.file.path, n)
+        r.count += 1
+    }
+    let d = &w.active.d
+    let job = mem.buffer(mem.arena())
+    mem.push(job, r.action.kind)
+    let active = supported(w.active)
+    field(job, if active { d.row } else { 0 })
+    field(job, if active { d.point - doc.start(d, d.point) } else { 0 })
+    field(job, r.count)
+    i = 0
+    while i < w.count {
+        let b = w.items[i]
+        if b != w.active && supported(b) { snapshot(job, c.last, b) }
+        i += 1
+    }
+    // Open unsaved dependencies before their active importer.
+    if active { snapshot(job, c.last, w.active) }
+    c.job = job
+    c.next = r
+    true
+}
+
+fn start(c: *Client, a: *mem.Arena) -> bool {
+    var req = zeroed(Pipe)
+    var res = zeroed(Pipe)
+    if os_pipe(&req) != 0 { return false }
+    if os_pipe(&res) != 0 { os_close_pipe(&req); return false }
+    var args = [c.runtime, "run", "--offline", c.extension, "--", c.runtime, null]
+    var cmd = process.command(&args[0], c.entries)
+    cmd.stdin = req.read_fd
+    cmd.stdout = res.write_fd
+    cmd.group = true
+    if process.start(a, &cmd, &c.child) != 0 {
+        os_close_pipe(&req)
+        os_close_pipe(&res)
+        return false
+    }
+    os_close(req.read_fd)
+    os_close(res.write_fd)
+    c.input = req.write_fd
+    c.output = res.read_fd
+    os_nonblocking(c.input, true) == 0 && os_nonblocking(c.output, true) == 0
+}
+
+fn stop(c: *Client, graceful: bool) {
+    if c.child.pid <= 0 { return }
+    if graceful { os_write_pipe(c.input, "Q", 1); }
+    os_close(c.input)
+    os_close(c.output)
+    var status = zeroed(process.Exit)
+    if !graceful || process.wait(&c.child, 400, &status) != 1 {
+        process.terminate(&c.child, true)
+        process.wait(&c.child, -1, &status)
+    }
+}
+
+fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
+    let fd = if write { c.input } else { c.output }
+    var i = 0
+    while i < size && atomic.load_acquire(&c.cancel) == 0 && os_millis() < c.deadline {
+        let n = if write { os_write_pipe(fd, data + i, size - i) } else { os_read(fd, data + i, size - i) }
+        if n > 0 { i += n }
+        else if n == -11 { os_wait_fd(fd, if write { POLLOUT } else { POLLIN }, 20); }
+        else if n != -4 { return false }
+    }
+    i == size
+}
+
+struct Reader { data: *u8, at: i64, size: i64 }
+
+fn string(reader: *Reader) -> *u8 {
+    let i = reader.at
+    while reader.at < reader.size && reader.data[reader.at] != 0 { reader.at += 1 }
+    if reader.at == reader.size || !doc.valid(reader.data + i, reader.at - i) { return null }
+    reader.at += 1
+    reader.data + i
+}
+
+fn receive(c: *Client) -> bool {
+    let r = c.next
+    var header = zeroed([4]u8)
+    if !transfer(c, &header[0], 4, false) { return false }
+    let n = number(&header[0])
+    if n < 13 || n > 65536 { return false }
+    let data = mem.alloc(r.storage, n)
+    if !transfer(c, data, n, false) { return false }
+    r.row = number(data)
+    r.start = number(data + 4)
+    r.end = number(data + 8)
+    var reader = Reader { data: data, at: 12, size: n }
+    r.error = string(&reader)
+    if r.error == null || r.end < r.start { return false }
+    if reader.at == n { return true }
+    if r.action.kind == DEFINITION {
+        if n - reader.at < 9 { return false }
+        r.line = number(data + reader.at)
+        r.column = number(data + reader.at + 4)
+        reader.at += 8
+        r.path = string(&reader)
+        if r.path == null || r.path[0] != '/' || length(r.path) > 4095 { return false }
+    } else if r.action.kind == HOVER {
+        r.hover = string(&reader)
+        if r.hover == null { return false }
+    } else if r.action.kind == COMPLETE {
+        while reader.at < n && r.offered < 128 {
+            let choice = &r.choices[r.offered]
+            choice.label = string(&reader)
+            choice.detail = string(&reader)
+            if choice.label == null || choice.detail == null || choice.label[0] == 0 { return false }
+            r.offered += 1
+        }
+    }
+    reader.at == n
+}
+
+fn worker(c: *Client) {
+    let job = c.job
+    if c.next.count == 0 {
+        // Release the server's last unsaved snapshot even when the user
+        // stays in a scratch buffer or terminal after closing the file.
+        stop(c, true)
+        c.next.ok = true
+    } else {
+        let ok = (c.child.pid > 0 || start(c, job.arena)) &&
+            transfer(c, job.data, job.len, true) && receive(c)
+        if !ok { stop(c, false) }
+        c.next.ok = ok
+    }
+    mem.release(job.arena)
+}
+
+// Return a user action only if the buffer, cursor, selection and all
+// synchronized document versions still match. Diagnostics can outlive a move.
+pub fn poll(c: *Client, w: *ws.Workspace) -> i64 {
+    if !c.busy || !thread.finished(&c.task) { return 0 }
+    thread.join(&c.task)
+    c.busy = false
+    if c.last != null { mem.release(c.last.storage) }
+    c.last = c.next
+    c.next = null
+    let r = c.last
+    if !r.ok || !current(r, w) || !same_cursor(c, w, &r.action) { return SYNC }
+    r.action.kind
+}
+
+// Return the next time the UI needs to sample this worker, in milliseconds.
+pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
+    if !c.enabled { return -1 }
+    if c.busy { return 12 }
+    if c.pending.kind != 0 && !same_cursor(c, w, &c.pending) { c.pending.kind = 0 }
+    let active = supported(w.active)
+    if !active && (c.child.pid <= 0 || same_files(c.last, w)) { c.due = 0; return -1 }
+    if c.pending.kind == 0 && current(c.last, w) { c.issue = null; c.due = 0; return -1 }
+    let d = &w.active.d
+    if c.observed != d.id || c.version != d.version || c.count != w.count {
+        c.observed = d.id
+        c.version = d.version
+        c.count = w.count
+        c.due = if active { now + 160 } else { now }
+        c.issue = null
+    }
+    if c.pending.kind == 0 {
+        if c.issue != null { return -1 }
+        if c.due > now { return c.due - now }
+    }
+    c.due = 0
+    if !prepare(c, w) { c.issue = "LSP requires UTF-8 paths, up to 128 files and 32 MiB"; return -1 }
+    c.issue = null
+    c.cancel = 0
+    c.deadline = os_millis() + 20000
+    c.busy = thread.spawn(Client, &c.task, c, worker) > 0
+    if c.busy { return 12 }
+    mem.release(c.job.arena)
+    mem.release(c.next.storage)
+    c.next = null
+    c.issue = "Cannot start language worker"
+    -1
+}
+
+pub fn choice(c: *Client, prefix: *u8, index: i64) -> *Choice {
+    if c.last == null { return null }
+    var i = 0
+    var n = 0
+    while i < c.last.offered {
+        let item = &c.last.choices[i]
+        if has_prefix(item.label, prefix) {
+            if n == index { return item }
+            n += 1
+        }
+        i += 1
+    }
+    null
+}
+
+pub fn close(c: *Client) {
+    if c.busy {
+        atomic.store_release(&c.cancel, 1)
+        thread.join(&c.task)
+        mem.release(c.next.storage)
+    }
+    stop(c, true)
+    if c.last != null { mem.release(c.last.storage) }
+    *c = zeroed(Client)
+}
+
+// LSP negotiated UTF-8 columns. A byte position may still split a display
+// cluster, so move to the nearest cluster boundary on its left.
+pub fn jump(d: *doc.Doc, line: i64, column: i64) -> bool {
+    var row = 0
+    var start = 0
+    while row < line {
+        let last = doc.finish(d, start)
+        if last == d.size { return false }
+        start = last + 1
+        row += 1
+    }
+    var pos = start
+    let end = doc.finish(d, start)
+    if column > end - start { return false }
+    while pos < start + column {
+        let next = doc.next(d, pos)
+        if next > start + column { break }
+        pos = next
+    }
+    doc.move(d, pos, false)
+    true
+}
+
+fn identifier(c: u8) -> bool {
+    let low = ascii_lower(c)
+    (low >= 'a' && low <= 'z') || ascii_digit(c) || c == '_' || c >= 128
+}
+
+pub fn prefix(d: *doc.Doc) -> i64 {
+    var pos = d.point
+    while pos > 0 && identifier(*doc.at(d, pos - 1)) { pos -= 1 }
+    pos
+}
+
+pub fn complete(c: *Client, w: *ws.Workspace, name: *u8) -> bool {
+    let r = report(c, w)
+    if r == null || r.action.kind != COMPLETE || !same_cursor(c, w, &r.action) { return false }
+    let d = &w.active.d
+    let start = prefix(d)
+    var end = d.point
+    while end < d.size && identifier(*doc.at(d, end)) { end += 1 }
+    let n = length(name)
+    if d.mark != d.point || n < d.point - start || !equal_bytes(doc.at(d, start), name, d.point - start) { return false }
+    doc.replace(d, start, end, name, n)
+}

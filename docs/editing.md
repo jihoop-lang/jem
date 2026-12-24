@@ -4,7 +4,7 @@ Open `examples/hello.jhp` with Ctrl+O. Create a note with Ctrl+N and paste a lin
 
 ## Choose and close a buffer
 
-`jem [--git] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
+`jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
 `*scratch*`. Safe mode disables Script and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
@@ -51,6 +51,24 @@ stays outside undo history. The editor uses tui's common cluster boundaries
 for Hangul, accents and joined emoji. Font coverage and complex shaping
 follow gui. Only Jihoop (`.jhp`) and Jihoop Script (`.jhps`) files receive
 syntax highlighting by default. Other text files open as plain text.
+
+## Jihoop and Script language tools
+
+Start `jem --lsp example.jhps` with Jihoop Script 0.3.0 or later.
+Set `JIHOOP_SCRIPT` to its path if necessary.
+The first language command can also start the server. Safe mode disables it.
+Jem underlines the first compiler error and shows the reason in the footer.
+The background check includes unsaved changes to open `.jhp` and `.jhps`
+files. It leaves the script's top-level code unexecuted.
+
+| Keys | Alt+X command | Action |
+| --- | --- | --- |
+| F12 | `goto-definition` | Open a declaration, including a native Jihoop function imported into Script |
+| F1 | `show-hover` | Read a signature or type at the cursor |
+| Ctrl+Space | `complete-symbol` | Filter candidates and confirm one with Enter |
+
+For example, type `pri` in a script, press Ctrl+Space and select `println`.
+Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
 
 ## File size and conflicts
 

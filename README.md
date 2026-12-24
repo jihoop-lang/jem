@@ -1,4 +1,4 @@
-# Jem 0.1.0
+# Jem 0.2.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhps) · [Test plan](build.jbuild)
 
@@ -16,12 +16,12 @@ On x86-64 or AArch64 Linux with Wayland, install Jihoop Script for extensions
 and Jem for the editor and built-in terminal.
 
 ```sh
-jpm install jihoop-script --tag v0.2.0
-jpm install jem --tag v0.1.0
+jpm install jihoop-script --tag v0.3.0
+jpm install jem --tag v0.2.0
 jem
 ```
 
-The [release](https://github.com/jihoop-lang/jem/releases/tag/v0.1.0)
+The [release](https://github.com/jihoop-lang/jem/releases/tag/v0.2.0)
 includes the default extensions and Nanum Gothic fonts. To edit without a
 Script runtime, run `jem --safe-mode`.
 
@@ -42,7 +42,7 @@ Press **Alt+R** to run it in a panel below the source. This binding comes
 from the example. **Alt+T** hides the panel and **F5** drops the temporary
 configuration.
 
-Use Jihoop 0.16.1, Jihoop Script 0.2.0 and jbuild 0.2.0 on Linux x86-64
+Use Jihoop 0.17.0, Jihoop Script 0.3.0 and jbuild 0.2.0 on Linux x86-64
 or AArch64 with glibc 2.34+, libxkbcommon, Vulkan 1.1 and a Wayland session. The fetch
 command above resolves the release tags in [jihoop.jihoop](jihoop.jihoop)
 from sibling repositories using the exact commits in [jihoop.lock](jihoop.lock).
@@ -57,7 +57,7 @@ also use Noto Emoji or Symbola for monochrome fallback. Run
 
 ## Buffers
 
-`jem [--git] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
+`jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
 `*scratch*`. Safe mode disables Script and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
@@ -214,6 +214,7 @@ and keeps processing output in the background.
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
+| F12, F1, Ctrl+Space | [Go to definition, inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+G, Escape | Stop a busy script, dismiss a prompt or selection |
 
 Mouse selection and wheel scrolling work in the text area. IME preedit
@@ -274,6 +275,36 @@ at a time. The current limits are 128 registrations including bindings,
 file, input and response. A timeout (3 seconds) or cancellation stops the
 busy VM. Reload with F5.
 
+## Jihoop language server
+
+Build Jem and Jihoop Script 0.3.0 or later. From the
+workspace root, try the example with the local builds.
+
+```sh
+export JIHOOP_SCRIPT="$PWD/jihoop-script/out/jihoop-script"
+jem/out/jem --lsp jihoop-script/examples/script/native.jhps
+```
+
+Put the cursor on `square` in the pipeline. Press **F1** (`show-hover`)
+to read its signature or **F12** (`goto-definition`) to visit its declaration
+in `math.jhp`. **Ctrl+Tab** cycles back to the script. Type `pri` on a new
+line and press **Ctrl+Space** (`complete-symbol`). Filter by typing or use
+the arrow keys, then press Enter to accept or Escape to cancel. **Ctrl+Z**
+undoes the completion. All three commands are available through Alt+X.
+
+`--lsp` enables live diagnostics on startup. The first language command
+also enables them. Jem underlines the first error and displays its message
+in the footer. The [client](extensions/lsp.jhps) sends open `.jhp` and
+`.jhps` buffers to one local `jihoop-script lsp` process, including unsaved
+imports. Checks run in the background after a short pause in typing. The
+server checks scripts without executing them. Safe mode disables this
+integration. If the runtime fails, check `JIHOOP_SCRIPT` and press F1 to retry.
+
+The worker synchronizes up to 128 files and 32 MiB in total. It sends only
+changed text after the first check. A job times out after 20 seconds. Jem
+discards stale results when a file changes and cancels pending navigation
+or completion when you move the cursor or switch buffers.
+
 ## Responsiveness and LSP input
 
 ```sh
@@ -283,9 +314,8 @@ jem/out/jem --lsp-stream - app.jhp < capture.bin
 
 Feed server-to-client JSON-RPC frames with Content-Length in UTF-8 bytes
 and CRLF headers. The footer shows frame count and the size of the last
-textDocument/publishDiagnostics list across all URIs. This is a passive
-stream monitor. It does not start a language server, send document updates, provide
-completion or attach diagnostics to a file. Invalid JSON is counted.
+textDocument/publishDiagnostics list across all URIs. The separate
+`--lsp-stream` option passively monitors this input and counts invalid JSON.
 Invalid framing, headers above 4 KiB and bodies above 8 MiB stop the
 reader. Nesting is bounded at 64 levels. The projection expects literal
 method and field names.
@@ -302,6 +332,11 @@ method and field names.
   malformed input, so process isolation also protects unsaved text.
 
 ## Focused verification
+
+With a Script build that supports `lsp`, run `jbuild test lsp` for
+cross-language navigation, stale replies, completion and recovery. Run
+`jbuild test lsp-ui/edit` with jway and Vulkan to check the underline,
+F12 and completion in a private display.
 
 `jbuild test input/version compile/linux` checks the version without opening
 a window and verifies the CPU and code segment for both Linux builds.

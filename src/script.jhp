@@ -10,6 +10,7 @@ import std.atomic
 import libjihoop.linux *
 import libjihoop.numbers { LINUX_NR_KILL, LINUX_NR_EXECVE, LINUX_NR_LSEEK }
 import "buffer.jhp" as doc
+import "packet.jhp" { field, number }
 
 const MAX_TEXT = 65536
 const MAX_OUTPUT = MAX_TEXT + 5
@@ -185,8 +186,8 @@ fn receive(h: *Host, c: *Child, a: *mem.Arena) -> bool {
         if !h.reload {
             pos = end
             if pos < 5 { continue }
-            let size = data[1] as i64 + 256 * data[2] as i64 + 65536 * data[3] as i64
-            if size > MAX_TEXT || data[4] != 0 || pos > size + 5 { return false }
+            let size = number(data + 1)
+            if size > MAX_TEXT || pos > size + 5 { return false }
             if pos == size + 5 { return response(h, data, pos) }
             continue
         }
@@ -232,11 +233,6 @@ fn configure(h: *Host, b: *mem.Buffer) -> bool {
     stop(&h.child)
     h.child = c
     true
-}
-
-fn field(b: *mem.Buffer, n: i64) {
-    var i = 0
-    while i < 4 { mem.push(b, (n >> (8 * i)) & 255); i += 1 }
 }
 
 fn worker(h: *Host) {
