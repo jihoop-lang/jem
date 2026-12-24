@@ -1,6 +1,6 @@
 # Jem
 
-[한국어](README.ko.md) · [Try an extension](examples/init.jhps) · [Test plan](build.jbuild)
+[Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhps) · [Test plan](build.jbuild)
 
 Jem is a Linux editor written in Jihoop. Keep text, [images](#images), scratch buffers and
 interactive terminals in one window. [Review Git changes across worktrees](#git-workspace)

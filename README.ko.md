@@ -1,6 +1,6 @@
 # Jem
 
-[English](README.md) · [확장 예제](examples/init.jhps) · [테스트 계획](build.jbuild)
+[사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhps) · [테스트 계획](build.jbuild)
 
 Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 텍스트와 [이미지](#이미지),
 메모용 버퍼, 대화형 터미널을 오가며 작업할 수 있습니다. 빌드나 에이전트가
