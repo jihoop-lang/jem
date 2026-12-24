@@ -27,7 +27,7 @@ Press **Alt+R** to run it in a panel below the source. This binding comes
 from the example. **Alt+T** hides the panel and **F5** drops the temporary
 configuration.
 
-Use Jihoop 0.14.0, Jihoop Script v0.1.0, Linux x86-64 or AArch64, glibc
+Use Jihoop 0.16.0, Jihoop Script v0.1.0, Linux x86-64 or AArch64, glibc
 2.34+, libxkbcommon, Vulkan 1.1 and a Wayland session. The fetch
 command above resolves the release tags in [jihoop.jihoop](jihoop.jihoop)
 from sibling repositories using the exact commits in [jihoop.lock](jihoop.lock).

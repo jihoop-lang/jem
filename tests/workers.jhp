@@ -83,7 +83,10 @@ pub fn shutdown() -> i64 {
     os_close(pipe.read_fd)
     if m.status != -1 || m.messages != 0 { return 2 }
     var idle = zeroed(stream.Monitor)
+    stream.close(&idle)
+    if idle.cancel != 0 { return 5 }
     if os_pipe(&pipe) != 0 || !stream.start(&idle, pipe.read_fd) { return 3 }
+    stream.close(&idle)
     stream.close(&idle)
     os_close_pipe(&pipe)
     if idle.status != 2 { return 4 }

@@ -92,7 +92,7 @@ fn read(m: *Monitor, a: *mem.Arena) -> i64 {
         if ready == 0 || ready == -4 { continue }
         if ready < 0 { return -1 }
         let n = os_read(m.fd, chunk, 32768)
-        if n == -4 || n == -11 { continue }
+        if os_retryable_io(n) { continue }
         if n == 0 && p.used == 0 && p.length == 0 { return 1 }
         if n <= 0 || !feed(p, m, chunk, n) { return -1 }
     }
@@ -113,7 +113,7 @@ pub fn start(m: *Monitor, fd: i64) -> bool {
 }
 
 pub fn close(m: *Monitor) {
-    if m.task.mapping != null {
+    if thread.joinable(&m.task) {
         store_release(&m.cancel, 1)
         thread.join(&m.task)
     }
