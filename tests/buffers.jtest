@@ -78,3 +78,12 @@ group workspace "Buffers and interactive PTYs on a private jway display" optiona
         exec "${script}" "run" "--offline" "${root}/testing/unavailable.jhps" timeout 15
     }
 }
+
+group emoji "Private jway display with PangoCairo and Noto Color Emoji" optional {
+    test terminal "Display a color emoji from the shell and copy its original bytes" {
+        use desktop
+        env "JEM_SHELL" "/bin/sh"
+        unset "ENV"
+        exec "${script}" "run" "--offline" "${root}/testing/emoji.jhps" "--" "${root}/out/emoji.bmp" timeout 20
+    }
+}

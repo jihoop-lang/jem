@@ -38,7 +38,7 @@ pub fn fonts(e: *Editor, entries: **u8) -> bool {
     if face == null { face = ui.load_font(w, "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf") }
     if face == null { face = ui.load_font(w, "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf") }
     e.font.face = if face == null { ko } else { face }
-    e.font.fallback[0] = ko
+    e.font.fallback = [ko, ui.emoji_fallback(w)]
     e.font.pixels = 17
     e.small = e.font
     e.small.pixels = 14

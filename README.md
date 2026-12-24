@@ -35,6 +35,10 @@ Set `JIHOOP_SCRIPT` to override the Script executable. Development builds
 link the VM selected by jbuild next to the binary. Otherwise Jem uses PATH.
 Script needs `read_fd` and `@std/io.jhps` from the v0.1.0 release. Set
 `JEM_FONT` to a monospaced TrueType font. Nanum Gothic ships with gui.
+The editor and its terminals share emoji fonts. Install Noto Color Emoji
+and a compatible PangoCairo (`libpangocairo-1.0.so.0`) for color. Jem can
+also use Noto Emoji or Symbola for monochrome fallback. Run
+`jbuild test emoji/terminal` on a private jway display to check color and copying.
 
 ## Buffers
 

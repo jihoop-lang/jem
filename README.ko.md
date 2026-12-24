@@ -36,6 +36,10 @@ Jihoop 0.14.0, Jihoop Script 0.1.0, 리눅스 x86-64 또는 AArch64, glibc
 PATH를 사용합니다. Script v0.1.0 릴리스의 `read_fd`와 `@std/io.jhps`가
 필요합니다. `JEM_FONT`로
 고정폭 TrueType 글꼴을 지정할 수 있습니다. gui에 나눔고딕이 포함됩니다.
+편집기와 내장 터미널은 이모지 글꼴을 공유합니다. 컬러로 표시하려면 Noto Color Emoji와
+호환되는 PangoCairo(`libpangocairo-1.0.so.0`)를 설치하세요. 흑백 대체 글꼴로는
+Noto Emoji와 Symbola를 지원합니다. `jbuild test emoji/terminal`로 전용 jway 화면에서
+이모지 색상과 복사를 확인할 수 있습니다.
 
 ## 버퍼
 
