@@ -10,6 +10,8 @@ pub struct File {
     path: *u8, original: *u8, size: i64, exists: bool
 }
 
+pub struct Input { data: *u8, len: i64, exists: bool }
+
 fn leaf(path: *u8) -> i64 {
     var i = length(path)
     while i > 0 && path[i - 1] != '/' { i -= 1 }
@@ -43,23 +45,31 @@ fn remember(f: *File, path: *u8, d: *doc.Doc, exists: bool) {
     d.saved = d.state
 }
 
-pub fn open(f: *File, path: *u8, d: *doc.Doc, a: *mem.Arena) -> bool {
-    if path[0] == 0 || length(path) > 4095 || basename(path)[0] == 0 { return false }
+// Text and images must use the same regular-file check and the same
+// snapshot. A new path stays editable regardless of its suffix.
+pub fn read(path: *u8, a: *mem.Arena, limit: i64) -> *Input {
+    if path[0] == 0 || length(path) > 4095 || basename(path)[0] == 0 { return null }
     let info = os_file_info(path, false)
-    if info.status == -2 {
-        doc.load(d, null, 0)
-        remember(f, path, d, false)
-        return true
-    }
-    if info.status != 0 || info.kind != OS_REGULAR { return false }
-    let data = file.read(a, path, doc.LIMIT)
-    if data == null || !doc.load(d, data.data, data.len) { return false }
-    remember(f, path, d, true)
+    let input = mem.alloc_one(Input, a)
+    if info.status == -2 { return input }
+    if info.status != 0 || info.kind != OS_REGULAR { return null }
+    let data = file.read(a, path, limit)
+    if data == null { return null }
+    input.data = data.data
+    input.len = data.len
+    input.exists = true
+    input
+}
+
+pub fn open(f: *File, path: *u8, d: *doc.Doc, input: *Input) -> bool {
+    if input == null || !doc.load(d, input.data, input.len) { return false }
+    remember(f, path, d, input.exists)
     true
 }
 
 // Create a private sibling first. Never truncate the original in place.
 pub fn save(f: *File, path: *u8, d: *doc.Doc, a: *mem.Arena) -> *u8 {
+    if f.original == null { return "Read-only buffer" }
     if path[0] == 0 || length(path) > 4095 { return "Invalid path" }
     let info = os_file_info(path, false)
     let replace = f.exists && equal(path, f.path)

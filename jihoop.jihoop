@@ -2,6 +2,8 @@ package "jem" {
     version "0.1.0"
     entry "src/main.jhp"
 }
-dep gui git "https://github.com/jihoop-lang/gui.git" branch "main"
-dep tui git "https://github.com/jihoop-lang/tui.git" branch "main"
-dep jterm git "https://github.com/jihoop-lang/jterm.git" branch "main"
+dep compress git "https://github.com/jihoop-lang/compress.git" tag "v0.1.0"
+dep image git "https://github.com/jihoop-lang/image.git" tag "v0.2.0"
+dep gui git "https://github.com/jihoop-lang/gui.git" tag "v0.4.0"
+dep tui git "https://github.com/jihoop-lang/tui.git" tag "v0.1.0"
+dep jterm git "https://github.com/jihoop-lang/jterm.git" tag "v0.4.0"

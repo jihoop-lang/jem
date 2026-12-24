@@ -2,7 +2,7 @@
 
 [English](README.md) · [확장 예제](examples/init.jhps) · [테스트 계획](build.jbuild)
 
-Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 여러 파일과
+Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 텍스트와 [이미지](#이미지),
 메모용 버퍼, 대화형 터미널을 오가며 작업할 수 있습니다. 빌드나 에이전트가
 실행되는 동안 [여러 저장소의 Git 변경 사항](#git-작업공간)을 검토할 수 있습니다. 실행 중에도
 Jihoop Script로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
@@ -16,7 +16,7 @@ Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당
 
 ```sh
 export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out:$PWD/jihoop/out:$PATH"
-(cd jem && jihoop fetch --local gui ../gui --local tui ../tui --local jterm ../jterm)
+(cd jem && jihoop fetch --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jbuild -C jem build
 jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 ```
@@ -29,8 +29,9 @@ jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 
 Jihoop 0.14.0, Jihoop Script 0.1.0, 리눅스 x86-64 또는 AArch64, glibc
 2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 세션이 필요합니다.
-위의 fetch 명령은 잠금 파일에 지정된 커밋을 이웃한 Git 저장소에서 가져옵니다.
-커밋이 원격에 공개되어 있으면 첫 빌드에서 직접 받을 수도 있습니다.
+위의 fetch 명령은 [jihoop.jihoop](jihoop.jihoop)에 지정한 릴리스 태그에 해당하는
+커밋을 [jihoop.lock](jihoop.lock)에서 읽어 이웃한 Git 저장소에서 가져옵니다.
+공개된 릴리스는 첫 빌드에서 직접 받을 수도 있습니다.
 `JIHOOP_SCRIPT`로 Script 실행 파일을 지정할 수 있습니다.
 개발 빌드는 jbuild가 선택한 VM을 바이너리 옆에 연결합니다. 연결이 없으면
 PATH를 사용합니다. Script v0.1.0 릴리스의 `read_fd`와 `@std/io.jhps`가
@@ -57,7 +58,7 @@ Noto Emoji와 Symbola를 지원합니다. `jbuild test emoji/terminal`로 전용
 | Ctrl+Tab / Ctrl+Shift+Tab | 다음 또는 이전 버퍼로 순환 | `next-buffer` / `previous-buffer` |
 | Alt+B 또는 Buffers | 이름이나 경로로 찾기 | `switch-buffer` |
 | Alt+G 또는 Git | 실행 폴더와 바로 아래 폴더의 Git 상태 열기 | `workspace-git` |
-| 텍스트에서 Ctrl+W, 어디서든 Ctrl+Shift+W 또는 × | 현재 버퍼 닫기 | `kill-buffer` |
+| 텍스트와 이미지에서 Ctrl+W, 어디서든 Ctrl+Shift+W 또는 × | 현재 버퍼 닫기 | `kill-buffer` |
 | Ctrl+Q | 편집기 종료 | `quit` |
 
 탭을 클릭하거나 **Alt+B**를 누르세요. 이름이나 디렉터리 일부를 입력하고
@@ -71,6 +72,37 @@ Noto Emoji와 Symbola를 지원합니다. `jbuild test emoji/terminal`로 전용
 파일에서 멈춥니다. 수정한 버퍼나 실행 중인 세션을 닫으려면 닫기 동작을
 반복하세요. 편집기를 종료할 때는 숨겨진 버퍼도 확인합니다. Escape로 경고를
 취소합니다. 마지막 버퍼를 닫으면 새 메모용 버퍼가 남습니다.
+
+## 이미지
+
+**Ctrl+O**로 그림을 열거나 실행할 때 텍스트 파일과 함께 지정하세요.
+작업 공간 루트에서 다음 명령을 실행해 볼 수 있습니다.
+
+```sh
+jem/out/jem gui/examples/hello.png gui/examples/hello.jhp gui/examples/light.png
+```
+
+![Jem의 이미지 탭과 하단의 크기 표시 및 확대·축소 버튼](examples/images.png)
+
+파일 내용으로 PNG, JPEG, GIF, BMP, QOI, 정지 무손실 WebP를 판별합니다.
+읽기 전용 탭마다 배율, 이동 위치와 재생 상태를 기억합니다. 투명한 부분은
+체크무늬로 표시합니다. 64 MiB 이하의 일반 파일을 가로와 세로 각각
+8,192픽셀까지 열 수 있습니다. 확장자가 이미지 형식이어도 새 경로나
+유효한 UTF-8 텍스트 파일은 편집할 수 있습니다.
+
+| 조작 | 동작 |
+| --- | --- |
+| 휠 또는 + / − | 포인터 위치 또는 화면 중앙을 기준으로 확대·축소 |
+| 드래그 또는 방향키 | 확대한 이미지 이동 |
+| 0 또는 F | 창이나 터미널 패널 크기에 맞춰 표시 |
+| 1 | 100%로 표시 |
+| Space | GIF 일시정지·재생 또는 정지 이미지의 화면 맞춤·100% 전환 |
+
+하단 상태 표시줄의 버튼을 클릭해도 됩니다. 보이지 않는 애니메이션은 재생을
+멈춥니다. 편집 명령, Script의 텍스트 교체와 저장은 이미지 파일을 변경하지
+않습니다. [내장 터미널](https://github.com/jihoop-lang/jterm#inline-images)에서도
+이미지를 볼 수 있습니다. jterm이 PATH에 있으면 셸에서
+`jterm --imgcat hello.png`를 실행하세요.
 
 ## Git 작업공간
 
@@ -181,7 +213,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자, 이어진 이모지의
 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
 따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)과 Jihoop Script(`.jhps`)에만
-적용합니다. 다른 파일은 일반 텍스트로 엽니다.
+적용합니다. 그 밖의 텍스트 파일은 일반 텍스트로 엽니다.
 
 NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 열며 새 줄에는 LF를 넣습니다.
 파일 열기와 저장은 동기식입니다. 저장 전 디스크와 원본을 비교한 뒤
@@ -271,6 +303,9 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 형제 jway 저장소, Script와 Vulkan이 필요합니다. 비공개 Wayland 화면에서
 확장 명령이 대기하고 알림이 들어오는 동안 저장한 바이트와 커서 위치를 확인합니다.
 
+`jbuild test buffers/images buffers/viewport`로 읽기 전용 이미지 탭과 배율을
+검사합니다. `jbuild test workspace/images workspace/inline`으로 전용 화면에서
+투명도, GIF 재생, 이미지 아래 터미널의 출력을 확인하세요.
 `jbuild test buffers extensions/buffers extensions/terminal`은 버퍼 수명과
 Script 응답을 검사합니다. 선택 검사 `workspace`는 이웃한 jterm의 테스트
 도구와 비공개 jway 화면을 사용합니다. 예제는

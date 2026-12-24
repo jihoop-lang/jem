@@ -1,0 +1,60 @@
+import "@jway/automation.jhps" as way
+import "@termtests/terminal.jhps" { line }
+import "window.jhps" { ready }
+
+fn pixel(w, x, y, color) {
+    let i = (way.info(w).width*y + x)*4
+    way.wait_pixels(w, img => img[i:i+4] == color)
+}
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "picture", "notes.png"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let red = b"\x00\x00\xff\xff"
+    let white = b"\xff\xff\xff\xff"
+    let bg = b"\x1e\x14\x10\xff"
+    pixel(w, 230, 70, red)
+    // The transparent bottom-left corner reveals alternating tiles.
+    let tile = pixel(w, 230, 580, b"\x46\x34\x2b\xff")
+    let next = (580*980 + 244)*4
+    assert(tile[next:next+4] == b"\x37\x27\x20\xff")
+    way.motion(w, 490, 332)
+    way.scroll(w, -10)
+    pixel(w, 180, 70, red)
+    way.drag(w, 490, 330, 490, 290, steps=4)
+    way.key(w, "1")
+    pixel(w, 230, 70, bg)
+    pixel(w, 489, 331, red)
+    way.motion(w, 830, 640)
+    way.click(w)
+    pixel(w, 230, 70, red)
+    way.resize(w, 360, 180)
+    pixel(w, 143, 55, red)
+    way.resize(w, 980, 660)
+    way.text(w, commit="한글")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+Tab")
+    way.key(w, "End")
+    way.type_text(w, " saved")
+    way.key(w, "Ctrl+o")
+    line(w, "motion.gif")
+    pixel(w, 230, 70, red)
+    pixel(w, 230, 70, white)
+    way.key(w, "Space")
+    let stopped = pixel(w, 895, 640, b"\x3e\x3e\x20\xff")
+    // Force a repaint while paused past both frame deadlines.
+    let i = (70*980 + 230)*4
+    sleep_ms(90)
+    let before = way.info(w).frame
+    way.key(w, "Right")
+    way.info(w, after=before)
+    assert(way.pixels(w)[i:i+4] == stopped[i:i+4])
+    way.key(w, "Space")
+    pixel(w, 230, 70, red)
+    pixel(w, 230, 70, white)
+    way.key(w, "Ctrl+w")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+}, width=980, height=660)

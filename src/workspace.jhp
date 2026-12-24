@@ -2,6 +2,8 @@
 // Closing a buffer retires its text, history or PTY in one operation.
 import "buffer.jhp" as doc
 import "files.jhp" as files
+import "picture.jhp" as picture
+import image as codec
 import jterm
 import tui
 import std.arena as mem
@@ -10,6 +12,7 @@ import std.bytes *
 pub struct Buffer {
     storage: *mem.Arena, title: *mem.Buffer, custom: bool, visited: i64
     d: doc.Doc, file: files.File, terminal: *jterm.Terminal, program: **u8
+    image: *picture.Picture
     top: i64, line: i64, left: i64, scroll: i64, follow: bool
 }
 
@@ -19,6 +22,7 @@ pub struct Workspace {
 }
 
 pub fn modified(b: *Buffer) -> bool { b.d.state != b.d.saved }
+pub fn editable(b: *Buffer) -> bool { b.terminal == null && b.image == null }
 pub fn running(b: *Buffer) -> bool { b.terminal != null && !b.terminal.ended }
 pub fn name(b: *Buffer) -> *u8 { mem.as_c_string(b.title) }
 
@@ -152,10 +156,19 @@ pub fn visit(w: *Workspace, path: *u8, temp: *mem.Arena) -> *Buffer {
     let a = mem.arena()
     let b = mem.alloc_one(Buffer, a)
     b.storage = a
+    let input = if path == null { null } else { files.read(path, temp, codec.FILE_LIMIT) }
+    if path != null && input == null { mem.release(a); return null }
+    b.image = picture.open(a, input)
+    if b.image != null {
+        b.file.path = mem.substring(a, path, length(path))
+        b.file.exists = true
+        b.file.size = input.len
+        return add(w, b)
+    }
     b.follow = true
     doc.init(&b.d, a)
     files.init(&b.file, a)
-    if path != null && !files.open(&b.file, path, &b.d, temp) {
+    if path != null && !files.open(&b.file, path, &b.d, input) {
         mem.release(a)
         return null
     }
@@ -164,6 +177,7 @@ pub fn visit(w: *Workspace, path: *u8, temp: *mem.Arena) -> *Buffer {
 
 pub fn save(w: *Workspace, b: *Buffer, path: *u8, temp: *mem.Arena) -> *u8 {
     if b.terminal != null { return "Cannot save a terminal" }
+    if b.image != null { return "Image buffers are read-only" }
     if path == b.file.path { return files.save(&b.file, path, &b.d, temp) }
     let existing = lookup(w, path, temp)
     if existing != null && existing != b { return "Path open in another buffer" }
@@ -218,6 +232,7 @@ pub fn choice(w: *Workspace, query: *u8, at: i64) -> *Buffer {
 
 fn release(b: *Buffer) {
     if b.terminal != null { jterm.close(b.terminal) }
+    if b.image != null { picture.close(b.image) }
     mem.release(b.storage)
 }
 

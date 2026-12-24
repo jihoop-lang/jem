@@ -2,6 +2,8 @@ import gui as ui
 import tui
 import jterm
 import "workspace.jhp" as ws
+import "picture.jhp" as picture
+import libjihoop.linux { os_millis }
 import "tabs.jhp" as tabs
 import std.bytes *
 import std.arena as mem
@@ -242,6 +244,44 @@ fn menu(e: *Editor, y: i64) -> bool {
     true
 }
 
+fn image_footer(e: *Editor, p: *picture.Picture, y: i64) -> bool {
+    let w = &e.window
+    if !ui.rounded(w, ui.rect(16, y + 1, 66, 23), 5, 0x203e3e) ||
+       !label(e, 27, y, "IMAGE", MINT) { return false }
+    let b = mem.buffer(e.temp)
+    mem.append_int(b, p.width)
+    mem.append_string(b, " × ")
+    mem.append_int(b, p.height)
+    if w.width >= 420 { mem.append_string(b, " px") }
+    mem.append_string(b, if p.zoom == 0 { "   Fit " } else { "   " })
+    let scale = picture.percent(p, image_area(e))
+    if scale == 0 { mem.append_string(b, "<1") } else { mem.append_int(b, scale) }
+    mem.push(b, '%')
+    if p.paused && w.width < 600 { mem.append_string(b, "   Paused") }
+    if !label(e, 98, y, mem.as_c_string(b), TEXT) { return false }
+    if w.width >= 940 {
+        let hint = if p.paused { "Scroll to zoom   Space to play" }
+                   else if p.animated && p.player.sequence != null { "Scroll to zoom   Space to pause" }
+                   else { "Scroll to zoom   Drag to pan" }
+        if !label(e, 366, y, hint, MUTED) { return false }
+    }
+    var names = ["−", "Fit", "100%", "+", if p.paused { "Play" } else { "Pause" }]
+    var i = picture.SMALLER
+    while i <= picture.PLAY {
+        let r = picture.control(p, w.width, w.height, i)
+        if r.width != 0 {
+            let selected = (i == picture.FIT && p.zoom == 0) || (i == picture.ACTUAL && p.zoom == 100) ||
+                           (i == picture.PLAY && p.paused)
+            let name = names[i]
+            let cells = tui.width(name, length(name))
+            if !ui.rounded(w, r, 5, if selected { 0x203e3e } else { RULE }) ||
+               !label(e, r.x + (r.width - cells*9)/2, r.y, name, if selected { MINT } else { TEXT }) { return false }
+        }
+        i += 1
+    }
+    true
+}
+
 fn footer(e: *Editor) -> bool {
     let w = &e.window
     let y = w.height - 32
@@ -252,8 +292,9 @@ fn footer(e: *Editor) -> bool {
     if e.notice != null && !equal(e.notice, "Script ready") {
         return label(e, 18, y, e.notice, if e.confirm != 0 { GOLD } else { TEXT })
     }
-    let b = mem.buffer(e.temp)
     let active = e.buffers.active
+    if active.image != null { return image_footer(e, active.image, y) }
+    let b = mem.buffer(e.temp)
     let t = active.terminal
     if t != null {
         if t.ended {
@@ -319,6 +360,14 @@ fn panel_bar(e: *Editor, shell: *ws.Buffer) -> bool {
 
 fn document(e: *Editor, b: *ws.Buffer) -> bool {
     let w = &e.window
+    if b.image != null {
+        let area = image_area(e)
+        if !picture.draw(w, b.image, area, os_millis()) { return false }
+        if b.image.failed {
+            return clipped(e, area.x, area.y, area.width, "Cannot display image frame", GOLD)
+        }
+        return true
+    }
     reveal(e, b)
     var pos = b.top
     var i = 0

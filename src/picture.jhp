@@ -1,0 +1,147 @@
+// Each image buffer owns its playback and viewport. Zoom is a percentage,
+// or zero for a live fit that follows window and split-panel resizes.
+import gui as ui
+import image as codec
+import std.arena as mem
+import "files.jhp" as files
+
+pub struct Picture {
+    window: *ui.Window, player: ui.Playback
+    width: i64, height: i64, zoom: i64, dx: i64, dy: i64
+    animated: bool, paused: bool, failed: bool
+}
+
+pub const SMALLER = 0
+pub const FIT = 1
+pub const ACTUAL = 2
+pub const LARGER = 3
+pub const PLAY = 4
+
+// The footer uses the same layout for drawing and hit testing.
+pub fn control(p: *Picture, width: i64, height: i64, action: i64) -> ui.Rect {
+    let playback = p.animated && p.player.sequence != null
+    if width < 600 || (action == PLAY && !playback) { return zeroed(ui.Rect) }
+    let right = width - 16
+    let x = right - (if playback { 274 } else { 194 })
+    let y = height - 32
+    if action == SMALLER { return ui.rect(x, y, 34, 25) }
+    if action == FIT { return ui.rect(x + 40, y, 48, 25) }
+    if action == ACTUAL { return ui.rect(x + 94, y, 60, 25) }
+    if action == LARGER { return ui.rect(x + 160, y, 34, 25) }
+    ui.rect(x + 200, y, 74, 25)
+}
+
+pub fn open(a: *mem.Arena, input: *files.Input) -> *Picture {
+    if input == null || !input.exists { return null }
+    let s = codec.open_bytes(input.data, input.len, codec.MAX_PIXELS)
+    if s == null { return null }
+    let p = mem.alloc_one(Picture, a)
+    p.player.sequence = s
+    p.width = s.current.width
+    p.height = s.current.height
+    p.animated = s.has_next
+    p
+}
+
+pub fn close(p: *Picture) { ui.free_playback(p.window, &p.player) }
+
+pub fn wait(p: *Picture, now: i64) -> i64 {
+    if p.paused || p.failed { return -1 }
+    ui.frame_wait(&p.player, now)
+}
+
+fn limit(x: i64, low: i64, high: i64) -> i64 {
+    if x < low { return low }
+    if x > high { return high }
+    x
+}
+
+fn axis(size: i64, view: i64, delta: i64) -> i64 {
+    if size <= view { return 0 }
+    limit(delta, (view - size - 1)/2, (size - view)/2)
+}
+
+pub fn bounds(p: *Picture, box: ui.Rect) -> ui.Rect {
+    if p.zoom == 0 { return ui.fit_image(p.width, p.height, box) }
+    let w = limit((p.width*p.zoom+50)/100, 1, 1048576)
+    let h = limit((p.height*p.zoom+50)/100, 1, 1048576)
+    p.dx = axis(w, box.width, p.dx)
+    p.dy = axis(h, box.height, p.dy)
+    ui.rect(box.x + (box.width - w)/2 + p.dx, box.y + (box.height - h)/2 + p.dy, w, h)
+}
+
+pub fn percent(p: *Picture, box: ui.Rect) -> i64 {
+    if p.zoom != 0 { return p.zoom }
+    let r = bounds(p, box)
+    if p.width >= p.height { return (r.width*100 + p.width/2)/p.width }
+    (r.height*100 + p.height/2)/p.height
+}
+
+pub fn reset(p: *Picture, zoom: i64) {
+    p.zoom = zoom
+    p.dx = 0
+    p.dy = 0
+}
+
+pub fn pan(p: *Picture, box: ui.Rect, dx: i64, dy: i64) {
+    if p.zoom == 0 { return }
+    p.dx += dx
+    p.dy += dy
+    bounds(p, box)
+}
+
+// Keep the image pixel under the pointer still during a wheel zoom.
+pub fn zoom(p: *Picture, box: ui.Rect, x: i64, y: i64, enlarge: bool) {
+    let before = bounds(p, box)
+    if before.width == 0 || before.height == 0 { return }
+    let old = percent(p, box)
+    let size = if p.width > p.height { p.width } else { p.height }
+    let maximum = limit(104857600/size, 1, 819200)
+    let next = if enlarge { (old*5+3)/4 } else { old*4/5 }
+    reset(p, limit(next, 1, maximum))
+    let after = bounds(p, box)
+    let px = limit(x - before.x, 0, before.width)
+    let py = limit(y - before.y, 0, before.height)
+    pan(p, box, before.x + px - after.x - (px * after.width + before.width/2) / before.width,
+                before.y + py - after.y - (py * after.height + before.height/2) / before.height)
+}
+
+pub fn pause(p: *Picture) {
+    if p.animated && p.player.sequence != null { p.paused = !p.paused }
+}
+
+pub fn adjust(p: *Picture, box: ui.Rect, action: i64) {
+    if action == FIT { reset(p, 0) }
+    else if action == ACTUAL { reset(p, 100) }
+    else if action == PLAY { pause(p) }
+    else { zoom(p, box, box.x + box.width/2, box.y + box.height/2, action == LARGER) }
+}
+
+pub fn draw(w: *ui.Window, p: *Picture, box: ui.Rect, now: i64) -> bool {
+    p.window = w
+    if !p.failed && (!p.paused || p.player.current.width == 0) {
+        if !ui.play_frame(w, &p.player, now) { p.failed = true }
+    }
+    if p.player.current.width == 0 { return true }
+    let r = bounds(p, box)
+    if !ui.clip(w, box) { return false }
+    let visible = ui.intersect(r, box)
+    // Keep transparency legible on the dark editor background. Only
+    // generate tiles that intersect the viewport, even at high zoom.
+    var ok = ui.fill(w, visible, 0x202737)
+    let step = limit((box.width + box.height) / 160, 14, 96)
+    var y = visible.y
+    var row = 0
+    while ok && y < visible.y + visible.height {
+        var x = visible.x + (row%2)*step
+        while x < visible.x + visible.width {
+            let tile = ui.intersect(visible, ui.rect(x,y,step,step))
+            if !ui.fill(w, tile, 0x2b3446) { ok = false; break }
+            x += 2*step
+        }
+        row += 1
+        y += step
+    }
+    ok = ok && ui.image(w, p.player.current, r)
+    ui.unclip(w) && ok
+}

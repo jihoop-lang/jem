@@ -12,7 +12,7 @@ import std.io { put, println }
 import libjihoop.linux *
 
 fn usage() -> *u8 {
-    "Usage: jem [--git] [--safe-mode] [--lsp-stream FILE|-] [--] [FILE ...]\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text buffer   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\n--safe-mode disables Script. --lsp-stream reads framed JSON-RPC notifications.\n"
+    "Usage: jem [--git] [--safe-mode] [--lsp-stream FILE|-] [--] [FILE ...]\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--safe-mode disables Script. --lsp-stream reads framed JSON-RPC notifications.\n"
 }
 
 fn error(s: *u8) -> i64 { put(2, "jem: "); put(2, s); put(2, "\n"); 1 }
@@ -56,12 +56,13 @@ fn loop(e: *ed.Editor) -> i64 {
             ed.sample(e)
             sample = now + 100
         }
+        if ed.image_wait(e, now) == 0 { e.dirty = true }
         if e.dirty && now >= frame {
             if !view.draw(e) { return error("Drawing failed") }
             frame = now + 12
             e.dirty = false
         }
-        var wait = if e.dirty { frame - now } else { -1 }
+        var wait = if e.dirty { frame - now } else { ed.image_wait(e, os_millis()) }
         let git_wait = board.timeout(&e.git, e.prompt == ed.GIT, now)
         if git_wait >= 0 && (wait < 0 || wait > git_wait) { wait = git_wait }
         if e.host.busy && (wait < 0 || wait > 8) { wait = 8 }
@@ -86,7 +87,7 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
             put(2, "jem: cannot open ")
             put(2, paths[i])
             put(2, "\n")
-            return error("Expected a regular UTF-8 file up to 8 MiB or a new path")
+            return error("Expected a UTF-8 file (up to 8 MiB), a supported image (up to 64 MiB) or a new path")
         }
         i += 1
     }

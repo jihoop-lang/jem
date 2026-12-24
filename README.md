@@ -2,7 +2,7 @@
 
 [한국어](README.ko.md) · [Try an extension](examples/init.jhps) · [Test plan](build.jbuild)
 
-Jem is a Linux editor written in Jihoop. Keep files, scratch buffers and
+Jem is a Linux editor written in Jihoop. Keep text, [images](#images), scratch buffers and
 interactive terminals in one window. [Review Git changes across worktrees](#git-workspace)
 while a build or an agent runs. Change commands and key bindings
 with Jihoop Script while you work. The editor uses gui for Wayland,
@@ -16,7 +16,7 @@ From the Jihoop Project workspace with the sibling builds available, run
 
 ```sh
 export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out:$PWD/jihoop/out:$PATH"
-(cd jem && jihoop fetch --local gui ../gui --local tui ../tui --local jterm ../jterm)
+(cd jem && jihoop fetch --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jbuild -C jem build
 jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 ```
@@ -29,8 +29,9 @@ configuration.
 
 Use Jihoop 0.14.0, Jihoop Script v0.1.0, Linux x86-64 or AArch64, glibc
 2.34+, libxkbcommon, Vulkan 1.1 and a Wayland session. The fetch
-command above uses the locked commits from the sibling Git repositories.
-With published dependencies the first build can fetch them directly.
+command above resolves the release tags in [jihoop.jihoop](jihoop.jihoop)
+from sibling repositories using the exact commits in [jihoop.lock](jihoop.lock).
+The first build can fetch published releases directly.
 Set `JIHOOP_SCRIPT` to override the Script executable. Development builds
 link the VM selected by jbuild next to the binary. Otherwise Jem uses PATH.
 Script needs `read_fd` and `@std/io.jhps` from the v0.1.0 release. Set
@@ -55,7 +56,7 @@ position and undo/redo history. Reopening a path returns to that buffer.
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle through all buffers | `next-buffer` / `previous-buffer` |
 | Alt+B or Buffers | Filter by name or path | `switch-buffer` |
 | Alt+G or Git | Show Git for the working directory and its direct children | `workspace-git` |
-| Ctrl+W in text, Ctrl+Shift+W anywhere or × | Close the active buffer | `kill-buffer` |
+| Ctrl+W in text or images, Ctrl+Shift+W anywhere or × | Close the active buffer | `kill-buffer` |
 | Ctrl+Q | Quit the editor | `quit` |
 
 Click a tab or use **Alt+B**. Type part of a name or directory, use ↑/↓
@@ -69,6 +70,37 @@ skips scratch buffers without paths and stops at the first conflict.
 Closing a modified buffer or a live session requires a second close.
 Quitting checks all buffers, including hidden ones. Escape cancels a warning.
 Closing the final buffer leaves a fresh scratch buffer.
+
+## Images
+
+Open a picture with **Ctrl+O** or pass it alongside a text file. From
+the workspace root, try
+
+```sh
+jem/out/jem gui/examples/hello.png gui/examples/hello.jhp gui/examples/light.png
+```
+
+![Jem with an image tab, its dimensions and zoom controls](examples/images.png)
+
+Jem recognizes PNG, JPEG, GIF, BMP, QOI and static lossless WebP from the
+file contents. Each read-only tab keeps its own zoom, pan and playback
+state. A checkerboard shows transparency. The file must be a regular file
+up to 64 MiB and at most 8,192 pixels per axis. New paths and valid UTF-8
+text remain editable even with an image extension.
+
+| Control | Action |
+| --- | --- |
+| Wheel or + / − | Zoom around the pointer or the center |
+| Drag or arrow keys | Pan a zoomed image |
+| 0 or F | Fit the image as the window or terminal panel changes size |
+| 1 | Show at 100% |
+| Space | Pause or resume a GIF, or switch a still image between fit and 100% |
+
+You can also click the controls in the status bar. Hidden animations
+stop advancing. Editing commands, Script replacements and saves leave
+image files untouched. The [embedded terminal](https://github.com/jihoop-lang/jterm#inline-images)
+shows inline images too. Run `jterm --imgcat hello.png` in the shell with
+jterm on PATH.
 
 ## Git workspace
 
@@ -174,7 +206,7 @@ Mouse selection and wheel scrolling work in the text area. IME preedit
 stays outside undo history. The editor uses tui's common cluster boundaries
 for Hangul, accents and joined emoji. Font coverage and complex shaping
 follow gui. Only Jihoop (`.jhp`) and Jihoop Script (`.jhps`) files receive
-syntax highlighting by default. Other files open as plain text.
+syntax highlighting by default. Other text files open as plain text.
 
 Jem accepts regular UTF-8 files up to 8 MiB without NUL. It inserts LF.
 Open and save use synchronous local file I/O. Saving compares the original
@@ -271,6 +303,9 @@ the sibling jway checkout, Script and Vulkan. They drive a private
 Wayland display, check saved bytes and verify the caret position while
 a callback waits and a producer streams notifications.
 
+Use `jbuild test buffers/images buffers/viewport` for read-only image tabs
+and zoom. Run `jbuild test workspace/images workspace/inline` to check
+transparency, GIF playback and a terminal below a picture on a private display.
 Use `jbuild test buffers extensions/buffers extensions/terminal` for buffer
 lifetime and Script responses. The optional `workspace` group uses the
 sibling jterm test helpers and a private jway display. Try

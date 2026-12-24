@@ -75,7 +75,7 @@ fn toggle_panel(e: *Editor) {
 
 fn resize_terminals(e: *Editor) {
     let text = visible(e, false)
-    if text != null { text.follow = true }
+    if text != null && ws.editable(text) { text.follow = true }
     let area = terminal_area(e)
     var i = 0
     while i < e.buffers.count {

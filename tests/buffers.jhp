@@ -3,6 +3,7 @@ import "../src/buffer.jhp" as doc
 import "../src/editor.jhp" as ed
 import "../src/workspace.jhp" as ws
 import "../src/tabs.jhp" as tabs
+import "../src/picture.jhp" as picture
 import std.arena as mem
 import std.bytes *
 import libjihoop.linux *
@@ -24,6 +25,95 @@ fn finish(e: *ed.Editor) {
 }
 
 fn text(e: *ed.Editor, s: *u8) { ed.event(e, ui.Commit(s, length(s))) }
+
+pub fn images() -> i64 {
+    let a = mem.arena()
+    let e = editor(a)
+    let w = &e.buffers
+    let scratch = w.active
+    text(e, "keep")
+    e.paste_id = scratch.d.id
+    let path = "tests/data/rgba.png"
+    if !ed.visit(e, path) { return 1 }
+    let b = w.active
+    if ws.editable(b) || b.image == null || b.d.data != null || b.d.id == scratch.d.id ||
+       b.image.width != 2 || b.image.height != 2 || b.image.animated || !equal(ws.name(b), "rgba.png") { return 2 }
+    ed.event(e, ui.Clipboard("late", 4))
+    ed.event(e, ui.Preedit("한", 3, 0, 3))
+    text(e, "글")
+    ed.key(e, 'x', 0)
+    ed.key(e, 13, 0)
+    ed.key(e, 8, 0)
+    ed.key(e, 's', ui.CTRL | ui.SHIFT)
+    ed.key(e, 's', ui.CTRL)
+    ed.key(e, 13, ui.CTRL)
+    ed.run(e, "undo")
+    if e.prompt != 0 || e.pending.len != 0 || e.paste_id != 0 || ws.modified(b) || b.d.size != 0 ||
+       !equal(e.notice, "Image buffers are read-only") { return 3 }
+    if ws.save(w, b, path, e.temp) == null || ws.save(w, scratch, path, e.temp) == null { return 4 }
+    ed.key(e, 'p', ui.CTRL)
+    text(e, "save")
+    if !equal(ed.suggestion(e, 0), "save-all-buffers") || ed.suggestion(e, 1) != null { return 5 }
+    ed.key(e, 27, 0)
+    ed.key(e, '1', 0)
+    ed.select_buffer(e, scratch)
+    ed.key(e, 'o', ui.CTRL)
+    text(e, "./tests/data/rgba.png")
+    ed.key(e, 13, 0)
+    if w.active != b || w.count != 2 || b.image.zoom != 100 || !ws.modified(scratch) { return 6 }
+    ed.key(e, 'w', ui.CTRL)
+    if w.active != scratch || w.count != 1 || scratch.d.size != 4 || e.confirm != 0 { return 7 }
+    let fresh = mem.join(a, mem.join(a, "out/new-", mem.int_string(a, os_id())), ".png")
+    if !ed.visit(e, fresh) || !ws.editable(w.active) { return 8 }
+    text(e, "hello")
+    ed.run(e, "save-all-buffers")
+    if os_file_info(fresh, false).size != 5 { return 9 }
+    os_unlink(fresh)
+    finish(e)
+    0
+}
+
+pub fn viewport() -> i64 {
+    let e = editor(mem.arena())
+    let scratch = e.buffers.active
+    if !ed.visit(e, "tests/data/first.gif") { return 1 }
+    let b = e.buffers.active
+    let p = b.image
+    if p == null || !p.animated || ed.image_wait(e, 10) != 0 { return 2 }
+    ed.key(e, ' ', 0)
+    if !p.paused || ed.image_wait(e, 11) != -1 { return 3 }
+    ed.key(e, ' ', 0)
+    ed.select_buffer(e, scratch)
+    if ed.image_wait(e, 12) != -1 || p.paused { return 4 }
+    ed.select_buffer(e, b)
+    let area = ed.image_area(e)
+    let before = picture.bounds(p, area)
+    if before.width != area.height || before.height != area.height ||
+       before.x != (e.window.width - area.height)/2 { return 5 }
+    ed.event(e, ui.Motion(180, before.y + 4))
+    ed.event(e, ui.Scroll(0, -2560))
+    let after = picture.bounds(p, area)
+    if after.height <= before.height || after.y != before.y - 1 { return 6 }
+    ed.event(e, ui.Click(180, 110))
+    ed.event(e, ui.Motion(180, 60))
+    ed.event(e, ui.Release(180, 50))
+    let bottom = picture.bounds(p, area)
+    if bottom.y + bottom.height != area.y + area.height || e.dragging { return 7 }
+    ed.key(e, ui.UP, 0)
+    if picture.bounds(p, area).y != area.y { return 8 }
+    ed.key(e, '1', 0)
+    if picture.bounds(p, area).width != 2 || p.dx != 0 || p.dy != 0 { return 9 }
+    e.window.width = 980
+    e.window.height = 660
+    let r = picture.control(p, 980, 660, picture.FIT)
+    ed.event(e, ui.Click(r.x+1, r.y+1))
+    if p.zoom != 0 || picture.bounds(p, ed.image_area(e)).height != ed.image_area(e).height { return 10 }
+    ed.key(e, '=', 0)
+    ed.key(e, '-', 0)
+    if p.zoom == 0 || p.paused || ws.modified(b) { return 11 }
+    finish(e)
+    0
+}
 
 pub fn state() -> i64 {
     let e = editor(mem.arena())

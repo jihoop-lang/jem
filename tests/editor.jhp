@@ -58,11 +58,12 @@ pub fn disk() -> i64 {
     doc.init(&d, a)
     files.init(&f, a)
     let path = mem.join(a, "out/file-", mem.int_string(a, os_id()))
-    if !files.open(&f, path, &d, a) || f.exists { return 1 }
+    if !files.open(&f, path, &d, files.read(path, a, doc.LIMIT)) || f.exists { return 1 }
     doc.insert(&d, "abc", 3)
     if files.save(&f, f.path, &d, a) != null { return 2 }
     doc.insert(&d, "d", 1)
-    if files.save(&f, f.path, &d, a) != null || !files.open(&f, path, &d, a) || !same(&d, "abcd") { return 3 }
+    if files.save(&f, f.path, &d, a) != null ||
+       !files.open(&f, path, &d, files.read(path, a, doc.LIMIT)) || !same(&d, "abcd") { return 3 }
     os_unlink(path)
     let fd = os_create_private(path)
     os_write(fd, "abcd!", 5)

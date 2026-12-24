@@ -1,4 +1,4 @@
-group buffers "Independent text buffers and document lifetime" {
+group buffers "Text and image buffers and document lifetime" {
     matrix "-O0" "-O3"
     each { native "tests/buffers.jhp" "${source}" "${variant}" expect }
     case state "Keep cursor, selection, viewport and undo history on the right buffer" "state"
@@ -6,6 +6,23 @@ group buffers "Independent text buffers and document lifetime" {
     case close "Protect hidden edits, cancel a close and keep a scratch buffer after the last close" "close"
     case picker "Filter and cycle past the visible tabs and drop a paste after switching" "picker"
     case save "Keep display names independent of file paths and stop saving on a conflict" "save"
+    case images "Keep image buffers read-only across commands, IME, late paste, tab switches and close" "images"
+    case viewport "Fit, zoom around the pointer, pan to an edge and suspend hidden or paused animations" "viewport"
+}
+
+group input "File validation before opening the window" {
+    test invalid "Reject broken, oversized and symlinked images after opening a valid GIF" {
+        needs build
+        unset "WAYLAND_DISPLAY"
+        cwd "${tmp}"
+        exec "cp" "${root}/tests/data/rgba.png" "broken.png"
+        exec "truncate" "-s" "25" "broken.png"
+        exec "truncate" "-s" "67108865" "large.png"
+        exec "ln" "-s" "${root}/tests/data/rgba.png" "link.png"
+        run "--safe-mode" "${root}/tests/data/first.gif" "broken.png" status 1 diagnostic "cannot open broken.png"
+        run "--safe-mode" "large.png" status 1 diagnostic "cannot open large.png"
+        run "--safe-mode" "link.png" status 1 diagnostic "cannot open link.png"
+    }
 }
 
 group workspace "Buffers and interactive PTYs on a private jway display" optional {
@@ -22,6 +39,19 @@ group workspace "Buffers and interactive PTYs on a private jway display" optiona
         write "left/note.txt" "left"
         write "right/note.txt" "right"
         exec "${script}" "run" "--offline" "${root}/testing/buffers.jhps" timeout 20
+    }
+    test images "Open a PNG by content, zoom, pause a GIF and return to editable text" {
+        exec "cp" "${root}/tests/data/rgba.png" "picture"
+        exec "cp" "${root}/tests/data/first.gif" "motion.gif"
+        write "notes.png" "text"
+        exec "${script}" "run" "--offline" "${root}/testing/images.jhps" timeout 20
+        exec "cmp" "picture" "${root}/tests/data/rgba.png"
+        exec "cat" "notes.png" stdout "text saved"
+    }
+    test inline "Clear Kitty pixels below the viewer and keep an inline GIF playing after shell exit" {
+        exec "cp" "${root}/tests/data/rgba.png" "picture.png"
+        exec "cp" "${root}/tests/data/first.gif" "motion.gif"
+        exec "${script}" "run" "--offline" "${root}/testing/inline.jhps" timeout 20
     }
     test terminal "Run an interactive shell, commit Korean once, copy, paste, resize and interrupt" {
         exec "${script}" "run" "--offline" "${root}/testing/terminal.jhps" "--" "${root}/out/terminal.bmp" timeout 20

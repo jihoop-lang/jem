@@ -1,0 +1,29 @@
+import "@jway/automation.jhps" as way
+import "@termtests/terminal.jhps" { line }
+import "window.jhps" { toggle }
+
+way.session(fn(d) {
+    let app = way.launch(d, [env("JEM"), "--safe-mode", "picture.png"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Ctrl+Shift+\x60")
+    line(w, "printf '\\033[2J\\033[H\\033_Ga=T,f=24,s=1,v=1,c=6,q=2;AP8A\\033\\\\\\r\\n'")
+    let top = (70*980 + 360)*4
+    let bottom = (410*980 + 16)*4
+    let red = b"\x00\x00\xff\xff"
+    let green = b"\x00\xff\x00\xff"
+    way.wait_pixels(w, img => img[top:top+4] == red && img[bottom:bottom+4] == green)
+    toggle(w)
+    way.key(w, "1")
+    way.wait_pixels(w, img => img[top:top+4] != red && img[bottom:bottom+4] == green)
+    way.key(w, "0")
+    toggle(w)
+    line(w, "printf '\\033[2J\\033[H'")
+    way.wait_pixels(w, img => img[top:top+4] == red && img[bottom:bottom+4] != green)
+    line(w, "printf '\\033[2J\\033[H\\033]1337;File=inline=1;width=8:'; base64 -w0 motion.gif; printf '\\007'; exit")
+    // The gold exit status confirms the PTY has already been reaped.
+    way.wait_pixels(w, img => b"\x85\xce\xff\xff" in img[620*980*4:])
+    way.wait_pixels(w, img => img[bottom:bottom+4] == red)
+    way.wait_pixels(w, img => img[bottom:bottom+4] == b"\xff\xff\xff\xff")
+    way.key(w, "Ctrl+q")
+    assert(way.wait(app) == 0)
+}, width=980, height=660)

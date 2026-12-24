@@ -3,6 +3,7 @@ import tui
 import jterm
 import "buffer.jhp" as doc
 import "workspace.jhp" as ws
+import "picture.jhp" as picture
 import "tabs.jhp" as tabs
 import "commands.jhp" as commands
 import "script.jhp" as script
@@ -86,7 +87,7 @@ pub fn scroll(e: *Editor, b: *ws.Buffer, delta: i64) {
 // Re-anchor from the point after edits. A selection can start above the
 // viewport, invalidating the previous top offset.
 pub fn reveal(e: *Editor, b: *ws.Buffer) {
-    if !b.follow { return }
+    if !b.follow || !ws.editable(b) { return }
     let d = &b.d
     let height = rows(e)
     var top = b.line
@@ -103,6 +104,11 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
 
 fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
     let b = e.buffers.active
+    if b.image != null {
+        picture.pan(b.image, image_area(e), x - e.pointer_x, y - e.pointer_y)
+        e.dirty = true
+        return
+    }
     reveal(e, b)
     let d = &b.d
     var line = b.top
@@ -139,6 +145,24 @@ pub fn visible(e: *Editor, terminal: bool) -> *ws.Buffer {
     if (active.terminal != null) == terminal { return active }
     if split(e) { return ws.recent(&e.buffers, terminal) }
     null
+}
+
+pub fn image_area(e: *Editor) -> ui.Rect {
+    let bottom = if split(e) { divider(e) } else { e.window.height - tabs.FOOTER }
+    let height = bottom - tabs.HEIGHT
+    let pad = if height < 200 { 8 } else { 20 }
+    ui.rect(pad, tabs.HEIGHT + pad, e.window.width - pad*2, height - pad*2)
+}
+
+// Only the visible panes advance. An exited PTY may still show a GIF.
+pub fn image_wait(e: *Editor, now: i64) -> i64 {
+    if e.prompt == GIT || e.prompt == MESSAGE { return -1 }
+    let b = visible(e, false)
+    let shell = visible(e, true)
+    let wait = if b == null || b.image == null { -1 } else { picture.wait(b.image, now) }
+    if shell == null { return wait }
+    let other = jterm.frame_wait(shell.terminal, now)
+    if other >= 0 && (wait < 0 || other < wait) { other } else { wait }
 }
 
 fn reset_input(e: *Editor, mode: i64) {
@@ -179,7 +203,7 @@ pub fn select_buffer(e: *Editor, b: *ws.Buffer) {
 pub fn visit(e: *Editor, path: *u8) -> bool {
     mem.reset_arena(e.temp)
     let b = ws.visit(&e.buffers, path, e.temp)
-    if b == null { e.notice = "Cannot open file (regular UTF-8, up to 8 MiB)"; return false }
+    if b == null { e.notice = "Cannot open file. Expected UTF-8 (8 MiB) or a supported image (64 MiB)."; return false }
     select_buffer(e, b)
     true
 }
@@ -280,7 +304,7 @@ pub fn suggestion(e: *Editor, index: i64) -> *u8 {
         let choice = ws.choice(&e.buffers, prefix, index)
         return if choice == null { null } else { ws.name(choice) }
     }
-    commands.suggestion(&e.host.active, e.buffers.active.terminal != null, prefix, index)
+    commands.suggestion(&e.host.active, !ws.editable(e.buffers.active), prefix, index)
 }
 
 pub fn run(e: *Editor, name: *u8) {
@@ -312,6 +336,7 @@ pub fn run(e: *Editor, name: *u8) {
     if equal(name, "new-terminal") { start_terminal(e, null); return }
     if equal(name, "toggle-terminal-panel") { toggle_panel(e); return }
     let config = equal(name, "reload-config")
+    if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
     let reload = config || equal(name, "eval-region")
     if reload || script.has(&e.host.active, name) {
@@ -363,6 +388,7 @@ fn accept(e: *Editor) {
 
 fn insert(e: *Editor, s: *u8, n: i64) {
     if n <= 0 || e.prompt == GIT { return }
+    if e.prompt == 0 && !ws.editable(e.buffers.active) { return }
     e.dirty = true
     e.notice = null
     e.confirm = 0
@@ -401,6 +427,20 @@ fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
             if name != null { e.input.len = 0; mem.append_string(e.input, name); e.menu = 0 }
         }
     }
+}
+
+fn image_key(e: *Editor, p: *picture.Picture, code: i64, c: u8) {
+    let box = image_area(e)
+    if c == '+' || c == '=' { picture.adjust(p, box, picture.LARGER) }
+    else if c == '-' || c == '_' { picture.adjust(p, box, picture.SMALLER) }
+    else if c == '0' || c == 'f' { picture.adjust(p, box, picture.FIT) }
+    else if c == '1' { picture.adjust(p, box, picture.ACTUAL) }
+    else if c == ' ' && p.animated { picture.adjust(p, box, picture.PLAY) }
+    else if c == ' ' { picture.reset(p, if p.zoom == 0 { 100 } else { 0 }) }
+    else if code == ui.LEFT { picture.pan(p, box, 48, 0) }
+    else if code == ui.RIGHT { picture.pan(p, box, -48, 0) }
+    else if code == ui.UP { picture.pan(p, box, 0, 48) }
+    else if code == ui.DOWN { picture.pan(p, box, 0, -48) }
 }
 
 pub fn key(e: *Editor, code: i64, mods: i64) {
@@ -449,6 +489,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     } else {
         if code == ui.F1 + 4 { run(e, "reload-config"); return }
         if mods == ui.CTRL && code == 13 { run(e, "eval-region"); return }
+        if b.image != null { image_key(e, b.image, code, c); return }
         if e.host.busy && e.host.reload && (mods & (ui.CTRL | ui.ALT)) != 0 && c >= 'a' && c <= 'z' {
             e.notice = "Loading commands. Try the shortcut again."
             return
@@ -521,6 +562,19 @@ fn click(e: *Editor, x: i64, y: i64) {
         return
     }
     if y < tabs.HEIGHT { header_click(e, x); return }
+    let p = e.buffers.active.image
+    if p != null && y >= e.window.height - tabs.FOOTER && e.confirm == 0 &&
+       (e.notice == null || equal(e.notice, "Script ready")) {
+        var i = picture.SMALLER
+        while i <= picture.PLAY {
+            if ui.contains(picture.control(p, e.window.width, e.window.height, i), x, y) {
+                picture.adjust(p, image_area(e), i)
+                e.dirty = true
+                return
+            }
+            i += 1
+        }
+    }
     e.confirm = 0
     e.notice = null
     e.dirty = true
@@ -558,6 +612,18 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
     let lines = b.scroll / 2560
     if lines != 0 {
         b.scroll = b.scroll % 2560
+        if b.image != null {
+            let box = image_area(e)
+            if !ui.contains(box, e.pointer_x, e.pointer_y) { return }
+            var steps = if lines < 0 { -lines } else { lines }
+            if steps > 8 { steps = 8 }
+            while steps > 0 {
+                picture.zoom(b.image, box, e.pointer_x, e.pointer_y, lines < 0)
+                steps -= 1
+            }
+            e.dirty = true
+            return
+        }
         scroll(e, b, if lines > 20 { 20 } else if lines < -20 { -20 } else { lines })
     }
 }
@@ -581,7 +647,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             else { insert(e, data, n) }
         }
         ui.Preedit(data, n, begin, end) => {
-            if e.prompt == GIT { return }
+            if e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
             if term { terminal_event(e, ev); return }
             e.pending.len = 0
             mem.append(e.pending, data, n)
@@ -605,19 +671,21 @@ pub fn event(e: *Editor, ev: ui.Event) {
                (!down || (y >= terminal_area(e).y && y < e.window.height - tabs.FOOTER)) { terminal_event(e, ev) }
         }
         ui.Motion(x, y) => {
-            e.pointer_x = x
-            e.pointer_y = y
             if e.resizing && split(e) {
                 e.panel_height = e.window.height - y + DIVIDER / 2
                 resize_terminals(e)
                 e.dirty = true
             } else if term && (e.terminal_drag || y >= terminal_area(e).y) { terminal_event(e, ev) }
             else if e.dragging { mouse(e, x, y, true) }
+            e.pointer_x = x
+            e.pointer_y = y
         }
         ui.Release(x, y) => {
             if e.resizing { e.resizing = false }
             else if term && e.terminal_drag { terminal_event(e, ev); e.terminal_drag = false }
             else if e.dragging { mouse(e, x, y, true); e.dragging = false }
+            e.pointer_x = x
+            e.pointer_y = y
         }
         ui.Scroll(_, dy) => { wheel(e, ev, dy) }
         _ => {}
