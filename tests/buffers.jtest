@@ -10,7 +10,14 @@ group buffers "Text and image buffers and document lifetime" {
     case viewport "Fit, zoom around the pointer, pan to an edge and suspend hidden or paused animations" "viewport"
 }
 
-group input "File validation before opening the window" {
+group input "Command line and file validation before opening the window" {
+    test version "Print the editor version without a display or a Script runtime" {
+        needs build
+        unset "WAYLAND_DISPLAY"
+        unset "WAYLAND_SOCKET"
+        env "JIHOOP_SCRIPT" "${tmp}/missing"
+        run "--version" stdout "jem 0.1.0\n" stderr ""
+    }
     test invalid "Reject broken, oversized and symlinked images after opening a valid GIF" {
         needs build
         unset "WAYLAND_DISPLAY"

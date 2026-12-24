@@ -1,4 +1,4 @@
-# Jem
+# Jem 0.1.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhps) · [Test plan](build.jbuild)
 
@@ -10,7 +10,22 @@ Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
 ![Two files and a terminal running hello.jhp in Jem](examples/terminal.png)
 
-## Run
+## Install with jpm
+
+On x86-64 or AArch64 Linux with Wayland, install Jihoop Script for extensions
+and Jem for the editor and built-in terminal.
+
+```sh
+jpm install jihoop-script --tag v0.2.0
+jpm install jem --tag v0.1.0
+jem
+```
+
+The [release](https://github.com/jihoop-lang/jem/releases/tag/v0.1.0)
+includes the default extensions and Nanum Gothic fonts. To edit without a
+Script runtime, run `jem --safe-mode`.
+
+## Run from source
 
 From the Jihoop Project workspace with the sibling builds available, run
 
@@ -27,15 +42,14 @@ Press **Alt+R** to run it in a panel below the source. This binding comes
 from the example. **Alt+T** hides the panel and **F5** drops the temporary
 configuration.
 
-Use Jihoop 0.16.0, Jihoop Script v0.1.0, Linux x86-64 or AArch64, glibc
-2.34+, libxkbcommon, Vulkan 1.1 and a Wayland session. The fetch
+Use Jihoop 0.16.1, Jihoop Script 0.2.0 and jbuild 0.2.0 on Linux x86-64
+or AArch64 with glibc 2.34+, libxkbcommon, Vulkan 1.1 and a Wayland session. The fetch
 command above resolves the release tags in [jihoop.jihoop](jihoop.jihoop)
 from sibling repositories using the exact commits in [jihoop.lock](jihoop.lock).
 The first build can fetch published releases directly.
 Set `JIHOOP_SCRIPT` to override the Script executable. Development builds
-link the VM selected by jbuild next to the binary. Otherwise Jem uses PATH.
-Script needs `read_fd` and `@std/io.jhps` from the v0.1.0 release. Set
-`JEM_FONT` to a monospaced TrueType font. Nanum Gothic ships with gui.
+link the VM selected by jbuild next to the binary. Otherwise Jem uses `PATH`.
+Set `JEM_FONT` to a monospaced TrueType font. Nanum Gothic ships with gui.
 The editor and its terminals share emoji fonts. Install Noto Color Emoji
 and a compatible PangoCairo (`libpangocairo-1.0.so.0`) for color. Jem can
 also use Noto Emoji or Symbola for monochrome fallback. Run
@@ -288,6 +302,9 @@ method and field names.
   malformed input, so process isolation also protects unsaved text.
 
 ## Focused verification
+
+`jbuild test input/version compile/linux` checks the version without opening
+a window and verifies the CPU and code segment for both Linux builds.
 
 Use `jbuild test git` for temporary worktrees, checkpoint diffs, stale writes
 and local bare remotes. The optional `jbuild test git-ui` uses the same private

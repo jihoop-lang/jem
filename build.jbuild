@@ -9,6 +9,18 @@ build {
     exec "ln" "-sfnT" "bin/jem" "out/jem"
 }
 
+group compile "Native Linux executables" optional {
+    matrix "x86_64-linux" "aarch64-linux"
+    test linux "Build the editor and verify the executable for each supported architecture" {
+        exec "${jihoop}" "build" "--offline" "-O3" "--target" "${variant}" "-o" "${tmp}/jem"
+        script `
+            // Jem uses the dynamic loader for the Vulkan and keyboard libraries.
+            import "@std/testing.jhps" { image_code_size }
+            assert(image_code_size(read_bytes(args[0]), args[1]) > 0)
+        ` "${tmp}/jem" "${variant}"
+    }
+}
+
 group editor "Buffer and file operations" {
     each { native "tests/editor.jhp" "${source}" expect }
     case unicode "Delete Hangul, accented text and joined emoji by cluster" "unicode"

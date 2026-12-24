@@ -1,4 +1,4 @@
-# Jem
+# Jem 0.1.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhps) · [테스트 계획](build.jbuild)
 
@@ -10,7 +10,22 @@ Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당
 
 ![Jem에서 두 파일을 열고 아래 터미널에서 hello.jhp를 실행한 화면](examples/terminal.png)
 
-## 실행
+## jpm으로 설치하기
+
+Wayland를 사용하는 Linux x86-64 또는 AArch64에서 확장 기능에 필요한
+Jihoop Script와 내장 터미널이 있는 편집기 Jem을 설치합니다.
+
+```sh
+jpm install jihoop-script --tag v0.2.0
+jpm install jem --tag v0.1.0
+jem
+```
+
+[배포본](https://github.com/jihoop-lang/jem/releases/tag/v0.1.0)에는 기본 확장과
+나눔고딕 글꼴이 들어 있습니다. Script 없이 편집하려면 `jem --safe-mode`로
+실행하세요.
+
+## 소스에서 실행하기
 
 형제 프로젝트가 빌드된 Jihoop Project 루트에서 실행합니다.
 
@@ -27,16 +42,15 @@ jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 이 단축키는 예제 설정에 들어 있습니다. **Alt+T**로 패널을 숨길 수 있고
 **F5**로 임시 설정을 해제할 수 있습니다.
 
-Jihoop 0.16.0, Jihoop Script 0.1.0, 리눅스 x86-64 또는 AArch64, glibc
+Jihoop 0.16.1, Jihoop Script 0.2.0, jbuild 0.2.0, Linux x86-64 또는 AArch64, glibc
 2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 세션이 필요합니다.
 위의 fetch 명령은 [jihoop.jihoop](jihoop.jihoop)에 지정한 릴리스 태그에 해당하는
 커밋을 [jihoop.lock](jihoop.lock)에서 읽어 이웃한 Git 저장소에서 가져옵니다.
 공개된 릴리스는 첫 빌드에서 직접 받을 수도 있습니다.
 `JIHOOP_SCRIPT`로 Script 실행 파일을 지정할 수 있습니다.
 개발 빌드는 jbuild가 선택한 VM을 바이너리 옆에 연결합니다. 연결이 없으면
-PATH를 사용합니다. Script v0.1.0 릴리스의 `read_fd`와 `@std/io.jhps`가
-필요합니다. `JEM_FONT`로
-고정폭 TrueType 글꼴을 지정할 수 있습니다. gui에 나눔고딕이 포함됩니다.
+`PATH`를 사용합니다. `JEM_FONT`로 고정폭 TrueType 글꼴을 지정할 수 있습니다.
+gui에 나눔고딕이 포함됩니다.
 편집기와 내장 터미널은 이모지 글꼴을 공유합니다. 컬러로 표시하려면 Noto Color Emoji와
 호환되는 PangoCairo(`libpangocairo-1.0.so.0`)를 설치하세요. 흑백 대체 글꼴로는
 Noto Emoji와 Symbola를 지원합니다. `jbuild test emoji/terminal`로 전용 jway 화면에서
@@ -290,6 +304,9 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
   Script 컴파일러가 종료되거나 명령이 느려져도 편집과 입력을 계속할 수 있습니다.
 
 ## 검증
+
+`jbuild test input/version compile/linux`는 창을 열지 않고 버전을 확인하고
+두 Linux 아키텍처용 실행 파일을 빌드해 CPU와 코드 영역을 검사합니다.
 
 `jbuild test git`은 임시 작업 트리, 기준점 비교, 검토 뒤 바뀐 상태와 로컬
 bare 저장소로의 푸시를 검사합니다. 선택 검사 `jbuild test git-ui`는
