@@ -1,0 +1,64 @@
+# Edit files and switch buffers
+
+Open `examples/hello.jhp` with Ctrl+O. Create a note with Ctrl+N and paste a line into it. Press Alt+B, then Enter with an empty query to return to the file. Each tab keeps its own undo history.
+
+## Choose and close a buffer
+
+`jem [--git] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
+`--` before a filename starting with a dash. Starting without files opens
+`*scratch*`. Safe mode disables Script and keeps native buffers and terminals
+available. Each text buffer remembers its edits, cursor, selection, scroll
+position and undo/redo history. Reopening a path returns to that buffer.
+
+| Keys or control | Action | Alt+X command |
+| --- | --- | --- |
+| Ctrl+N or + | New scratch buffer | `new-buffer` |
+| Ctrl+O | Visit a file or a new path | `open-file` |
+| Ctrl+Tab / Ctrl+Shift+Tab | Cycle through all buffers | `next-buffer` / `previous-buffer` |
+| Alt+B or Buffers | Filter by name or path | `switch-buffer` |
+| Alt+G or Git | Show Git for the working directory and its direct children | `workspace-git` |
+| Ctrl+W in text or images, Ctrl+Shift+W anywhere or × | Close the active buffer | `kill-buffer` |
+| Ctrl+Q | Quit the editor | `quit` |
+
+Click a tab or use **Alt+B**. Type part of a name or directory, use ↑/↓
+and press Enter or click a result. Tab completes the name. Enter with an
+empty query returns to the previous buffer. Duplicate names get a suffix
+like `<2>`. Use **Alt+X** → `rename-buffer` to label a file or terminal.
+Submit an empty name to restore the default. Renaming leaves the path alone.
+
+A gold dot marks unsaved text. `save-all-buffers` saves modified files,
+skips scratch buffers without paths and stops at the first conflict.
+Closing a modified buffer or a live session requires a second close.
+Quitting checks all buffers, including hidden ones. Escape cancels a warning.
+Closing the final buffer leaves a fresh scratch buffer.
+
+## Editing shortcuts and safe saves
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+S, Ctrl+Shift+S | Save the current file, save to a new path |
+| Alt+X, Ctrl+P or click Commands | Find a command by prefix. Use arrows, Tab and Enter |
+| Ctrl+F | Find the next exact match, wrapping once |
+| Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
+| Ctrl+A, Ctrl+C/X/V | Select all, copy, cut, paste |
+| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
+| Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
+| Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
+| Ctrl+G, Escape | Stop a busy script, dismiss a prompt or selection |
+
+Mouse selection and wheel scrolling work in the text area. IME preedit
+stays outside undo history. The editor uses tui's common cluster boundaries
+for Hangul, accents and joined emoji. Font coverage and complex shaping
+follow gui. Only Jihoop (`.jhp`) and Jihoop Script (`.jhps`) files receive
+syntax highlighting by default. Other text files open as plain text.
+
+## File size and conflicts
+
+Jem accepts regular UTF-8 files up to 8 MiB without NUL. It inserts LF.
+Open and save use synchronous local file I/O. Saving compares the original
+bytes with the current disk contents before replacing an owned, writable,
+single-link file with a sibling temporary file. Existing symbolic links
+are refused. New paths use no-replace semantics. This check cannot prevent
+a concurrent change during the final write. Ownership metadata such as
+ACLs and extended attributes is not copied. Undo history starts a new
+batch after 32,768 changes or 16 MiB of change data.
