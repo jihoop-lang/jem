@@ -258,34 +258,10 @@ pub fn redo(d: *Doc) {
     d.index += 1
 }
 
-// A prefix table avoids repeatedly copying large partial matches. Walk
-// cluster boundaries in parallel so even a match inside a ZWJ is skipped.
-fn search(d: *Doc, needle: *u8, n: i64, prefix: *i64, from: i64, until: i64) -> bool {
-    var i = from
-    var left = from
-    var right = from
-    var k = 0
-    while i < d.size && i - k < until {
-        let c = *at(d, i)
-        while k > 0 && needle[k] != c { k = prefix[k - 1] }
-        if needle[k] == c { k += 1 }
-        i += 1
-        if k == n {
-            while left < i - n { left = next(d, left) }
-            while right < i { right = next(d, right) }
-            if left == i - n && right == i && left < until {
-                move(d, left, false)
-                move(d, right, true)
-                return true
-            }
-            k = prefix[k - 1]
-        }
-    }
-    false
-}
+struct Pattern { text: *u8, n: i64, prefix: *i64 }
 
-pub fn find(d: *Doc, needle: *u8, n: i64, a: *mem.Arena) -> bool {
-    if n < 1 || n > d.size { return false }
+// Build one prefix table per search, including its wrapped portion.
+fn pattern(needle: *u8, n: i64, a: *mem.Arena) -> Pattern {
     let prefix = mem.alloc_array(i64, a, n)
     var i = 1
     var k = 0
@@ -295,5 +271,59 @@ pub fn find(d: *Doc, needle: *u8, n: i64, a: *mem.Arena) -> bool {
         prefix[i] = k
         i += 1
     }
-    search(d, needle, n, prefix, d.point, d.size) || search(d, needle, n, prefix, 0, d.point)
+    Pattern { text: needle, n, prefix }
+}
+
+// Return the first or last match starting in [from, until). Walk cluster
+// boundaries in parallel so even a match inside a ZWJ is skipped.
+fn search(d: *Doc, q: *Pattern, from: i64, until: i64, backward: bool) -> i64 {
+    let n = q.n
+    let needle = q.text
+    let prefix = q.prefix
+    var i = from
+    var left = from
+    var right = from
+    var k = 0
+    var found = -1
+    while i < d.size && i - k < until {
+        let c = *at(d, i)
+        while k > 0 && needle[k] != c { k = prefix[k - 1] }
+        if needle[k] == c { k += 1 }
+        i += 1
+        if k == n {
+            while left < i - n { left = next(d, left) }
+            if right < left { right = left }
+            while right < i { right = next(d, right) }
+            if left == i - n && right == i && left < until {
+                if !backward { return left }
+                found = left
+            }
+            k = prefix[k - 1]
+        }
+    }
+    found
+}
+
+fn highlight(d: *Doc, pos: i64, n: i64) -> bool {
+    if pos < 0 { return false }
+    move(d, pos, false)
+    move(d, pos + n, true)
+    true
+}
+
+pub fn find(d: *Doc, needle: *u8, n: i64, a: *mem.Arena) -> bool {
+    if n < 1 || n > d.size { return false }
+    var q = pattern(needle, n, a)
+    var pos = search(d, &q, d.point, d.size, false)
+    if pos < 0 { pos = search(d, &q, 0, d.point, false) }
+    highlight(d, pos, n)
+}
+
+pub fn find_previous(d: *Doc, needle: *u8, n: i64, a: *mem.Arena) -> bool {
+    if n < 1 || n > d.size { return false }
+    var q = pattern(needle, n, a)
+    // Stop before the active selection, then wrap to the last occurrence.
+    var pos = search(d, &q, 0, first(d) - n + 1, true)
+    if pos < 0 { pos = search(d, &q, 0, d.size, true) }
+    highlight(d, pos, n)
 }

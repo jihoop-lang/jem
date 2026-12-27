@@ -235,6 +235,11 @@ fn menu(e: *Editor, y: i64) -> bool {
     let offset = if 130 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { 104 }
     if !label(e, 19, y, title, MINT) || !ui.clip(w, ui.rect(104, y, w.width - 104, CH)) ||
        !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * 9, y) || !ui.unclip(w) { return false }
+    if e.prompt == FIND && e.pending.len == 0 {
+        let hint = "Enter Next   Shift+Enter Previous   F3 Repeat"
+        let x = w.width - 18 - length(hint) * 9
+        if x >= offset + cols * 9 + 36 && !label(e, x, y, hint, MUTED) { return false }
+    }
     if lists_choices(e.prompt) {
         var i = 0
         while i < 5 && y - (i + 1) * 30 > TOP {

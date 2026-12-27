@@ -12,7 +12,7 @@ import std.bytes *
 pub struct Buffer {
     storage: *mem.Arena, title: *mem.Buffer, custom: bool, visited: i64
     d: doc.Doc, file: files.File, terminal: *jterm.Terminal, program: **u8
-    image: *picture.Picture
+    image: *picture.Picture, query: *mem.Buffer
     top: i64, line: i64, left: i64, scroll: i64, follow: bool
 }
 
@@ -110,6 +110,7 @@ fn add(w: *Workspace, b: *Buffer) -> *Buffer {
     w.sequence += 1
     b.d.id = w.sequence
     b.title = mem.buffer(b.storage)
+    b.query = mem.buffer(b.storage)
     default_name(w, b)
     mem.reserve_array(*Buffer, w.arena, &w.items, w.count, &w.capacity, w.count + 1)
     w.items[w.count] = b

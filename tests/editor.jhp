@@ -132,3 +132,24 @@ pub fn test_search() -> i64 {
     mem.release(a)
     0
 }
+
+// Search backward across the gap without selecting part of a cluster or CRLF.
+pub fn test_reverse_search() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "한\r\n글 é 👩‍💻 한\r\n글"
+    doc.load(&d, text, length(text))
+    doc.insert(&d, "x", 1)
+    if d.gap != 6 || !doc.find_previous(&d, "한\r\n글", 8, a) ||
+        d.point != d.size || d.row != 2 { return 1 }
+    if !doc.find_previous(&d, "한\r\n글", 8, a) || d.mark != 1 || d.point != 9 || d.row != 1 { return 2 }
+    if doc.find_previous(&d, "e", 1, a) || doc.find_previous(&d, "💻", 4, a) ||
+        doc.find_previous(&d, "\n", 1, a) || doc.find_previous(&d, "", 0, a) ||
+        d.mark != 1 || d.point != 9 || d.row != 1 { return 3 }
+    doc.load(&d, "ababa", 5)
+    doc.move(&d, 5, false)
+    if !doc.find_previous(&d, "aba", 3, a) || d.mark != 2 || d.point != 5 { return 4 }
+    mem.release(a)
+    0
+}

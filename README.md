@@ -214,7 +214,8 @@ and keeps processing output in the background.
 | --- | --- |
 | Ctrl+S, Ctrl+Shift+S | Save the current file, save to a new path |
 | Alt+X, Ctrl+P or click Commands | Find a command by prefix. Use arrows, Tab and Enter |
-| Ctrl+F | Find the next exact match, wrapping once |
+| Ctrl+F | Find exact text. Enter searches forward and Shift+Enter searches backward |
+| F3, Shift+F3 | Repeat the last search in this buffer, forward or backward |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
 | Ctrl+A, Ctrl+C/X/V | Select all, copy, cut, paste |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
@@ -224,6 +225,11 @@ and keeps processing output in the background.
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
+
+Press **Ctrl+F**, type `한글` and press **Enter**. Use **F3** to select the
+next occurrence or **Shift+F3** to go back. Both directions wrap once.
+Search is case-sensitive and selects complete characters, including joined
+emoji. **Alt+X** lists `find`, `find-next` and `find-previous`.
 
 Select several lines through their last line break. **Ctrl+D** duplicates
 the block without an extra blank line, and **Ctrl+Shift+C** comments only

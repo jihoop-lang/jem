@@ -65,6 +65,47 @@ pub fn test_crlf() -> i64 {
     0
 }
 
+// Repeat exact text in either direction and keep each buffer's last search.
+pub fn test_find() -> i64 {
+    let e = editor(mem.arena())
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "한한\r\n끝 한"
+    doc.load(d, source, length(source))
+    let f3 = ui.F1 + 2
+    ed.key(e, 'f', ui.CTRL)
+    ed.event(e, ui.Preedit("하", 3, 0, 3))
+    text(e, "한")
+    ed.key(e, 13, ui.SHIFT)
+    if e.prompt != 0 || d.mark != 12 || d.point != 15 || d.row != 1 || !b.follow { return 1 }
+    ed.key(e, f3, 0)
+    if d.mark != 0 || d.point != 3 || d.row != 0 { return 2 }
+    ed.key(e, f3, 0)
+    if d.mark != 3 || d.point != 6 { return 3 }
+    ed.key(e, 'f', ui.CTRL)
+    text(e, "끝")
+    ed.key(e, 27, 0)
+    ed.key(e, f3, ui.SHIFT)
+    if d.mark != 0 || d.point != 3 { return 4 }
+    ed.run(e, "new-buffer")
+    text(e, "한글")
+    ed.key(e, f3, 0)
+    if e.notice == null || e.buffers.active.d.mark != 6 { return 5 }
+    ed.run(e, "find")
+    text(e, "글")
+    ed.key(e, 13, 0)
+    if e.buffers.active.d.mark != 3 { return 6 }
+    ed.select_buffer(e, b)
+    ed.key(e, 'x', ui.ALT)
+    text(e, "find-")
+    if !equal(ed.suggestion(e, 0), "find-next") || !equal(ed.suggestion(e, 1), "find-previous") { return 7 }
+    ed.key(e, ui.UP, 0)
+    ed.key(e, 13, 0)
+    if d.mark != 12 || d.point != 15 || d.row != 1 || ws.modified(b) || d.index != 0 { return 8 }
+    finish(e)
+    0
+}
+
 // Keep image buffers read-only across commands, IME, late paste, tab switches and close.
 pub fn test_images(ctx: *Context) -> i64 {
     let a = mem.arena()
