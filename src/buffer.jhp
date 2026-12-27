@@ -216,7 +216,7 @@ pub fn erase(d: *Doc, back: bool) {
     if p == end {
         if back { p = previous(d, p) } else { end = next(d, p) }
     }
-    replace(d, p, end, null, 0)
+    replace(d, p, end, null, 0);
 }
 
 pub fn undo(d: *Doc) {

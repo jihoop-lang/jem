@@ -129,13 +129,13 @@ fn destination(c: *git.Client, a: *mem.Arena, t: *Target, check: bool) -> bool {
     let r = t.repo
     let branch = mem.join(a, "refs/heads/", r.branch)
     let fmt = "--format=%(upstream:remotename)%00%(upstream:remoteref)%00"
-    let data = git.read(c, a, r.path, ["for-each-ref", fmt, branch][..])
+    let data = git.read(c, a, r.path, ["for-each-ref", fmt, branch])
     if data.error != null || data.len < 4 || data.data[data.len-2] != 0 { return false }
     let remote = data.data
     let ref = remote + length(remote) + 1
     if remote[0] == 0 || remote[0] == '-' || equal(remote, ".") ||
        !has_prefix(ref, "refs/heads/") || length(remote) + length(ref) + 3 != data.len { return false }
-    let url = git.read(c, a, r.path, ["remote", "get-url", "--push", "--all", remote][..])
+    let url = git.read(c, a, r.path, ["remote", "get-url", "--push", "--all", remote])
     if url.error != null || url.len < 2 || url.data[url.len-1] != 10 { return false }
     var i = 0
     while i < url.len - 1 {
@@ -209,10 +209,10 @@ fn perform(c: *git.Client, a: *mem.Arena, t: *Target, action: i64) -> *u8 {
     if action == PUSH {
         let spec = mem.join(a, mem.join(a, r.head, ":"), t.ref)
         result = git.execute(c, a, r.path, ["push", "--no-follow-tags", "--recurse-submodules=no",
-                                            "--", t.remote, spec][..], 120000)
+                                            "--", t.remote, spec], 120000)
     } else if action == COMMIT {
         if t.message[0] == 0 { return "Missing commit message" }
-        result = git.execute(c, a, r.path, ["commit", "-m", t.message][..], 60000)
+        result = git.execute(c, a, r.path, ["commit", "-m", t.message], 60000)
     } else {
         let args = mem.alloc_array(*u8, a, t.count + 3)
         args[0] = if action == STAGE { "add" } else { "reset" }

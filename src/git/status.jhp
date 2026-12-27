@@ -163,14 +163,14 @@ pub fn parse(a: *mem.Arena, r: *Repo, data: *u8, n: i64, limit: i64) -> bool {
 pub fn status(c: *git.Client, temp: *mem.Arena, path: *u8) -> git.Output {
     // A broken or removed marker can make Git walk up to a parent
     // repository. Its status and paths must never stand in for this one.
-    var root = git.read(c, temp, path, ["rev-parse", "--show-prefix"][..])
+    var root = git.read(c, temp, path, ["rev-parse", "--show-prefix"])
     if root.error != null { return root }
     if root.len != 1 || root.data[0] != 10 {
         root.error = "Expected the root of a Git worktree"
         return root
     }
     git.read(c, temp, path, ["status", "--porcelain=v2", "--branch", "--ahead-behind",
-                             "--renames", "--untracked-files=all", "-z"][..])
+                             "--renames", "--untracked-files=all", "-z"])
 }
 
 // A binary path has two dashes as its counts. A rename has an empty
@@ -248,7 +248,7 @@ fn inspect(c: *git.Client, s: *Snapshot, temp: *mem.Arena, path: *u8, name: *u8)
     if r.count == 0 { return }
     s.changed += 1
     let base = if equal(r.head, "(initial)") { "--cached" } else { "HEAD" }
-    let stats = git.read(c, temp, path, ["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", base, "--"][..])
+    let stats = git.read(c, temp, path, ["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", base, "--"])
     r.stats = stats.error == null && line_counts(r, stats.data, stats.len)
 }
 

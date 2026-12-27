@@ -171,11 +171,16 @@ fn ink(state: *Ink, data: *u8, i: i64, n: i64) -> i64 {
     while j < n && word(data[j]) { j += 1 }
     state.until = j
     state.color = if j < n && data[j] == '(' { BLUE } else if ascii_digit(c) { GOLD } else { TEXT }
-    let names = ["fn", "let", "var", "if", "else", "while", "pub", "import", "return", "struct", "for", "in", "as", "match", "module"]
-    var k = 0
-    while k < 15 {
-        if length(names[k]) == j - i && equal_bytes(data + i, names[k], j - i) { state.color = 0xc6a5ff; break }
-        k += 1
+    let keywords: [29]*u8 = [
+        "fn", "let", "var", "if", "else", "while", "pub", "import", "return", "struct",
+        "for", "in", "as", "match", "module", "const", "type", "def", "theorem", "by",
+        "comptime", "break", "continue", "defer", "include", "requires", "ensures", "true", "false"
+    ]
+    for name in keywords {
+        if length(name) == j - i && equal_bytes(data + i, name, j - i) {
+            state.color = 0xc6a5ff
+            break
+        }
     }
     state.color
 }
@@ -277,7 +282,7 @@ fn image_footer(e: *Editor, p: *picture.Picture, y: i64) -> bool {
                    else { "Scroll to zoom   Drag to pan" }
         if !label(e, 366, y, hint, MUTED) { return false }
     }
-    var names = ["−", "Fit", "100%", "+", if p.paused { "Play" } else { "Pause" }]
+    var names: [5]*u8 = ["−", "Fit", "100%", "+", if p.paused { "Play" } else { "Pause" }]
     var i = picture.SMALLER
     while i <= picture.PLAY {
         let r = picture.control(p, w.width, w.height, i)

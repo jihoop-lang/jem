@@ -87,7 +87,7 @@ pub fn pan(p: *Picture, box: ui.Rect, dx: i64, dy: i64) {
     if p.zoom == 0 { return }
     p.dx += dx
     p.dy += dy
-    bounds(p, box)
+    bounds(p, box);
 }
 
 // Keep the image pixel under the pointer still during a wheel zoom.

@@ -81,9 +81,9 @@ fn git_toolbar(e: *Editor, g: layout.Layout) -> bool {
         if ready == 0 && !plan.done { return label(e, width - 130, y, "No targets", GOLD) }
         return git_button(e, width - 142, y, 126, right, if plan.action == op.PUSH && !plan.done { GOLD } else { MINT }, BG)
     }
-    let labels = ["All", "Changed", "Ahead", "Conflicts"]
-    let actions = ["Stage S", "Unstage U", "Commit C", "Push P"]
-    let keys = ["S", "U", "C", "P"]
+    let labels: [4]*u8 = ["All", "Changed", "Ahead", "Conflicts"]
+    let actions: [4]*u8 = ["Stage S", "Unstage U", "Commit C", "Push P"]
+    let keys: [4]*u8 = ["S", "U", "C", "P"]
     let narrow = width < 780
     if narrow && !git_button(e, 12, y, 124, mem.join(e.temp, labels[b.filter], "  F"), SELECT, TEXT) { return false }
     var i = 0

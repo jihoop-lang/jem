@@ -1,8 +1,8 @@
 import "@jway/automation.jhps" as way
 
 // Compare the first row, excluding the title bar and cursor.
-fn row(d, path) {
-    write_text(path, 'let greeting = "hello" // example')
+fn row(d, path, code) {
+    write_text(path, code)
     let app = way.launch(d, [env("JEM"), "--safe-mode", path])
     let w = way.window(d, "Jem", app)
     let width = way.info(w).width
@@ -13,8 +13,11 @@ fn row(d, path) {
 }
 
 way.session(fn(d) {
-    let plain = row(d, "note.txt")
-    assert(row(d, "note.hs") == plain)
-    let source = row(d, "note.jhp")
-    assert(source != plain && row(d, "note.jhps") == source)
+    let code = 'let greeting = "hello" // example'
+    let plain = row(d, "note.txt", code)
+    assert(row(d, "note.hs", code) == plain)
+    let source = row(d, "note.jhp", code)
+    assert(source != plain && row(d, "note.jhps", code) == source)
+    let proof = "theorem cancel by decide"
+    assert(row(d, "proof.jhp", proof) != row(d, "proof.txt", proof))
 })

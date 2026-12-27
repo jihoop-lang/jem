@@ -82,10 +82,10 @@ fn tracked(c: *git.Client, a: *mem.Arena, v: *vec.Vec(Path), old: *state.Repo, r
     if equal(r.head, old.head) && r.count == 0 { return true }
     let empty = equal(old.head, "(initial)")
     var result = zeroed(git.Output)
-    if empty { result = git.read(c, a, r.path, ["ls-files", "-z", "--cached"][..]) }
+    if empty { result = git.read(c, a, r.path, ["ls-files", "-z", "--cached"]) }
     else {
         result = git.read(c, a, r.path, ["diff", "--name-status", "-z", "--no-renames", "--no-textconv",
-                                         "--no-ext-diff", old.head, "--"][..])
+                                         "--no-ext-diff", old.head, "--"])
     }
     if result.error != null || (result.len > 0 && result.data[result.len-1] != 0) { return false }
     var i = 0
@@ -105,7 +105,7 @@ fn tracked(c: *git.Client, a: *mem.Arena, v: *vec.Vec(Path), old: *state.Repo, r
 // A staged removal can leave the same path on disk. In that case Git
 // reports a deletion relative to HEAD, but we need the file's old bytes.
 fn committed(c: *git.Client, a: *mem.Arena, old: *state.Repo, path: *u8) -> *state.Image {
-    let entry = git.read(c, a, old.path, ["ls-tree", "-z", old.head, "--", path][..])
+    let entry = git.read(c, a, old.path, ["ls-tree", "-z", old.head, "--", path])
     if entry.error != null { return null }
     let v = mem.alloc_one(state.Image, a)
     if has_prefix(entry.data, "100644 blob ") { v.mode = OS_REGULAR }
@@ -113,7 +113,7 @@ fn committed(c: *git.Client, a: *mem.Arena, old: *state.Repo, path: *u8) -> *sta
     else if has_prefix(entry.data, "120000 blob ") { v.mode = OS_SYMLINK }
     else { return null }
     let spec = mem.join(a, mem.join(a, old.head, ":"), path)
-    let blob = git.read(c, a, old.path, ["cat-file", "blob", spec][..])
+    let blob = git.read(c, a, old.path, ["cat-file", "blob", spec])
     if blob.error != null { return null }
     v.data = blob.data
     v.len = blob.len

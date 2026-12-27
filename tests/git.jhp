@@ -170,7 +170,7 @@ pub fn guard() -> i64 {
     if commit.ready != 1 { return 5 }
     commit.items[1].message = "must not commit"
     if os_rename("replacement2", "b/document") != 0 ||
-       git.read(c, a, "b", ["add", "--", "document"][..]).code != 0 { return 6 }
+       git.read(c, a, "b", ["add", "--", "document"]).code != 0 { return 6 }
     op.apply(c, commit)
     if commit.succeeded != 0 || !has_prefix(commit.items[1].error, "Status changed") { return 7 }
     mem.release(commit.storage)
@@ -191,8 +191,8 @@ pub fn checkpoint() -> i64 {
     if initial.changed != 0 || initial.errors != 0 || initial.files != 0 { return 2 }
     if os_rename("after", "repo/in-progress") != 0 || os_rename("fresh", "repo/new") != 0 ||
        os_rename("later", "repo/tracked") != 0 || os_rename("repo/gone", "removed") != 0 { return 3 }
-    if git.read(c, a, "repo", ["add", "-A"][..]).code != 0 ||
-       git.read(c, a, "repo", ["commit", "-qm", "finish"][..]).code != 0 { return 4 }
+    if git.read(c, a, "repo", ["add", "-A"]).code != 0 ||
+       git.read(c, a, "repo", ["commit", "-qm", "finish"]).code != 0 { return 4 }
     let final = status.scan(c, ".")
     if final.changed != 0 { return 5 }
     cp.compare_with(c, s, final)
@@ -217,7 +217,7 @@ pub fn index_only() -> i64 {
     let c = client(a)
     let base = status.scan(c, ".")
     if base.count != 1 || base.files != 0 || cp.capture(c, base) != null { return 1 }
-    if git.read(c, a, "repo", ["rm", "--cached", "note"][..]).code != 0 { return 2 }
+    if git.read(c, a, "repo", ["rm", "--cached", "note"]).code != 0 { return 2 }
     let same = status.scan(c, ".")
     if same.files != 2 { return 3 }
     cp.compare_with(c, base, same)
@@ -288,7 +288,7 @@ pub fn upstream() -> i64 {
     if s.count != 2 || s.ahead != 1 || s.repos[0].ahead != 1 { return 1 }
     let p = all(c, s, op.PUSH)
     if p.ready != 1 || !p.items[1].skipped { return 2 }
-    if git.read(c, a, "client", ["remote", "set-url", "--push", "origin", "../remotes/unexpected"][..]).code != 0 { return 3 }
+    if git.read(c, a, "client", ["remote", "set-url", "--push", "origin", "../remotes/unexpected"]).code != 0 { return 3 }
     op.apply(c, p)
     if p.succeeded != 0 || p.items[0].error == null || !has_prefix(p.items[0].error, "Upstream changed") { return 4 }
     mem.release(p.storage)
@@ -367,7 +367,7 @@ pub fn reorder() -> i64 {
 pub fn limits() -> i64 {
     let a = mem.arena()
     let c = client(a)
-    let bytes = git.read(c, a, "repo", ["show", ":binary"][..])
+    let bytes = git.read(c, a, "repo", ["show", ":binary"])
     if bytes.code != 0 || !bytes.truncated || bytes.error == null || bytes.len != 1048576 { return 1 }
     let s = status.scan(c, ".")
     if s.count != 1 || s.files != 2 || cp.capture(c, s) == null { return 2 }

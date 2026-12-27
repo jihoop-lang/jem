@@ -83,7 +83,7 @@ fn since(c: *git.Client, p: *Page, r: *state.Repo, f: *state.Change) {
     let a = p.arena
     if f.before == null && f.xy[0] != 'A' {
         patch(p, git.read(c, a, r.path, ["diff", "--no-color", "--no-ext-diff", "--no-textconv",
-                                        "--no-renames", r.base_head, "--", f.path][..]), false)
+                                        "--no-renames", r.base_head, "--", f.path]), false)
         return
     }
     let exists = f.xy[0] != 'D'
@@ -129,7 +129,7 @@ pub fn file(c: *git.Client, p: *Page, r: *state.Repo, f: *state.Change) {
             }
             let path = mem.join(a, "./", f.path)
             patch(p, git.read(c, a, r.path, ["diff", "--no-index", "--no-ext-diff", "--no-textconv",
-                                             "--no-color", "--", "/dev/null", path][..]), true)
+                                             "--no-color", "--", "/dev/null", path]), true)
         } else {
             add(p, if f.conflict { "Unmerged" } else { "Working tree" }, TITLE)
             patch(p, diff(c, a, r, f, false), false)
@@ -139,7 +139,7 @@ pub fn file(c: *git.Client, p: *Page, r: *state.Repo, f: *state.Change) {
 
 pub fn commits(c: *git.Client, p: *Page, r: *state.Repo) -> bool {
     let result = git.read(c, p.arena, r.path, ["log", "--no-show-signature", "--no-color", "-100",
-                                              "--format=%h  %s", "@{upstream}..HEAD", "--"][..])
+                                              "--format=%h  %s", "@{upstream}..HEAD", "--"])
     if result.error != null { add(p, "Cannot read outgoing commits", WARNING); return false }
     lines(p, result.data, result.len, false)
     if r.ahead > 100 { add(p, "Showing the latest 100 commits", DIM) }

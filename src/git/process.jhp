@@ -27,13 +27,13 @@ pub fn environment(a: *mem.Arena, entries: **u8) -> **u8 {
         let s = entries[i]
         i += 1
         if has_prefix(s, "GIT_") {
-            let skip = ["DIR=", "WORK_TREE=", "INDEX_FILE=", "COMMON_DIR=", "NAMESPACE=",
+            let skip: [14]*u8 = ["DIR=", "WORK_TREE=", "INDEX_FILE=", "COMMON_DIR=", "NAMESPACE=",
                         "OBJECT_DIRECTORY=", "ALTERNATE_OBJECT_DIRECTORIES=", "PREFIX=",
                         "GLOB_PATHSPECS=", "NOGLOB_PATHSPECS=", "ICASE_PATHSPECS=",
                         "LITERAL_PATHSPECS=", "TERMINAL_PROMPT=", "NO_LAZY_FETCH="]
             var k = 0
-            while k < skip[..].len && !has_prefix(s + 4, skip[k]) { k += 1 }
-            if k < skip[..].len { continue }
+            while k < skip.len && !has_prefix(s + 4, skip[k]) { k += 1 }
+            if k < skip.len { continue }
         }
         env[j] = s
         j += 1
@@ -152,10 +152,9 @@ pub fn with_input(c: *Client, a: *mem.Arena, path: *u8, args: []*u8, timeout: i6
     if cancelled(c) { return failure("Cancelled") }
     var prefix = ["/usr/bin/env", "git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
                   "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.quotePath=false", "-C", path]
-    let argv = mem.alloc_array(*u8, a, prefix[..].len + args.len + 1)
-    mem.copy_array(*u8, argv, &prefix[0], prefix[..].len)
-    var i = 0
-    while i < args.len { argv[prefix[..].len + i] = args[i]; i += 1 }
+    let argv = mem.alloc_array(*u8, a, prefix.len + args.len + 1)
+    mem.copy_array(*u8, argv, &prefix[0], prefix.len)
+    for i, arg in args { argv[prefix.len + i] = arg }
     var out = zeroed(Stream)
     var err = zeroed(Stream)
     if !prepare(&out, a) || !prepare(&err, a) {
