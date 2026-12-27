@@ -1,0 +1,8 @@
+struct Point { x: i64, y: i64 }
+
+fn 거리제곱(p: Point) -> i64 { p.x * p.x + p.y * p.y }
+
+fn main() {
+    let point = Point { x: 3, y: 4 }
+    println(거리제곱(point))
+}

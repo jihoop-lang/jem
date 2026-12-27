@@ -224,7 +224,8 @@ and keeps processing output in the background.
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
 | Shift+F12 | [Find references in checked files](#jihoop-language-server) |
-| Alt+Left, Alt+Right | [Go back or forward through definitions and references](#jihoop-language-server) |
+| Ctrl+Shift+O | [Go to a symbol in the current file](#jihoop-language-server) |
+| Alt+Left, Alt+Right | [Go back or forward through code locations](#jihoop-language-server) |
 | F1, Ctrl+Space | [Inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
@@ -389,6 +390,18 @@ You can also ask from an unfinished call. If a generic call has several
 inferred signatures, press the shortcut again to cycle through them.
 Press Escape or move the cursor to dismiss the hint.
 
+Open [outline.jhp](examples/outline.jhp) and press **Ctrl+Shift+O**
+(`goto-symbol`). **Symbols** lists the current file's checked declarations
+in source order, including unsaved changes. Filter by name (`거리`), kind
+(`function`) or position (`:3:` for line 3). Press Enter or click a row
+to jump to the name. **Alt+Left** takes you back. Filtering, paging and
+cancelling work as in **References**.
+
+The outline omits fields, enum members and local variables, including script locals.
+Jihoop 0.20.1 and later return up to 8,192 symbols per file with a reply
+limit of about 8 MiB. You can filter every returned row. **Server limit**
+means there may be more declarations than the server returned.
+
 Open [points.jhp](examples/points.jhp) and put the cursor on `point` in
 `println(point.x)`. **F12** takes you to `let point`. From the same use,
 **Ctrl+F12** (`goto-type-definition`) takes you to `struct Point`.
@@ -406,8 +419,9 @@ column, starting at 1. Filter by filename or use ↑ and ↓, then press Enter.
 You can also click a row or press Escape to stay where you are.
 
 Jem remembers the last 64 jumps, including jumps within one file and
-choices from **Go to** or **References**. After going back, another successful jump replaces
-the forward history. Moving the cursor, changing tabs and cancelling a
+choices from **Go to**, **References** and **Symbols**.
+After going back, another successful jump replaces the forward history.
+Moving the cursor, changing tabs and cancelling a
 lookup leave that history intact. Closed buffers are skipped, even if you
 reopen the same path.
 
@@ -520,8 +534,10 @@ Use `jihoop test lsp/references lsp/single_reference lsp/reference_limit lsp/lar
 for unsaved callers, filtering, result limits and recovery.
 `jihoop test lsp/reference_progress` checks partial replies, interleaved
 diagnostics and errors against a local test server.
+Use `jihoop test lsp/symbols lsp/symbol_changes lsp/symbol_replies lsp/large_symbols`
+for outlines, changed buffers, invalid replies and the server's symbol limit.
 With jway and Vulkan, `jihoop test lsp_ui` checks the underline, F12,
-Ctrl+F12, Shift+F12, Back and Forward, the definition picker,
+Ctrl+F12, Shift+F12, Ctrl+Shift+O, Back and Forward, the definition picker,
 parameter hints, completion and both quick fix previews in a private display.
 
 `jihoop test input/version compile/linux` checks the version without opening

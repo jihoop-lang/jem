@@ -296,6 +296,134 @@ fn type_definition(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn symbols(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let b = w.active
+    let d = &b.d
+    let source = "const BASE = 21\r\nstruct 좌표 { x: i64 } pub fn 두배(x: i64) -> i64 { x*2 }\r\nfn main() { let y = 두배(BASE); println(y) }\r\n"
+    doc.insert(d, source, length(source))
+    doc.move(d, 10, false)
+    doc.move(d, 6, true)
+    ed.key(e, 'O', ui.CTRL | ui.SHIFT)
+    if !settle(e) || e.prompt != ed.LOCATIONS || !ed.symbol_picker(e) { return 1 }
+    let r = e.language.last
+    let pid = e.language.child.pid
+    if pid <= 0 || r.error[0] != 0 || r.offered != 4 || !equal(ed.suggestion(e, 0), "BASE") ||
+        !equal(ed.suggestion(e, 1), "좌표") || !equal(ed.suggestion(e, 2), "두배") ||
+        !equal(ed.suggestion(e, 3), "main") { return 2 }
+    if lsp.location_count(&e.language, "function") != 2 || lsp.location_count(&e.language, ":2:") != 2 ||
+        lsp.location_count(&e.language, "struct") != 1 || lsp.location_count(&e.language, "base") != 0 { return 3 }
+    ed.event(e, ui.Preedit("배", 3, 3, 3))
+    ed.key(e, 13, 0)
+    if e.prompt != ed.LOCATIONS || d.point != 6 || d.mark != 10 { return 4 }
+    ed.event(e, ui.Commit("배", 3))
+    if !equal(ed.suggestion(e, 0), "두배") || ed.suggestion(e, 1) != null { return 5 }
+    let choice = lsp.choice(&e.language, "배", 0)
+    let col = length("struct 좌표 { x: i64 } pub fn ")
+    if choice.target.column != col || choice.target.line != 1 || !has_prefix(choice.detail, "function") { return 6 }
+    ed.key(e, 13, 0)
+    let point = length("const BASE = 21\r\n") + col
+    if e.prompt != 0 || w.active != b || w.count != 1 || d.point != point || d.mark != point { return 7 }
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.point != 6 || d.mark != 10 { return 8 }
+    ed.key(e, 'x', ui.ALT)
+    mem.append_string(e.input, "goto-sym")
+    let command = ed.suggestion(e, 0)
+    if command == null || !equal(command, "goto-symbol") { return 9 }
+    ed.key(e, 13, 0)
+    if !settle(e) || e.prompt != ed.LOCATIONS { return 10 }
+    ed.key(e, 27, 0)
+    if d.point != 6 || d.mark != 10 { return 11 }
+    ed.key(e, ui.RIGHT, ui.ALT)
+    if d.point != point || e.language.child.pid != pid || !matches(d, source) ||
+        os_file_info(b.file.path, false).status != -2 { return 12 }
+    0
+}
+
+fn symbol_changes(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let b = w.active
+    let d = &b.d
+    let source = "fn only() = 42\nprintln(only())\n"
+    doc.insert(d, source, length(source))
+    ed.run(e, "goto-symbol")
+    if !settle(e) || e.prompt != ed.LOCATIONS || e.language.last.offered != 1 || d.point != d.size { return 1 }
+    doc.insert(d, "//", 2)
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || d.point != d.size || e.notice == null || !has_prefix(e.notice, "Symbols changed") { return 2 }
+    ed.run(e, "goto-symbol")
+    if ed.poll_language(e, os_millis()) < 0 { return 3 }
+    ed.key(e, 27, 0)
+    if !settle(e) || e.prompt != 0 || e.notice != null { return 4 }
+    let script = "let answer = 42\nprintln(answer)\n"
+    doc.replace(d, 0, d.size, script, length(script))
+    ed.run(e, "goto-symbol")
+    if !settle(e) || e.prompt != 0 || e.notice == null || !equal(e.notice, "No symbols in this file") { return 5 }
+    doc.undo(d)
+    ed.run(e, "goto-symbol")
+    if ed.poll_language(e, os_millis()) < 0 { return 6 }
+    let path = mem.join(w.arena, root, "/changed.jhp")
+    if !ed.visit(e, null) { return 7 }
+    ws.remove(w, b)
+    if !ed.visit(e, path) || !settle(e) || e.prompt != 0 || w.active.d.size != 0 { return 8 }
+    0
+}
+
+fn symbol_replies(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "fn 한() = 1\r\nfn two() = 한()\r\n"
+    doc.insert(d, source, length(source))
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for i in 0..10 {
+        ed.run(e, "goto-symbol")
+        if !settle(e) || e.language.last == null { return 1 }
+        let r = e.language.last
+        if i == 0 { pid = e.language.child.pid }
+        if !r.ok || pid <= 0 || e.language.child.pid != pid || d.point != d.size || e.buffers.count != 1 { return 2 }
+        if i == 0 || i == 9 {
+            if e.prompt != ed.LOCATIONS || r.offered != 2 || !equal(ed.suggestion(e, 0), "한") ||
+                !equal(ed.suggestion(e, 1), "two") { return 3 }
+            ed.key(e, 27, 0)
+        } else {
+            let problem = if i == 7 { "Server could not list symbols" } else if i == 8 { "No symbols in this file" }
+                else { "Invalid symbols reply" }
+            if e.prompt != 0 || r.offered != 0 || r.locations != 0 || e.notice == null ||
+                !has_prefix(e.notice, problem) { return 4 }
+        }
+    }
+    if !matches(d, source) { return 5 }
+    0
+}
+
+fn large_symbols(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = mem.buffer(e.buffers.arena)
+    for i in 0..8193 {
+        mem.append_string(source, "const entry")
+        mem.append_int(source, i)
+        mem.append_string(source, " = 1\n")
+    }
+    doc.insert(d, source.data, source.len)
+    ed.run(e, "goto-symbol")
+    if !settle(e) || e.prompt != ed.LOCATIONS || !ed.symbol_picker(e) { return 1 }
+    let r = e.language.last
+    if r.offered != 8192 || !r.symbol_limit || !equal(ed.suggestion(e, 8191), "entry8191") ||
+        ed.suggestion(e, 8192) != null { return 2 }
+    ed.key(e, ui.END, 0)
+    if e.menu != 8191 { return 3 }
+    ed.key(e, ui.PAGE_DOWN, 0)
+    if e.menu != 8186 { return 4 }
+    ed.event(e, ui.Commit("entry8192", 9))
+    if ed.suggestion(e, 0) != null || e.menu != 0 { return 5 }
+    ed.key(e, 'u', ui.CTRL)
+    ed.event(e, ui.Commit(":8192:", 6))
+    if !equal(ed.suggestion(e, 0), "entry8191") || ed.suggestion(e, 1) != null { return 6 }
+    ed.event(e, ui.Click(120, 595))
+    if e.prompt != 0 || d.row != 8191 || doc.column(d) != 6 { return 7 }
+    0
+}
+
 fn references(e: *ed.Editor, root: *u8) -> i64 {
     let w = &e.buffers
     let lib = w.active
@@ -311,7 +439,7 @@ fn references(e: *ed.Editor, root: *u8) -> i64 {
     doc.insert(&caller.d, code, length(code))
     ed.select_buffer(e, lib)
     ed.key(e, ui.F12, ui.SHIFT)
-    if !settle(e) || e.prompt != ed.REFERENCES || w.active != lib || d.point != 8 || d.mark != 10 { return 2 }
+    if !settle(e) || e.prompt != ed.LOCATIONS || w.active != lib || d.point != 8 || d.mark != 10 { return 2 }
     let pid = e.language.child.pid
     let r = e.language.last
     if pid <= 0 || !r.ok || r.error[0] != 0 || r.offered != 4 || r.locations != 4 ||
@@ -320,7 +448,7 @@ fn references(e: *ed.Editor, root: *u8) -> i64 {
     ed.key(e, ui.UP, 0)
     let filter = "/한 #%.jhp:3:"
     ed.event(e, ui.Commit(filter, length(filter)))
-    if e.menu != 0 || lsp.reference_count(&e.language, filter) != 2 || ed.suggestion(e, 2) != null { return 4 }
+    if e.menu != 0 || lsp.location_count(&e.language, filter) != 2 || ed.suggestion(e, 2) != null { return 4 }
     ed.key(e, ui.UP, 0)
     ed.key(e, 13, 0)
     let point = length("import \"math.jhp\" as m\r\nimport \"math.jhp\" { add as sum }\r\nprintln(\"🌱\", sum(1, m.")
@@ -332,14 +460,14 @@ fn references(e: *ed.Editor, root: *u8) -> i64 {
     let name = ed.suggestion(e, 0)
     if name == null || !equal(name, "find-references") { return 7 }
     ed.key(e, 13, 0)
-    if !settle(e) || e.prompt != ed.REFERENCES { return 8 }
+    if !settle(e) || e.prompt != ed.LOCATIONS { return 8 }
     ed.key(e, 27, 0)
     ed.key(e, ui.RIGHT, ui.ALT)
     if w.active != caller || caller.d.point != point || !matches(&caller.d, code) || !matches(d, source) ||
         os_file_info(path, false).status != -2 || os_file_info(lib.file.path, false).status != -2 { return 9 }
     ed.key(e, ui.LEFT, ui.ALT)
     ed.key(e, ui.F12, ui.SHIFT)
-    if !settle(e) || e.prompt != ed.REFERENCES { return 10 }
+    if !settle(e) || e.prompt != ed.LOCATIONS { return 10 }
     doc.replace(&caller.d, 0, 0, "//\n", 3)
     ed.key(e, 13, 0)
     if w.active != lib || e.prompt != 0 || e.notice == null || !has_prefix(e.notice, "References changed") { return 11 }
@@ -365,7 +493,7 @@ fn single_reference(e: *ed.Editor, root: *u8) -> i64 {
     if !settle(e) || e.prompt != 0 || d.point != 0 || e.notice != null { return 2 }
     doc.move(d, 4, false)
     ed.key(e, ui.F12, ui.SHIFT)
-    if !settle(e) || e.prompt != ed.REFERENCES || d.point != 4 ||
+    if !settle(e) || e.prompt != ed.LOCATIONS || d.point != 4 ||
         e.language.last.offered != 1 || !has_suffix(ed.suggestion(e, 0), "score.jhp:2:17") { return 3 }
     ed.event(e, ui.Click(110, 595))
     if e.prompt != 0 || d.point != length("let 별점 = 42\r\nprintln(\"🌱\", ") || !matches(d, code) { return 4 }
@@ -386,12 +514,12 @@ fn large_references(e: *ed.Editor, root: *u8) -> i64 {
     if !streamed {
         // One large response from an older server can exceed std.json's
         // node budget. Do not display a partial or misleading empty list.
-        if r.reference_error == null || !has_prefix(r.reference_error, "Invalid or oversized") ||
+        if r.location_error == null || !has_prefix(r.location_error, "Invalid or oversized") ||
             r.offered != 0 || e.prompt != 0 || e.language.child.pid > 0 { return 2 }
         ed.key(e, ui.F1, 0)
         if !settle(e) || !e.language.last.ok || e.notice == null || !equal(e.notice, "let n: i64") { return 3 }
     } else {
-        if e.prompt != ed.REFERENCES || r.offered != 128 || r.locations != 15000 { return 4 }
+        if e.prompt != ed.LOCATIONS || r.offered != 128 || r.locations != 15000 { return 4 }
         ed.key(e, 27, 0)
     }
     doc.move(d, d.size - 3, false)
@@ -403,7 +531,7 @@ fn large_references(e: *ed.Editor, root: *u8) -> i64 {
         doc.replace(d, 0, d.size, source.data, source.len)
         doc.move(d, 4, false)
         ed.key(e, ui.F12, ui.SHIFT)
-        if !settle(e) || e.prompt != ed.REFERENCES || e.language.last.locations != 32768 ||
+        if !settle(e) || e.prompt != ed.LOCATIONS || e.language.last.locations != 32768 ||
             e.language.last.offered != 128 || !has_suffix(ed.suggestion(e, 127), "/large.jhp:129:9") { return 8 }
         ed.key(e, 27, 0)
     }
@@ -439,7 +567,7 @@ fn reference_progress(e: *ed.Editor, root: *u8) -> i64 {
         if i == 0 { pid = e.language.child.pid }
         if pid <= 0 || e.language.child.pid != pid || !r.ok || r.error[0] != 0 || d.row != i { return 4 }
         if i == 0 {
-            if e.prompt != ed.REFERENCES || r.locations != 2 || r.offered != 2 ||
+            if e.prompt != ed.LOCATIONS || r.locations != 2 || r.offered != 2 ||
                 !equal(ed.suggestion(e, 0), "/first.jhp:1:5") || !equal(ed.suggestion(e, 1), "/second.jhp:4:9") { return 5 }
         } else if i == 1 {
             // A late chunk from request zero arrived before this empty one.
@@ -447,12 +575,12 @@ fn reference_progress(e: *ed.Editor, root: *u8) -> i64 {
                 !equal(e.notice, "No references in checked files") { return 6 }
         } else if i == 4 {
             // A short trailing path cannot bypass the aggregate byte cap.
-            if e.prompt != ed.REFERENCES || r.locations != 13 || r.offered != 9 { return 7 }
+            if e.prompt != ed.LOCATIONS || r.locations != 13 || r.offered != 9 { return 7 }
         } else if i == 6 {
-            if e.prompt != ed.REFERENCES || r.locations != 1 || !equal(ed.suggestion(e, 0), "/second.jhp:4:9") { return 8 }
+            if e.prompt != ed.LOCATIONS || r.locations != 1 || !equal(ed.suggestion(e, 0), "/second.jhp:4:9") { return 8 }
         } else if i == 8 {
             // Exercise the streamed maximum even with a non-streaming compiler.
-            if e.prompt != ed.REFERENCES || r.locations != 32768 || r.offered != 128 ||
+            if e.prompt != ed.LOCATIONS || r.locations != 32768 || r.offered != 128 ||
                 !equal(ed.suggestion(e, 127), "/first.jhp:1:5") { return 10 }
         } else {
             let problem = if i == 3 { "Server could not list references" } else { "Invalid references reply" }
@@ -460,6 +588,12 @@ fn reference_progress(e: *ed.Editor, root: *u8) -> i64 {
                 !has_prefix(e.notice, problem) { return 9 }
         }
         ed.key(e, 27, 0)
+        if i == 0 {
+            // This server only supports references and closes on unknown queries.
+            ed.run(e, "goto-symbol")
+            if !settle(e) || e.prompt != 0 || e.notice == null ||
+                !equal(e.notice, "This server does not support document symbols") { return 11 }
+        }
     }
     0
 }
@@ -472,7 +606,7 @@ fn reference_limit(e: *ed.Editor, root: *u8) -> i64 {
     doc.insert(d, source.data, source.len)
     doc.move(d, 4, false)
     ed.key(e, ui.F12, ui.SHIFT)
-    if !settle(e) || e.prompt != ed.REFERENCES { return 1 }
+    if !settle(e) || e.prompt != ed.LOCATIONS { return 1 }
     let r = e.language.last
     if r.offered != 128 || r.locations != 140 || ed.suggestion(e, 128) != null { return 2 }
     ed.key(e, ui.END, 0)
@@ -487,7 +621,7 @@ fn reference_limit(e: *ed.Editor, root: *u8) -> i64 {
     if e.menu != 7 { return 9 }
     ed.event(e, ui.Commit(":141:", 5))
     ed.key(e, 13, 0)
-    if e.menu != 0 || e.prompt != ed.REFERENCES || ed.suggestion(e, 0) != null || d.point != 4 { return 6 }
+    if e.menu != 0 || e.prompt != ed.LOCATIONS || ed.suggestion(e, 0) != null || d.point != 4 { return 6 }
     ed.key(e, 'u', ui.CTRL)
     if e.input.len != 0 || ed.suggestion(e, 0) == null { return 7 }
     ed.event(e, ui.Commit(":129:", 5))
@@ -917,6 +1051,9 @@ fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
     ed.key(e, ui.F12, ui.SHIFT)
     if e.notice == null || !equal(e.notice, "Language server disabled in safe mode") ||
         e.language.enabled || e.language.busy { return 7 }
+    ed.key(e, 'o', ui.CTRL | ui.SHIFT)
+    if e.notice == null || !equal(e.notice, "Language server disabled in safe mode") ||
+        e.language.enabled || e.language.busy { return 8 }
     e.safe = false
     let runtime = e.language.runtime
     e.language.runtime = "/no-such-jem-runtime"
@@ -953,6 +1090,21 @@ pub fn test_definitions(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", def
 
 // Visit a value's inferred type across unsaved imports or keep F12 working on older servers.
 pub fn test_type_definition(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", type_definition) }
+
+// Filter a checked unsaved outline by name, kind and position, then revisit a Unicode symbol.
+pub fn test_symbols(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", symbols) }
+
+// Dismiss a stale outline on edit, Escape, close and reopen. Ignore script locals.
+pub fn test_symbol_changes(ctx: *Context) -> i64 { exercise(ctx, "/changed.jhp", symbol_changes) }
+
+// Reject wrong files, ranges, names, kinds and oversized lists without losing the session.
+pub fn test_symbol_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/symbol_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/한 #%.jhp", symbol_replies)
+}
+
+// Filter and click the final declaration at the server's 8,192-symbol limit.
+pub fn test_large_symbols(ctx: *Context) -> i64 { exercise(ctx, "/large.jhp", large_symbols) }
 
 // Find aliased uses across unsaved imports, filter and revisit, then invalidate on edit or close.
 pub fn test_references(ctx: *Context) -> i64 { exercise(ctx, "/math.jhp", references) }

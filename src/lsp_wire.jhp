@@ -57,9 +57,12 @@ fn read(c: *Client) -> *json.Value {
         if n <= 0 { return null }
         let data = mem.alloc(a, n)
         if !transfer(c, data, n, false) { return null }
+        c.job.frame_bytes = n
         let msg = json.parse(a, data, n)
-        if msg == null && c.next.action.kind == REFERENCES {
-            c.next.reference_error = "Invalid or oversized references reply. Press F1 to reconnect."
+        let kind = c.next.action.kind
+        if msg == null && is_list(kind) {
+            c.next.location_error = if kind == SYMBOLS { "Invalid or oversized symbols reply. Press F1 to reconnect." }
+                else { "Invalid or oversized references reply. Press F1 to reconnect." }
         }
         return msg
     }
@@ -144,6 +147,7 @@ fn initialize(c: *Client) -> bool {
     c.can_fix = json.enabled(caps, "codeActionProvider")
     c.can_type_definition = provider(caps, "typeDefinitionProvider")
     c.can_references = provider(caps, "referencesProvider")
+    c.can_symbols = provider(caps, "documentSymbolProvider")
     let ready = begin(c, "initialized", false)
     mem.append_string(ready, "{}")
     send(c, ready)
@@ -168,11 +172,15 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
     let method = if kind == DEFINITION { "textDocument/definition" }
     else if kind == TYPE_DEFINITION { "textDocument/typeDefinition" }
     else if kind == REFERENCES { "textDocument/references" }
+    else if kind == SYMBOLS { "textDocument/documentSymbol" }
     else if kind == SIGNATURE { "textDocument/signatureHelp" }
     else if kind == COMPLETE { "textDocument/completion" } else { "textDocument/hover" }
     let b = document(c, method, uri, true)
-    mem.append_string(b, `},"position":`)
-    position(b, row, col)
+    mem.push(b, 125)
+    if kind != SYMBOLS {
+        mem.append_string(b, `,"position":`)
+        position(b, row, col)
+    }
     if kind == REFERENCES {
         mem.append_string(b, `,"context":{"includeDeclaration":false},"partialResultToken":`)
         mem.append_int(b, c.sequence)
@@ -183,9 +191,17 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
     // A refused query (for example, too many references) leaves the
     // synchronized files and the stdio session usable for the next request.
     let result = json.field(reply, "result")
+    if kind == SYMBOLS {
+        if json.field(reply, "error") != null {
+            discard_locations(c.next, "Server could not list symbols. Press Ctrl+Shift+O to retry.")
+        } else if !symbols(c, result) {
+            discard_locations(c.next, "Invalid symbols reply. Press Ctrl+Shift+O to retry.")
+        }
+        return true
+    }
     if kind == REFERENCES {
         if json.field(reply, "error") != null {
-            discard_references(c.next, "Server could not list references. Try fewer open files.")
+            discard_locations(c.next, "Server could not list references. Try fewer open files.")
         } else { references(c, result, false) }
         return true
     }
@@ -193,12 +209,12 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
     answer(c, result)
 }
 
-// A position query normally drains the active file's diagnostics. A fix
+// A document query normally drains the active file's diagnostics. A fix
 // needs them first. Skip queries the server did not advertise.
-fn queries_position(r: *Result) -> bool {
+fn queries_document(r: *Result) -> bool {
     let kind = r.action.kind
     kind != FIX && (kind != TYPE_DEFINITION || r.can_type_definition) &&
-        (kind != REFERENCES || r.can_references)
+        (kind != REFERENCES || r.can_references) && (kind != SYMBOLS || r.can_symbols)
 }
 
 fn changed(c: *Client, i: i64) -> bool {
@@ -220,7 +236,7 @@ fn changed(c: *Client, i: i64) -> bool {
     }
     if !send(c, b) { return false }
     // Drain the response before writing another large snapshot.
-    if c.job.active == i && queries_position(c.next) { return true }
+    if c.job.active == i && queries_document(c.next) { return true }
     query(c, file.uri, SYNC, 0, 0)
 }
 
@@ -242,11 +258,11 @@ fn quick_fix(c: *Client, file: *Revision) -> bool {
     true
 }
 
-fn discard_references(r: *Result, reason: *u8) {
+fn discard_locations(r: *Result, reason: *u8) {
     for i in 0..r.offered { r.choices[i] = zeroed(Choice) }
     r.offered = 0
     r.locations = 0
-    r.reference_error = reason
+    r.location_error = reason
 }
 
 // A streamed response ends with null. Older servers return a single
@@ -254,12 +270,19 @@ fn discard_references(r: *Result, reason: *u8) {
 // an incomplete list or mixing partial and repeated final results.
 fn references(c: *Client, value: *json.Value, partial: bool) {
     let r = c.next
-    if r.reference_error != null { return }
+    if r.location_error != null { return }
     if !partial && value != null && value.kind == json.NIL { return }
     if value == null || value.kind != json.ARRAY ||
         (!partial && r.locations != 0 && value.first != null) || !locations(c, value) {
-        discard_references(r, "Invalid references reply. Press Shift+F12 to retry.")
+        discard_locations(r, "Invalid references reply. Press Shift+F12 to retry.")
     }
+}
+
+fn append_position(b: *mem.Buffer, line: i64, column: i64) {
+    mem.push(b, ':')
+    mem.append_int(b, line + 1)
+    mem.push(b, ':')
+    mem.append_int(b, column + 1)
 }
 
 // The wire arena is reset after every frame. Copy only the prefix that
@@ -271,10 +294,7 @@ fn keep_location(c: *Client, name: *u8, line: i64, col: i64) {
     if !keep { return }
     let label = mem.buffer(c.job.wire)
     mem.append_string(label, if r.action.kind == REFERENCES { name } else { path.base(name) })
-    mem.push(label, ':')
-    mem.append_int(label, line + 1)
-    mem.push(label, ':')
-    mem.append_int(label, col + 1)
+    append_position(label, line, col)
     let n = length(name)
     c.job.location_bytes += label.len + n + 2
     if c.job.location_bytes > MAX_CHOICES_BYTES { return }
@@ -397,6 +417,7 @@ fn synchronize(c: *Client) -> bool {
     // The UI reads this snapshot, even while a new worker starts a server.
     r.can_type_definition = c.can_type_definition
     r.can_references = c.can_references
+    r.can_symbols = c.can_symbols
     let cwd = path.cwd(job.arena)
     if cwd == null { return false }
     for i in 0..r.count {
@@ -422,7 +443,7 @@ fn synchronize(c: *Client) -> bool {
     let file = &r.files[job.active]
     if r.action.kind == FIX {
         if !quick_fix(c, file) { return false }
-    } else if queries_position(r) && !query(c, file.uri, r.action.kind, job.row, job.col) { return false }
+    } else if queries_document(r) && !query(c, file.uri, r.action.kind, job.row, job.col) { return false }
     let err = &file.issue
     r.error = err.text
     r.row = err.row

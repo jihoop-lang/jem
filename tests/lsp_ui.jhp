@@ -188,14 +188,50 @@ pub fn test_type_definition(ctx: *Context) {
     finish(w)
 }
 
-fn reference_rows(img: str, filtered: bool) -> bool {
-    // The command palette briefly shows the same rows. Wait for the references caret.
+fn location_rows(img: str, filtered: bool) -> bool {
+    // The command palette briefly shows the same rows. Wait for the list caret.
     let mint: str = "\xc0\xe1\x73\xff"
     let selected: str = "\x78\x4f\x34\xff"
     let row: str = "\x2b\x1e\x18\xff"
     let x = if filtered { 163 } else { 136 }
     if pixel(img, x, 640) != mint || pixel(img, 15, 595) != selected { return false }
     if filtered { pixel(img, 15, 565) != row } else { pixel(img, 15, 535) == row }
+}
+
+// Open the source outline, filter by line and return to the original text.
+pub fn test_symbols(ctx: *Context) {
+    let code = replace(ctx.mem, read(ctx, "examples/outline.jhp"), "\n", "\r\n")
+    let d = desktop(ctx, 980, 660)
+    let file = "한 글 #%.jhp"
+    write(ctx, file, code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let mint: str = "\xc0\xe1\x73\xff"
+    way.key(w, "Ctrl+Shift+o")
+    way.wait_pixels(w, fn img => location_rows(img, false))
+    screenshot(d, "lsp-symbols")
+    way.type_text(w, ":3:")
+    way.wait_pixels(w, fn img => location_rows(img, true))
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => pixel(img, 110, 120) == mint)
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => pixel(img, 80, 70) == mint)
+    way.key(w, "Alt+x")
+    way.type_text(w, "goto-symbol")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => location_rows(img, false))
+    way.key(w, "Escape")
+    way.wait_pixels(w, fn img => pixel(img, 80, 70) == mint)
+    way.key(w, "Alt+Right")
+    way.wait_pixels(w, fn img => pixel(img, 110, 120) == mint)
+    way.key(w, "Shift+End")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "거리제곱(p: Point) -> i64 { p.x * p.x + p.y * p.y }")
+    expect_equal(read(ctx, file), code)
+    way.request_close(w)
+    finish(w)
 }
 
 // Browse and filter references to a function, then return from its caller.
@@ -216,16 +252,16 @@ pub fn test_references(ctx: *Context) {
     way.key_down(w, "Shift")
     definition(w)
     way.key_up(w, "Shift")
-    way.wait_pixels(w, fn img => reference_rows(img, false))
+    way.wait_pixels(w, fn img => location_rows(img, false))
     screenshot(d, "lsp-references")
     way.key(w, "Escape")
     way.wait_pixels(w, fn img => pixel(img, 150, 70) == mint)
     way.key(w, "Alt+x")
     way.type_text(w, "find-references")
     way.key(w, "Return")
-    way.wait_pixels(w, fn img => reference_rows(img, false))
+    way.wait_pixels(w, fn img => location_rows(img, false))
     way.type_text(w, ":3:")
-    way.wait_pixels(w, fn img => reference_rows(img, true))
+    way.wait_pixels(w, fn img => location_rows(img, true))
     way.key(w, "Return")
     way.wait_pixels(w, fn img => pixel(img, 160, 120) == mint)
     way.key(w, "Alt+Left")

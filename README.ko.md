@@ -231,7 +231,8 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
 | F12, Ctrl+F12 | [심벌 정의로 이동, 타입 정의로 이동](#jihoop-언어-서버) |
 | Shift+F12 | [검사한 파일에서 참조 찾기](#jihoop-언어-서버) |
-| Alt+Left, Alt+Right | [정의와 참조 이동 기록에서 뒤로 가기, 앞으로 가기](#jihoop-언어-서버) |
+| Ctrl+Shift+O | [현재 파일의 심벌로 이동](#jihoop-언어-서버) |
+| Alt+Left, Alt+Right | [코드 이동 기록에서 뒤로 가기, 앞으로 가기](#jihoop-언어-서버) |
 | F1, Ctrl+Space | [이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
 | Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
@@ -396,6 +397,19 @@ Page Up과 Page Down, Home과 End로 고른 다음 Enter를 누르거나 원하�
 추론된 시그니처가 여러 개라면 같은 단축키를 다시 눌러 차례로 확인하세요.
 Escape를 누르거나 커서를 옮기면 안내가 사라집니다.
 
+[outline.jhp](examples/outline.jhp)를 열고 **Ctrl+Shift+O**(`goto-symbol`)를
+누르세요. **Symbols** 목록에는 저장하지 않은 변경 사항까지 반영해 서버가
+검사한 현재 파일의 선언이 소스 순서대로 나타납니다. 이름(`거리`)이나
+종류(`function`), 위치(3번째 줄은 `:3:`)로 목록을 좁힐 수 있습니다.
+Enter를 누르거나 행을 클릭하면 해당 이름으로 이동합니다. **Alt+Left**로
+돌아오세요. 필터와 페이지 이동, 취소 방법은 **References**와 같습니다.
+
+필드와 열거형 멤버, 지역 변수는 목록에 없습니다. 스크립트에서 선언한
+지역 변수도 빠집니다.
+Jihoop 0.20.1 이상은 한 파일에서 심벌을 최대 8,192개까지 보내며 응답 크기는
+약 8 MiB까지입니다. 받은 행 전체에서 검색할 수 있습니다. **Server limit**이
+표시되면 서버가 보내지 못한 선언이 더 있을 수 있습니다.
+
 [points.jhp](examples/points.jhp)를 열고 `println(point.x)`의 `point`에
 커서를 놓으세요. **F12**를 누르면 `let point`로 이동합니다. 같은 위치에서
 **Ctrl+F12**(`goto-type-definition`)를 누르면 `struct Point`로 이동합니다.
@@ -413,7 +427,7 @@ UTF-8 바이트 기준 열 번호가 표시됩니다. 파일 이름을 입력해
 ↑와 ↓로 후보를 고른 뒤 Enter를 누르세요. 원하는 행을 클릭해도 됩니다.
 Escape를 누르면 이동을 취소합니다.
 
-Jem은 같은 파일 안에서 이동하거나 **Go to**와 **References**에서 고른 경우를
+Jem은 같은 파일 안에서 이동하거나 **Go to**, **References**, **Symbols**에서 고른 경우를
 포함해 최근 64번의 이동을 기억합니다. 뒤로 간 다음 다른 위치로 이동하면
 앞으로 가기 기록이 새 경로로 바뀝니다. 커서를 옮기거나 탭을 바꾸거나
 조회를 취소하면 기록은 그대로 남습니다. 닫은 버퍼는 같은 경로를 다시
@@ -529,8 +543,10 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 저장하지 않은 파일의 참조, 필터, 결과 제한과 오류 복구를 검사합니다.
 `jihoop test lsp/reference_progress`는 로컬 테스트 서버로 나누어 받은 응답과
 그사이에 도착한 진단, 오류 처리를 검사합니다.
+`jihoop test lsp/symbols lsp/symbol_changes lsp/symbol_replies lsp/large_symbols`로
+심벌 목록과 버퍼 변경, 잘못된 응답, 서버의 심벌 개수 제한을 확인합니다.
 jway와 Vulkan이 있다면 `jihoop test lsp_ui`로 비공개 화면에서 밑줄,
-F12, Ctrl+F12, Shift+F12 이동, 뒤로 가기와 앞으로 가기, 정의 선택 목록,
+F12, Ctrl+F12, Shift+F12, Ctrl+Shift+O 이동, 뒤로 가기와 앞으로 가기, 정의 선택 목록,
 매개변수 안내, 자동 완성과 두 가지 빠른 수정 미리 보기를 확인할 수 있습니다.
 
 `jihoop test input/version compile/linux`는 창을 열지 않고 버전을 확인하고

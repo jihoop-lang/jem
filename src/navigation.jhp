@@ -14,24 +14,44 @@ fn remember_jump(h: *Navigation, source: doc.Bookmark, target: *doc.Doc) {
     h.count = h.index
 }
 
-fn expired_references(e: *Editor) {
+fn show_locations(e: *Editor, action: i64) {
+    let r = e.language.last
+    if action == lsp.SYMBOLS && !r.can_symbols {
+        e.notice = "This server does not support document symbols"
+    } else if action == lsp.REFERENCES && !r.can_references {
+        e.notice = "This server does not support finding references"
+    } else if action == lsp.TYPE_DEFINITION && !r.can_type_definition {
+        e.notice = "This server does not support type definitions. Use F12 for the symbol."
+    } else if r.location_error != null { e.notice = r.location_error }
+    else if r.offered == 0 {
+        e.notice = if action == lsp.SYMBOLS { "No symbols in this file" }
+            else if action == lsp.REFERENCES { "No references in checked files" }
+            else if action == lsp.TYPE_DEFINITION { "No type definition at cursor" }
+            else { "No definition at cursor" }
+    } else if action == lsp.SYMBOLS || action == lsp.REFERENCES { prompt(e, LOCATIONS) }
+    else if r.offered == 1 { follow_location(e, "", 0) }
+    else { prompt(e, DEFINITIONS) }
+}
+
+fn expired_locations(e: *Editor) {
     prompt(e, 0)
-    e.notice = "References changed. Press Shift+F12 to retry."
+    e.notice = if symbol_picker(e) { "Symbols changed. Press Ctrl+Shift+O to retry." }
+        else { "References changed. Press Shift+F12 to retry." }
 }
 
 fn follow_location(e: *Editor, filter: *u8, index: i64) {
     if e.pending.len != 0 { return }
     let w = &e.buffers
-    let refs = e.prompt == REFERENCES
-    let valid = lsp.locations_current(&e.language, w, refs)
-    if refs && !valid { expired_references(e); return }
+    let list = e.prompt == LOCATIONS
+    let valid = lsp.locations_current(&e.language, w, list)
+    if list && !valid { expired_locations(e); return }
     let item = if valid { lsp.choice(&e.language, filter, index) } else { null }
-    if refs && item == null { return }
+    if list && item == null { return }
     prompt(e, 0)
     if item == null || item.target == null { e.notice = "No matching definition"; return }
     let target = item.target
     let count = w.count
-    let b = open_buffer(e, target.path)
+    let b = if symbol_picker(e) { w.active } else { open_buffer(e, target.path) }
     if b == null { return }
     // Validate a newly opened target before leaving the source. A missing
     // file may still be valid if it was already open as an unsaved draft.
@@ -39,7 +59,8 @@ fn follow_location(e: *Editor, filter: *u8, index: i64) {
     if !ws.editable(b) || (w.count != count && !b.file.exists) ||
         !lsp.jump(&b.d, target.line, target.column) {
         if w.count != count { ws.remove(w, b) }
-        e.notice = if refs { "Reference location has changed" } else { "Definition location has changed" }
+        e.notice = if symbol_picker(e) { "Symbol location has changed" }
+            else if list { "Reference location has changed" } else { "Definition location has changed" }
         return
     }
     if source.id == b.d.id && source.point == b.d.point {
@@ -50,7 +71,7 @@ fn follow_location(e: *Editor, filter: *u8, index: i64) {
     b.follow = true
 }
 
-fn reference_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
+fn location_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
     if mods == ui.CTRL && c == 'u' {
         e.input.len = 0
         e.paste_id = 0
@@ -58,7 +79,7 @@ fn reference_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
         return true
     }
     if code != ui.HOME && code != ui.END && code != ui.PAGE_UP && code != ui.PAGE_DOWN { return false }
-    let count = lsp.reference_count(&e.language, mem.as_c_string(e.input))
+    let count = lsp.location_count(&e.language, mem.as_c_string(e.input))
     if count == 0 { return true }
     if code == ui.HOME { e.menu = 0 }
     else if code == ui.END { e.menu = count - 1 }

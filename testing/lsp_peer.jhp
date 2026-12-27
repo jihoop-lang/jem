@@ -1,0 +1,66 @@
+// Local stdio peers send controlled replies to a real Jem client.
+import "../src/stream.jhp" as stream
+import std.arena as mem
+import std.bytes { equal, equal_bytes }
+import std.io { exit, write_all }
+import std.json
+import std.string { to_c }
+import std.text { join }
+import libjihoop.linux { os_read }
+
+fn receive(a: *mem.Arena) -> *json.Value {
+    var p = zeroed(stream.Parser)
+    while p.used < p.header.len {
+        if os_read(0, &p.header[p.used], 1) != 1 { return null }
+        p.used += 1
+        if p.used < 4 || !equal_bytes(&p.header[p.used - 4], "\r\n\r\n", 4) { continue }
+        let size = stream.content_size(&p, 16384)
+        if size <= 0 { return null }
+        let data = mem.alloc(a, size)
+        var pos = 0
+        while pos < size {
+            let n = os_read(0, data + pos, size - pos)
+            if n <= 0 { return null }
+            pos += n
+        }
+        return json.parse(a, data, size)
+    }
+    null
+}
+
+pub fn send(a: *mem.Arena, body: str) {
+    let frame = format(a, f"Content-Length: {body.len}\r\n\r\n{body}")
+    if !write_all(1, to_c(a, frame), frame.len) { exit(1) }
+}
+
+pub fn reply(a: *mem.Arena, id: i64, result: str) {
+    send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id), `,"result":`, result, "}"], ""))
+}
+
+pub fn diagnostics(a: *mem.Arena, params: *json.Value) {
+    let uri = json.field(json.field(params, "textDocument"), "uri")
+    send(a, join(a, [`{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":`,
+                json.encode_string(a, str(json.text(uri))), `,"version":1,"diagnostics":[]}}`], ""))
+}
+
+pub fn serve(caps: str, query: *u8, respond: fn(*mem.Arena, i64, *json.Value, i64) -> bool) -> i64 {
+    let a = mem.arena()
+    var step = 0
+    while true {
+        mem.reset_arena(a)
+        let request = receive(a)
+        let method = json.get(request, "method")
+        if method == null || equal(method, "exit") { break }
+        let id = json.integer(json.field(request, "id"))
+        if equal(method, "initialize") {
+            reply(a, id, caps)
+        } else if equal(method, query) {
+            if !respond(a, id, json.field(request, "params"), step) { break }
+            step += 1
+        } else if id != json.INVALID {
+            if !equal(method, "shutdown") { return 1 }
+            reply(a, id, "null")
+        }
+    }
+    0
+}

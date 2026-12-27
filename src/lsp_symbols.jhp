@@ -1,0 +1,95 @@
+// Jihoop returns flat SymbolInformation unless a client requests a tree.
+// Its location is the declaration's name, not the entire declaration.
+// The flat form fits the JSON reader even at the server's item limit.
+const MAX_SYMBOLS = 8192
+const MAX_SYMBOL_RESPONSE = 8388608
+
+fn symbol_kind(kind: i64) -> *u8 {
+    let names: [26]*u8 = ["file", "module", "namespace", "package", "class", "method",
+        "property", "field", "constructor", "enum", "interface", "function",
+        "variable", "constant", "string", "number", "boolean", "array",
+        "object", "key", "null", "member", "struct", "event", "operator", "parameter"]
+    if kind < 1 || kind > names.len { null } else { names[kind - 1] }
+}
+
+fn earlier(a: Choice, b: Choice) -> bool {
+    if a.target.line != b.target.line { a.target.line < b.target.line }
+    else { a.target.column < b.target.column }
+}
+
+// Walk the snapshot once in source order. Reject overlapping names and
+// stale byte columns before the UI can offer any part of the outline.
+fn checked_names(text: *u8, choices: []Choice) -> bool {
+    var pos = 0
+    var line = 0
+    var col = 0
+    for item in choices {
+        let target = item.target
+        while line < target.line || col < target.column {
+            if text[pos] == 0 { return false }
+            if text[pos] == 10 {
+                if line == target.line { return false }
+                line += 1
+                col = 0
+            } else { col += 1 }
+            pos += 1
+        }
+        if col != target.column || !has_prefix(text + pos, item.label) { return false }
+        let n = length(item.label)
+        pos += n
+        col += n
+    }
+    true
+}
+
+fn symbols(c: *Client, result: *json.Value) -> bool {
+    if result == null { return false }
+    if result.kind == json.NIL { return true }
+    if result.kind != json.ARRAY { return false }
+    let r = c.next
+    let file = &r.files[c.job.active]
+    var item = result.first
+    var count = 0
+    while item != null {
+        if count == MAX_SYMBOLS { return false }
+        count += 1
+        item = item.next
+    }
+    r.choices = slice_from(mem.alloc_array(Choice, r.storage, count), count)
+    let detail = mem.buffer(c.job.wire)
+    var bytes = 0
+    item = result.first
+    while item != null {
+        let name = json.get(item, "name")
+        let kind = symbol_kind(json.integer(json.field(item, "kind")))
+        let location = json.field(item, "location")
+        let uri = json.get(location, "uri")
+        if name == null || name[0] == 0 || kind == null || uri == null || !equal(file.uri, uri) { return false }
+        let n = length(name)
+        bytes += n
+        if bytes > doc.LIMIT { return false }
+        for i in 0..n { if name[i] <= 32 || name[i] == 127 { return false } }
+        let range = json.field(location, "range")
+        let start = json.field(range, "start")
+        let end = json.field(range, "end")
+        let line = coordinate(start, "line")
+        let column = coordinate(start, "character")
+        if line < 0 || column < 0 || line != coordinate(end, "line") ||
+            column + n != coordinate(end, "character") { return false }
+        let target = mem.alloc_one(Location, r.storage)
+        *target = Location { path: file.name, line, column }
+        detail.len = 0
+        mem.append_string(detail, kind)
+        mem.append_string(detail, "  ")
+        append_position(detail, line, column)
+        r.choices[r.offered] = Choice { label: mem.substring(r.storage, name, n),
+            detail: mem.substring(r.storage, detail.data, detail.len), target }
+        r.offered += 1
+        item = item.next
+    }
+    // Jihoop stops at either limit without a separate truncation flag.
+    r.symbol_limit = count == MAX_SYMBOLS || c.job.frame_bytes >= MAX_SYMBOL_RESPONSE
+    r.locations = count
+    sort.by(r.choices, earlier)
+    checked_names(c.job.symbol_text, r.choices)
+}

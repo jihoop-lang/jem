@@ -1,0 +1,38 @@
+// Reply out of source order and break one invariant at a time.
+import "lsp_peer.jhp" { diagnostics, reply, send, serve }
+import std.arena as mem
+import std.json
+import std.text { join, repeat, replace }
+
+fn symbols(a: *mem.Arena, id: i64, params: *json.Value, step: i64) -> bool {
+    if json.field(params, "position") != null { return false }
+    if step == 0 { diagnostics(a, params) }
+    let uri = json.get(json.field(params, "textDocument"), "uri")
+    let first = join(a, [`{"name":"한","kind":12,"location":{"uri":`, json.encode_string(a, str(uri)),
+            `,"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":6}}}}`], "")
+    let second = replace(a, replace(a, first, "한", "two"), `"line":0`, `"line":1`)
+    var tail = first
+    if step == 1 { tail = replace(a, first, json.encode_string(a, str(uri)), `"file:///other.jhp"`) }
+    else if step == 2 { tail = replace(a, first, `"character":6`, `"character":5`) }
+    else if step == 3 { tail = replace(a, first, "한", "bad") }
+    else if step == 4 { tail = replace(a, first, `"kind":12`, `"kind":0`) }
+    else if step == 5 {
+        tail = replace(a, replace(a, first, `"character":3`, `"character":4`), `"character":6`, `"character":7`)
+    } else if step == 6 {
+        tail = join(a, [repeat(a, join(a, [first, ","], ""), 8191), first], "")
+    } else if step == 7 {
+        send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id),
+                    `,"error":{"code":-32803,"message":"Server cancelled"}}`], ""))
+        return true
+    } else if step == 8 {
+        reply(a, id, "null")
+        return true
+    }
+    reply(a, id, join(a, ["[", second, ",", tail, "]"], ""))
+    true
+}
+
+fn main() -> i64 {
+    serve(`{"capabilities":{"positionEncoding":"utf-8","documentSymbolProvider":{}}}`,
+        "textDocument/documentSymbol", symbols)
+}

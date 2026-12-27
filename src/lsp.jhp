@@ -17,6 +17,7 @@ pub import "quickfix.jhp" { Fix }
 import std.json
 import std.utf8
 import std.path
+import std.sort
 import std.string { from_c }
 import std.text { contains }
 
@@ -24,6 +25,7 @@ pub const SYNC = 83 // S
 pub const DEFINITION = 68 // D
 pub const TYPE_DEFINITION = 84 // T
 pub const REFERENCES = 82 // R
+pub const SYMBOLS = 79 // O
 pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
@@ -36,11 +38,12 @@ struct Revision {
 }
 
 // The worker borrows only immutable snapshots and a separate scratch
-// arena for framing. Unchanged document text stays in the language server.
+// arena for framing. An outline also checks the name spans against a
+// private snapshot of the active document, even when it hasn't changed.
 struct Change { text: *u8, saved: bool }
 struct Job {
-    arena: *mem.Arena, wire: *mem.Arena
-    active: i64, row: i64, col: i64, location_bytes: i64, files: [128]Change
+    arena: *mem.Arena, wire: *mem.Arena, frame_bytes: i64
+    active: i64, row: i64, col: i64, symbol_text: *u8, location_bytes: i64, files: [128]Change
 }
 struct Action {
     kind: i64, serial: i64, visits: i64, id: i64, version: i64, point: i64, mark: i64
@@ -48,16 +51,18 @@ struct Action {
 
 pub struct Location { path: *u8, line: i64, column: i64 }
 pub struct Choice { label: *u8, detail: *u8, target: *Location }
+struct Filter { input: *mem.Buffer, rows: [var]i64, count: i64 }
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
-    ok: bool, can_type_definition: bool, can_references: bool
+    ok: bool, can_type_definition: bool, can_references: bool, can_symbols: bool
     error: *u8, row: i64, start: i64, end: i64, hover: *u8
-    choices: [128]Choice, offered: i64, locations: i64, reference_error: *u8, fix: Fix
+    choices: [var]Choice, offered: i64, locations: i64, location_error: *u8, fix: Fix
+    filter: Filter, symbol_limit: bool
 }
 
 pub struct Client {
     enabled: bool, runtime: *u8, entries: **u8, sequence: i64
-    can_fix: bool, can_type_definition: bool, can_references: bool
+    can_fix: bool, can_type_definition: bool, can_references: bool, can_symbols: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -143,6 +148,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     let r = mem.alloc_one(Result, a)
     r.storage = a
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
+    if r.action.kind != SYMBOLS { r.choices = slice_from(mem.alloc_array(Choice, a, 128), 128) }
     c.pending.kind = 0
     let storage = mem.arena()
     let job = mem.alloc_one(Job, storage)
@@ -172,11 +178,16 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         let change = &job.files[r.count]
         let old = previous(c.last, file.id, file.name)
         if old != null && c.last.ok { file.generation = old.generation }
-        if file.generation == 0 || old.version != file.version {
-            file.generation += 1
-            change.text = mem.alloc(storage, b.d.size + 1)
-            doc.copy(&b.d, 0, b.d.size, change.text)
-        } else {
+        let updated = file.generation == 0 || old.version != file.version
+        let outline = r.action.kind == SYMBOLS && b == w.active
+        if updated || outline {
+            let text = mem.alloc(storage, b.d.size + 1)
+            doc.copy(&b.d, 0, b.d.size, text)
+            if updated { change.text = text }
+            if outline { job.symbol_text = text }
+        }
+        if updated { file.generation += 1 }
+        else {
             file.issue = old.issue
             if old.issue.text != null { file.issue.text = mem.substring(a, old.issue.text, length(old.issue.text)) }
             change.saved = old.saved != file.saved
@@ -235,6 +246,7 @@ fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
 }
 
 include "lsp_wire.jhp"
+include "lsp_symbols.jhp"
 
 fn worker(c: *Client) {
     let job = c.job
@@ -248,7 +260,7 @@ fn worker(c: *Client) {
         let ok = (c.child.pid > 0 || (start(c, job.arena) && initialize(c))) && synchronize(c)
         mem.release(job.wire)
         if !ok {
-            if c.next.action.kind == REFERENCES { discard_references(c.next, c.next.reference_error) }
+            if is_list(c.next.action.kind) { discard_locations(c.next, c.next.location_error) }
             stop(c, false)
         }
         c.next.ok = ok
@@ -308,37 +320,52 @@ pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
     -1
 }
 
-pub fn choice(c: *Client, prefix: *u8, index: i64) -> *Choice {
-    if c.last == null { return null }
-    if prefix[0] == 0 {
-        return if index >= 0 && index < c.last.offered { &c.last.choices[index] } else { null }
+// The UI can ask for a count and several rows on every frame. Scan a
+// large outline just once per filter change. Never keep rows past r.
+fn filtered(r: *Result, text: *u8) -> *Filter {
+    let f = &r.filter
+    if f.input == null {
+        f.input = mem.buffer(r.storage)
+        f.rows = slice_from(mem.alloc_array(i64, r.storage, r.offered), r.offered)
+    } else if equal(mem.as_c_string(f.input), text) { return f }
+    f.input.len = 0
+    mem.append_string(f.input, text)
+    f.count = 0
+    let query = str(from_c(text))
+    for i in 0..r.offered {
+        let item = &r.choices[i]
+        if contains(str(from_c(item.label)), query) ||
+            (r.action.kind == SYMBOLS && contains(str(from_c(item.detail)), query)) {
+            f.rows[f.count] = i
+            f.count += 1
+        }
     }
-    let refs = c.last.action.kind == REFERENCES
-    let filter = str(from_c(prefix))
-    var i = 0
+    f
+}
+
+pub fn choice(c: *Client, prefix: *u8, index: i64) -> *Choice {
+    let r = c.last
+    if r == null || index < 0 || index >= r.offered { return null }
+    if prefix[0] == 0 { return &r.choices[index] }
+    if is_list(r.action.kind) {
+        let f = filtered(r, prefix)
+        return if index < f.count { &r.choices[f.rows[index]] } else { null }
+    }
     var n = 0
-    while i < c.last.offered {
-        let item = &c.last.choices[i]
-        let matches = if refs { contains(str(from_c(item.label)), filter) } else { has_prefix(item.label, prefix) }
-        if matches {
+    for i in 0..r.offered {
+        let item = &r.choices[i]
+        if has_prefix(item.label, prefix) {
             if n == index { return item }
             n += 1
         }
-        i += 1
     }
     null
 }
 
-pub fn reference_count(c: *Client, text: *u8) -> i64 {
+pub fn location_count(c: *Client, text: *u8) -> i64 {
     let r = c.last
-    if r == null || r.action.kind != REFERENCES { return 0 }
-    if text[0] == 0 { return r.offered }
-    let filter = str(from_c(text))
-    var count = 0
-    for i in 0..r.offered {
-        if contains(str(from_c(r.choices[i].label)), filter) { count += 1 }
-    }
-    count
+    if r == null || !is_list(r.action.kind) { return 0 }
+    if text[0] == 0 { r.offered } else { filtered(r, text).count }
 }
 
 // Borrow only for the current frame. A new report releases these strings.
@@ -350,13 +377,15 @@ pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
     &r.choices[c.signature_index]
 }
 
+fn is_list(kind: i64) -> bool { kind == REFERENCES || kind == SYMBOLS }
+
 pub fn is_location(kind: i64) -> bool {
-    kind == DEFINITION || kind == TYPE_DEFINITION || kind == REFERENCES
+    kind == DEFINITION || kind == TYPE_DEFINITION || is_list(kind)
 }
 
-pub fn locations_current(c: *Client, w: *ws.Workspace, references: bool) -> bool {
+pub fn locations_current(c: *Client, w: *ws.Workspace, list: bool) -> bool {
     let r = report(c, w)
-    r != null && r.ok && is_location(r.action.kind) && (r.action.kind == REFERENCES) == references &&
+    r != null && r.ok && is_location(r.action.kind) && is_list(r.action.kind) == list &&
         same_cursor(c, w, &r.action)
 }
 
