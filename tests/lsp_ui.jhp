@@ -188,6 +188,16 @@ pub fn test_type_definition(ctx: *Context) {
     finish(w)
 }
 
+fn reference_rows(img: str, filtered: bool) -> bool {
+    // The command palette briefly shows the same rows. Wait for the references caret.
+    let mint: str = "\xc0\xe1\x73\xff"
+    let selected: str = "\x78\x4f\x34\xff"
+    let row: str = "\x2b\x1e\x18\xff"
+    let x = if filtered { 163 } else { 136 }
+    if pixel(img, x, 640) != mint || pixel(img, 15, 595) != selected { return false }
+    if filtered { pixel(img, 15, 565) != row } else { pixel(img, 15, 535) == row }
+}
+
 // Browse and filter references to a function, then return from its caller.
 pub fn test_references(ctx: *Context) {
     let d = desktop(ctx, 980, 660)
@@ -201,23 +211,21 @@ pub fn test_references(ctx: *Context) {
     let w = way.window(d, "Jem", app)
     ready(w)
     let mint: str = "\xc0\xe1\x73\xff"
-    let selected: str = "\x78\x4f\x34\xff"
-    let row: str = "\x2b\x1e\x18\xff"
     way.motion(w, 151, 70)
     way.click(w)
     way.key_down(w, "Shift")
     definition(w)
     way.key_up(w, "Shift")
-    way.wait_pixels(w, fn img => pixel(img, 15, 595) == selected && pixel(img, 15, 535) == row)
+    way.wait_pixels(w, fn img => reference_rows(img, false))
     screenshot(d, "lsp-references")
     way.key(w, "Escape")
     way.wait_pixels(w, fn img => pixel(img, 150, 70) == mint)
     way.key(w, "Alt+x")
     way.type_text(w, "find-references")
     way.key(w, "Return")
-    way.wait_pixels(w, fn img => pixel(img, 15, 595) == selected && pixel(img, 15, 535) == row)
+    way.wait_pixels(w, fn img => reference_rows(img, false))
     way.type_text(w, ":3:")
-    way.wait_pixels(w, fn img => pixel(img, 15, 595) == selected && pixel(img, 15, 565) != row)
+    way.wait_pixels(w, fn img => reference_rows(img, true))
     way.key(w, "Return")
     way.wait_pixels(w, fn img => pixel(img, 160, 120) == mint)
     way.key(w, "Alt+Left")

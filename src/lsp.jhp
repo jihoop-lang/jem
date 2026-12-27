@@ -40,7 +40,7 @@ struct Revision {
 struct Change { text: *u8, saved: bool }
 struct Job {
     arena: *mem.Arena, wire: *mem.Arena
-    active: i64, row: i64, col: i64, files: [128]Change
+    active: i64, row: i64, col: i64, location_bytes: i64, files: [128]Change
 }
 struct Action {
     kind: i64, serial: i64, visits: i64, id: i64, version: i64, point: i64, mark: i64
@@ -247,7 +247,10 @@ fn worker(c: *Client) {
         job.wire = mem.arena()
         let ok = (c.child.pid > 0 || (start(c, job.arena) && initialize(c))) && synchronize(c)
         mem.release(job.wire)
-        if !ok { stop(c, false) }
+        if !ok {
+            if c.next.action.kind == REFERENCES { discard_references(c.next, c.next.reference_error) }
+            stop(c, false)
+        }
         c.next.ok = ok
     }
     mem.release(job.arena)

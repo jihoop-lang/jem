@@ -2,6 +2,7 @@
 // Only bounded strings and the first diagnostic per revision cross to the UI.
 const MAX_FRAME = 33554432
 const MAX_CHOICES_BYTES = 60000
+const MAX_REFERENCES = 32768
 
 fn begin(c: *Client, method: *u8, request: bool) -> *mem.Buffer {
     let a = c.job.wire
@@ -109,15 +110,21 @@ fn diagnostics(r: *Result, params: *json.Value) -> bool {
     true
 }
 
-fn call(c: *Client, b: *mem.Buffer) -> *json.Value {
+fn call(c: *Client, b: *mem.Buffer, partial: bool) -> *json.Value {
     if !send(c, b) { return null }
     while true {
         let msg = read(c)
         if msg == null { return null }
         if json.integer(json.field(msg, "id")) == c.sequence { return msg }
         let method = json.get(msg, "method")
-        if method != null && equal(method, "textDocument/publishDiagnostics") &&
-            !diagnostics(c.next, json.field(msg, "params")) { return null }
+        if method == null { continue }
+        let params = json.field(msg, "params")
+        if equal(method, "textDocument/publishDiagnostics") {
+            if !diagnostics(c.next, params) { return null }
+        } else if partial && equal(method, "$/progress") &&
+            json.integer(json.field(params, "token")) == c.sequence {
+            references(c, json.field(params, "value"), true)
+        }
     }
     null
 }
@@ -131,7 +138,7 @@ fn initialize(c: *Client) -> bool {
     c.sequence = 0
     let init = begin(c, "initialize", true)
     mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]}}}`)
-    let caps = json.field(json.field(call(c, init), "result"), "capabilities")
+    let caps = json.field(json.field(call(c, init, false), "result"), "capabilities")
     let encoding = json.get(caps, "positionEncoding")
     if encoding == null || !equal(encoding, "utf-8") { return false }
     c.can_fix = json.enabled(caps, "codeActionProvider")
@@ -166,18 +173,24 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
     let b = document(c, method, uri, true)
     mem.append_string(b, `},"position":`)
     position(b, row, col)
-    if kind == REFERENCES { mem.append_string(b, `,"context":{"includeDeclaration":false}`) }
+    if kind == REFERENCES {
+        mem.append_string(b, `,"context":{"includeDeclaration":false},"partialResultToken":`)
+        mem.append_int(b, c.sequence)
+    }
     mem.push(b, 125)
-    let reply = call(c, b)
+    let reply = call(c, b, kind == REFERENCES)
+    if reply == null { return false }
     // A refused query (for example, too many references) leaves the
     // synchronized files and the stdio session usable for the next request.
-    if kind == REFERENCES && json.field(reply, "error") != null {
-        c.next.reference_error = "Server could not list references. Try fewer open files."
+    let result = json.field(reply, "result")
+    if kind == REFERENCES {
+        if json.field(reply, "error") != null {
+            discard_references(c.next, "Server could not list references. Try fewer open files.")
+        } else { references(c, result, false) }
         return true
     }
-    let result = json.field(reply, "result")
     if kind == SYNC { return result != null }
-    answer(c.next, result)
+    answer(c, result)
 }
 
 // A position query normally drains the active file's diagnostics. A fix
@@ -222,50 +235,82 @@ fn quick_fix(c: *Client, file: *Revision) -> bool {
     mem.append_string(b, `,"end":`)
     position(b, err.last, err.end)
     mem.append_string(b, `},"context":{"diagnostics":[],"only":["quickfix"]}}`)
-    let actions = json.field(call(c, b), "result")
+    let actions = json.field(call(c, b, false), "result")
     if actions == null { return false }
     let fix = fixes.replacement(c.next.storage, file.uri, actions)
     if fix != null { c.next.fix = *fix }
     true
 }
 
-// Keep the server's order and retain paths past the frame reset. Only
-// count the remainder if a references list exceeds the picker's limits.
-fn locations(r: *Result, result: *json.Value) -> bool {
+fn discard_references(r: *Result, reason: *u8) {
+    for i in 0..r.offered { r.choices[i] = zeroed(Choice) }
+    r.offered = 0
+    r.locations = 0
+    r.reference_error = reason
+}
+
+// A streamed response ends with null. Older servers return a single
+// array instead. Drain a failed request to its reply without publishing
+// an incomplete list or mixing partial and repeated final results.
+fn references(c: *Client, value: *json.Value, partial: bool) {
+    let r = c.next
+    if r.reference_error != null { return }
+    if !partial && value != null && value.kind == json.NIL { return }
+    if value == null || value.kind != json.ARRAY ||
+        (!partial && r.locations != 0 && value.first != null) || !locations(c, value) {
+        discard_references(r, "Invalid references reply. Press Shift+F12 to retry.")
+    }
+}
+
+// The wire arena is reset after every frame. Copy only the prefix that
+// fits the entire request's budget. A later short path cannot skip ahead.
+fn keep_location(c: *Client, name: *u8, line: i64, col: i64) {
+    let r = c.next
+    let keep = r.locations == r.offered && r.offered < r.choices.len
+    r.locations += 1
+    if !keep { return }
+    let label = mem.buffer(c.job.wire)
+    mem.append_string(label, if r.action.kind == REFERENCES { name } else { path.base(name) })
+    mem.push(label, ':')
+    mem.append_int(label, line + 1)
+    mem.push(label, ':')
+    mem.append_int(label, col + 1)
+    let n = length(name)
+    c.job.location_bytes += label.len + n + 2
+    if c.job.location_bytes > MAX_CHOICES_BYTES { return }
+    let target = mem.alloc_one(Location, r.storage)
+    let detail = mem.substring(r.storage, name, n)
+    *target = Location { path: detail, line, column: col }
+    r.choices[r.offered] = Choice { label: mem.substring(r.storage, label.data, label.len), detail, target }
+    r.offered += 1
+}
+
+fn locations(c: *Client, result: *json.Value) -> bool {
+    let r = c.next
+    let wire = c.job.wire
     let list = result.kind == json.ARRAY
-    let refs = r.action.kind == REFERENCES
-    if refs && !list { return false }
     var item = if list { result.first } else { result }
-    var total = 0
-    while item != null && r.offered < r.choices.len {
+    while item != null {
+        if r.locations >= MAX_REFERENCES { return false }
         let uri = json.get(item, "uri")
         // A byte in a local path expands to at most one %xx escape.
         if uri == null || length(uri) > 3 * 4096 + length("file://localhost") { return false }
-        let first = json.field(json.field(item, "range"), "start")
+        let range = json.field(item, "range")
+        let first = json.field(range, "start")
         let line = coordinate(first, "line")
         let col = coordinate(first, "character")
-        let name = path.file_path(r.storage, uri)
+        let last = json.field(range, "end")
+        let end_line = coordinate(last, "line")
+        let end_col = coordinate(last, "character")
+        if end_line < line || end_line > doc.LIMIT || end_col < 0 || end_col > doc.LIMIT ||
+            (end_line == line && end_col < col) { return false }
+        let name = path.file_path(wire, uri)
         if name == null || length(name) >= 4096 || line < 0 || line > doc.LIMIT || col < 0 || col > doc.LIMIT {
             return false
         }
-        let label = mem.buffer(r.storage)
-        mem.append_string(label, if refs { name } else { path.base(name) })
-        mem.push(label, ':')
-        mem.append_int(label, line + 1)
-        mem.push(label, ':')
-        mem.append_int(label, col + 1)
-        total += label.len + length(name) + 2
-        if total > MAX_CHOICES_BYTES { break }
-        let target = mem.alloc_one(Location, r.storage)
-        *target = Location { path: name, line, column: col }
-        r.choices[r.offered] = Choice { label: mem.as_c_string(label), detail: name, target }
-        r.offered += 1
+        keep_location(c, name, line, col)
         if !list { break }
         item = item.next
-    }
-    r.locations = r.offered
-    if refs {
-        while item != null { r.locations += 1; item = item.next }
     }
     true
 }
@@ -318,11 +363,12 @@ fn signatures(r: *Result, result: *json.Value) -> bool {
     true
 }
 
-fn answer(r: *Result, result: *json.Value) -> bool {
+fn answer(c: *Client, result: *json.Value) -> bool {
+    let r = c.next
     if result == null { return false }
     if result.kind == json.NIL { return true }
     let kind = r.action.kind
-    if is_location(kind) { return locations(r, result) }
+    if is_location(kind) { return locations(c, result) }
     if kind == SIGNATURE { return signatures(r, result) }
     if kind == HOVER {
         r.hover = clean(r.storage, json.field(json.field(result, "contents"), "value"), 500)

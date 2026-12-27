@@ -373,10 +373,15 @@ list. The filter is case-sensitive. **Ctrl+U** clears it. Use ↑ and ↓,
 Page Up and Page Down, or Home and End. Press Enter or click a row
 to visit it. Escape cancels without moving.
 
-Jem keeps the first 128 locations or 60,000 bytes of paths and labels,
+With a server that sends partial results, Jem can count up to 32,768
+references across batches. It waits for the final reply before showing
+the list. If a request fails, Jem discards the incomplete results.
+Jihoop 0.20.1 sends one reply. If it is too large to read, press **F1**
+to reconnect.
+
+The list keeps the first 128 locations or 60,000 bytes of paths and labels,
 whichever limit comes first. The footer shows when the list is cut short.
-Filtering searches the retained rows. If an older server sends a reply
-too large to read, press **F1** to reconnect.
+Filtering searches the retained rows.
 
 Place the cursor just before the `4` in `square(4)`. **Ctrl+Shift+Space**
 (`show-signature`) highlights `x: i64` in the footer next to the signature.
@@ -513,6 +518,8 @@ on older servers. Run `jihoop test lsp/navigation lsp/closed_locations lsp/navig
 for Back and Forward across edits and closed buffers.
 Use `jihoop test lsp/references lsp/single_reference lsp/reference_limit lsp/large_references`
 for unsaved callers, filtering, result limits and recovery.
+`jihoop test lsp/reference_progress` checks partial replies, interleaved
+diagnostics and errors against a local test server.
 With jway and Vulkan, `jihoop test lsp_ui` checks the underline, F12,
 Ctrl+F12, Shift+F12, Back and Forward, the definition picker,
 parameter hints, completion and both quick fix previews in a private display.

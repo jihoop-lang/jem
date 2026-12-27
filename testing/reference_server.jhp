@@ -1,0 +1,119 @@
+// A local stdio peer for progress sequences the real server never sends.
+// The requested line selects the response, independent of request IDs.
+import "../src/stream.jhp" as stream
+import std.arena as mem
+import std.bytes { equal, equal_bytes }
+import std.io { exit, write_all }
+import std.json
+import std.string { to_c }
+import std.text { join, repeat }
+import libjihoop.linux { os_read }
+
+const FIRST: str = `[{"uri":"file:///first.jhp","range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}}}]`
+const SECOND: str = `[{"uri":"file:///second.jhp","range":{"start":{"line":3,"character":8},"end":{"line":3,"character":9}}}]`
+
+fn receive(a: *mem.Arena) -> *json.Value {
+    var p = zeroed(stream.Parser)
+    while p.used < p.header.len {
+        if os_read(0, &p.header[p.used], 1) != 1 { return null }
+        p.used += 1
+        if p.used < 4 || !equal_bytes(&p.header[p.used - 4], "\r\n\r\n", 4) { continue }
+        let size = stream.content_size(&p, 16384)
+        if size <= 0 { return null }
+        let data = mem.alloc(a, size)
+        var pos = 0
+        while pos < size {
+            let n = os_read(0, data + pos, size - pos)
+            if n <= 0 { return null }
+            pos += n
+        }
+        return json.parse(a, data, size)
+    }
+    null
+}
+
+fn send(a: *mem.Arena, body: str) {
+    let frame = format(a, f"Content-Length: {body.len}\r\n\r\n{body}")
+    if !write_all(1, to_c(a, frame), frame.len) { exit(1) }
+}
+
+fn progress(a: *mem.Arena, id: i64, value: str) {
+    send(a, join(a, [`{"jsonrpc":"2.0","method":"$/progress","params":{"token":`,
+                format(a, id), `,"value":`, value, "}}"], ""))
+}
+
+fn reply(a: *mem.Arena, id: i64, result: str) {
+    send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id), `,"result":`, result, "}"], ""))
+}
+
+fn references(a: *mem.Arena, id: i64, params: *json.Value) -> bool {
+    if json.integer(json.field(params, "partialResultToken")) != id { return false }
+    let line = json.integer(json.field(json.field(params, "position"), "line"))
+    if line == 0 {
+        progress(a, id, FIRST)
+        let uri = json.field(json.field(params, "textDocument"), "uri")
+        send(a, join(a, [`{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":`,
+                    json.encode_string(a, str(json.text(uri))), `,"version":1,"diagnostics":[]}}`], ""))
+        progress(a, id, SECOND)
+        reply(a, id, "null")
+        progress(a, id, FIRST)
+        return true
+    }
+    if line == 1 {
+        progress(a, id, "[]")
+    } else if line == 2 {
+        progress(a, id, FIRST)
+        progress(a, id, "{}")
+        progress(a, id, SECOND)
+    } else if line == 3 {
+        progress(a, id, FIRST)
+        send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id),
+                    `,"error":{"code":-32803,"message":"Too many locations"}}`], ""))
+        return true
+    } else if line == 4 {
+        let item = join(a, [`{"uri":"file:///`, repeat(a, "x", 3000),
+                `","range":{"start":{"line":0,"character":1},"end":{"line":0,"character":2}}}`], "")
+        let batch = join(a, ["[", repeat(a, join(a, [item, ","], ""), 5), item, "]"], "")
+        progress(a, id, batch)
+        progress(a, id, batch)
+        progress(a, id, FIRST)
+    } else if line == 5 {
+        progress(a, id, FIRST)
+        progress(a, id, `[{"uri":"file:///bad.jhp","range":{"start":{"line":0,"character":1}}}]`)
+    } else if line == 6 {
+        progress(a, id - 1, "{}")
+        reply(a, id, SECOND)
+        return true
+    } else if line == 7 {
+        progress(a, id, FIRST)
+        reply(a, id, SECOND)
+        return true
+    } else if line == 8 || line == 9 {
+        let item = FIRST[1..FIRST.len - 1]
+        let batch = join(a, ["[", repeat(a, join(a, [item, ","], ""), 1023), item, "]"], "")
+        for i in 0..32 { progress(a, id, batch) }
+        if line == 9 { progress(a, id, SECOND) }
+    } else {
+        progress(a, id, FIRST)
+        return false
+    }
+    reply(a, id, "null")
+    true
+}
+
+fn main() -> i64 {
+    let a = mem.arena()
+    while true {
+        mem.reset_arena(a)
+        let request = receive(a)
+        let method = json.get(request, "method")
+        if method == null || equal(method, "exit") { break }
+        let id = json.integer(json.field(request, "id"))
+        if equal(method, "initialize") {
+            reply(a, id, `{"capabilities":{"positionEncoding":"utf-8","referencesProvider":true}}`)
+        } else if equal(method, "textDocument/references") {
+            if !references(a, id, json.field(request, "params")) { break }
+        } else if id != json.INVALID { reply(a, id, "null") }
+    }
+    0
+}

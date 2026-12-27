@@ -4,7 +4,7 @@ import "../src/buffer.jhp" as doc
 import "../src/workspace.jhp" as ws
 import "../src/lsp.jhp" as lsp
 import std.arena as mem
-import std.task { Context, environment }
+import std.task { Context, environment, jihoop }
 import std.string { to_c }
 import std.bytes *
 import libjihoop.linux *
@@ -382,7 +382,8 @@ fn large_references(e: *ed.Editor, root: *u8) -> i64 {
     ed.key(e, ui.F12, ui.SHIFT)
     if !settle(e) || e.language.last == null { return 1 }
     let r = e.language.last
-    if !r.ok {
+    let streamed = r.ok
+    if !streamed {
         // One large response from an older server can exceed std.json's
         // node budget. Do not display a partial or misleading empty list.
         if r.reference_error == null || !has_prefix(r.reference_error, "Invalid or oversized") ||
@@ -396,9 +397,18 @@ fn large_references(e: *ed.Editor, root: *u8) -> i64 {
     doc.move(d, d.size - 3, false)
     ed.key(e, ui.F12, 0)
     if !settle(e) || d.point != 4 || d.row != 0 { return 5 }
-    // A server-side refusal is an ordinary reply. Keep this session.
     let pid = e.language.child.pid
-    for i in 15000..32769 { mem.append_string(source, "println(n)\n") }
+    for i in 15000..32768 { mem.append_string(source, "println(n)\n") }
+    if streamed {
+        doc.replace(d, 0, d.size, source.data, source.len)
+        doc.move(d, 4, false)
+        ed.key(e, ui.F12, ui.SHIFT)
+        if !settle(e) || e.prompt != ed.REFERENCES || e.language.last.locations != 32768 ||
+            e.language.last.offered != 128 || !has_suffix(ed.suggestion(e, 127), "/large.jhp:129:9") { return 8 }
+        ed.key(e, 27, 0)
+    }
+    // A server-side refusal is an ordinary reply. Keep this session.
+    mem.append_string(source, "println(n)\n")
     doc.replace(d, 0, d.size, source.data, source.len)
     doc.move(d, 4, false)
     ed.key(e, ui.F12, ui.SHIFT)
@@ -407,6 +417,50 @@ fn large_references(e: *ed.Editor, root: *u8) -> i64 {
     doc.move(d, d.size - 3, false)
     ed.key(e, ui.F12, 0)
     if !settle(e) || d.point != 4 || e.language.child.pid != pid { return 7 }
+    0
+}
+
+fn reference_progress(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "let n = 1\nn\nn\nn\nn\nn\nn\nn\nn\nn\nn"
+    doc.insert(d, code, length(code))
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for i in 0..11 {
+        if !lsp.jump(d, i, 0) { return 1 }
+        ed.key(e, ui.F12, ui.SHIFT)
+        if !settle(e) || e.language.last == null { return 2 }
+        let r = e.language.last
+        if i == 10 {
+            // EOF before the terminal response must discard all progress.
+            if r.ok || r.offered != 0 || r.locations != 0 || e.prompt != 0 { return 3 }
+            break
+        }
+        if i == 0 { pid = e.language.child.pid }
+        if pid <= 0 || e.language.child.pid != pid || !r.ok || r.error[0] != 0 || d.row != i { return 4 }
+        if i == 0 {
+            if e.prompt != ed.REFERENCES || r.locations != 2 || r.offered != 2 ||
+                !equal(ed.suggestion(e, 0), "/first.jhp:1:5") || !equal(ed.suggestion(e, 1), "/second.jhp:4:9") { return 5 }
+        } else if i == 1 {
+            // A late chunk from request zero arrived before this empty one.
+            if e.prompt != 0 || r.locations != 0 || e.notice == null ||
+                !equal(e.notice, "No references in checked files") { return 6 }
+        } else if i == 4 {
+            // A short trailing path cannot bypass the aggregate byte cap.
+            if e.prompt != ed.REFERENCES || r.locations != 13 || r.offered != 9 { return 7 }
+        } else if i == 6 {
+            if e.prompt != ed.REFERENCES || r.locations != 1 || !equal(ed.suggestion(e, 0), "/second.jhp:4:9") { return 8 }
+        } else if i == 8 {
+            // Exercise the streamed maximum even with a non-streaming compiler.
+            if e.prompt != ed.REFERENCES || r.locations != 32768 || r.offered != 128 ||
+                !equal(ed.suggestion(e, 127), "/first.jhp:1:5") { return 10 }
+        } else {
+            let problem = if i == 3 { "Server could not list references" } else { "Invalid references reply" }
+            if e.prompt != 0 || r.locations != 0 || r.offered != 0 || e.notice == null ||
+                !has_prefix(e.notice, problem) { return 9 }
+        }
+        ed.key(e, 27, 0)
+    }
     0
 }
 
@@ -909,8 +963,14 @@ pub fn test_single_reference(ctx: *Context) -> i64 { exercise(ctx, "/score.jhp",
 // Count the full reply and page through a bounded, filterable set of references.
 pub fn test_reference_limit(ctx: *Context) -> i64 { exercise(ctx, "/calls.jhp", reference_limit) }
 
-// Keep F12 usable after a reply with more values than a single JSON frame can hold.
+// Count up to 32,768 streamed uses or recover from an oversized reply on an older server.
 pub fn test_large_references(ctx: *Context) -> i64 { exercise(ctx, "/large.jhp", large_references) }
+
+// Correlate chunks and diagnostics, reject partial failures and bound the combined labels.
+pub fn test_reference_progress(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/reference_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/progress.jhp", reference_progress)
+}
 
 // Return to a selection, branch only on a real jump and follow edits within a file.
 pub fn test_navigation(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", navigation) }
