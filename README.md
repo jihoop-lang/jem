@@ -321,6 +321,12 @@ jem/out/jem --lsp jem/examples/square.jhp
 Put the cursor on `square`. Press **F1** (`show-hover`) to read its signature
 or **F12** (`goto-definition`) to visit its declaration in
 [math.jhp](examples/math.jhp). **Ctrl+Tab** cycles back to the caller.
+
+On the `x` in `Point { x }`, **F12** offers both the local variable and the
+field declaration. The **Go to** list shows each file, line and UTF-8 byte
+column, starting at 1. Filter by filename or use ↑ and ↓, then press Enter.
+You can also click a row or press Escape to stay where you are.
+
 Type `pri` on a new line and press **Ctrl+Space** (`complete-symbol`).
 Filter by typing or use the arrow keys. Press Enter to accept or Escape to
 cancel. **Ctrl+Z** undoes the completion. Alt+X also lists these commands.
@@ -405,8 +411,9 @@ and checks for both Linux targets with `jihoop ci`. Select display groups separa
 
 Run `jihoop test lsp extensions/quickfix` for cross-module navigation,
 stale replies, completion and safe quick fixes. With jway and Vulkan,
-`jihoop test lsp_ui/edit lsp_ui/fix lsp_ui/import` checks the underline,
-F12, completion and both quick fix previews in a private display.
+`jihoop test lsp_ui/edit lsp_ui/definitions lsp_ui/fix lsp_ui/import` checks
+the underline, F12 and its picker, completion and both quick fix previews
+in a private display.
 
 `jihoop test input/version compile/linux` checks the version without opening
 a window and verifies the CPU and code segment for both Linux builds.

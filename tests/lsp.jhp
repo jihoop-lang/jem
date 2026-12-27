@@ -99,6 +99,52 @@ fn matches(d: *doc.Doc, text: *u8) -> bool {
     true
 }
 
+fn definitions(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let lib = mem.join(w.arena, root, "/pixel.jhp")
+    if !ed.visit(e, lib) { return 1 }
+    let pixel = w.active
+    let record = "pub struct Pixel { 색: i64 }"
+    let code = "import \"pixel.jhp\" { Pixel }\nlet 색 = 42\nlet p = Pixel { 색 }\nprintln(p.색)"
+    doc.insert(&pixel.d, record, length(record))
+    ed.select_buffer(e, src)
+    let d = &src.d
+    doc.insert(d, code, length(code))
+    if !lsp.jump(d, 2, 16) { return 2 }
+    let point = d.point
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || !e.language.last.ok || e.prompt != ed.DEFINITIONS || w.active != src || d.point != point { return 3 }
+    let pid = e.language.child.pid
+    if pid <= 0 || !equal(ed.suggestion(e, 0), "한 #%.jhp:2:5") ||
+        !equal(ed.suggestion(e, 1), "pixel.jhp:1:20") || ed.suggestion(e, 2) != null { return 4 }
+    ed.key(e, ui.UP, 0)
+    ed.key(e, 27, 0)
+    if e.prompt != 0 || d.point != point || w.active != src { return 5 }
+    ed.key(e, ui.F12, 0)
+    if !settle(e) { return 6 }
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || w.active != src || d.row != 1 || doc.column(d) != 4 { return 7 }
+    // An open dependency can change while the picker is visible.
+    doc.move(d, point, false)
+    ed.key(e, ui.F12, 0)
+    if !settle(e) { return 8 }
+    ed.key(e, ui.UP, 0)
+    doc.insert(&pixel.d, "\n", 1)
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || w.active != src || d.point != point { return 9 }
+    doc.undo(&pixel.d)
+    ed.key(e, ui.F12, 0)
+    if !settle(e) { return 10 }
+    ed.key(e, 'p', 0)
+    if !equal(ed.suggestion(e, 0), "pixel.jhp:1:20") || ed.suggestion(e, 1) != null { return 11 }
+    ed.event(e, ui.Click(110, 595))
+    if e.prompt != 0 || w.active != pixel || pixel.d.point != 19 || w.count != 2 { return 12 }
+    if !settle(e) || e.language.child.pid != pid || !matches(d, code) || !matches(&pixel.d, record) ||
+        os_file_info(lib, false).status != -2 || os_file_info(src.file.path, false).status != -2 { return 13 }
+    0
+}
+
 fn fix(e: *ed.Editor, root: *u8) -> i64 {
     let w = &e.buffers
     ed.key(e, '.', ui.CTRL)
@@ -336,6 +382,9 @@ fn exercise(ctx: *Context, input: *u8, run: fn(*ed.Editor, *u8) -> i64) -> i64 {
 
 // Follow an unsaved native function and refresh import errors across edits and close.
 pub fn test_bridge(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", bridge) }
+
+// Choose either definition of a shorthand field across two unsaved files.
+pub fn test_definitions(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", definitions) }
 
 // Pick and undo a completion next to Unicode text and respect grapheme boundaries.
 pub fn test_complete(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", complete) }

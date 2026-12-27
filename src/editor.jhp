@@ -35,6 +35,7 @@ pub const GIT = 7
 pub const MESSAGE = 8
 pub const COMPLETE = 9
 pub const FIX = 10
+pub const DEFINITIONS = 11
 pub const DIVIDER = 32
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -302,9 +303,13 @@ fn paste(e: *Editor) {
     else { e.notice = "Clipboard unavailable" }
 }
 
+pub fn lists_choices(mode: i64) -> bool {
+    mode == COMMAND || mode == BUFFERS || mode == COMPLETE || mode == DEFINITIONS
+}
+
 pub fn suggestion(e: *Editor, index: i64) -> *u8 {
     let prefix = mem.as_c_string(e.input)
-    if e.prompt == COMPLETE {
+    if e.prompt == COMPLETE || e.prompt == DEFINITIONS {
         let item = lsp.choice(&e.language, prefix, index)
         return if item == null { null } else { item.label }
     }
@@ -405,11 +410,22 @@ fn apply_fix(e: *Editor) {
     else { e.notice = "Cannot apply quick fix" }
 }
 
+fn follow_definition(e: *Editor, prefix: *u8, index: i64) {
+    let target = lsp.definition(&e.language, &e.buffers, prefix, index)
+    prompt(e, 0)
+    if target == null { e.notice = "No matching definition"; return }
+    if !visit(e, target.path) { return }
+    let b = e.buffers.active
+    if ws.editable(b) && lsp.jump(&b.d, target.line, target.column) { b.follow = true }
+    else { e.notice = "Definition location has changed" }
+}
+
 fn accept(e: *Editor) {
     let mode = e.prompt
     let text = mem.as_c_string(e.input)
     let n = e.input.len
     if mode == MESSAGE { accept_message(e, text, n); return }
+    if mode == DEFINITIONS { follow_definition(e, text, e.menu); return }
     if mode == COMPLETE {
         let name = suggestion(e, e.menu)
         let ok = name != null && lsp.complete(&e.language, &e.buffers, name)
@@ -471,7 +487,7 @@ fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
         return
     }
     if mods == ui.CTRL && c == 'v' { paste(e); return }
-    if e.prompt == COMMAND || e.prompt == BUFFERS || e.prompt == COMPLETE {
+    if lists_choices(e.prompt) {
         if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
         if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
         if code == 9 {
@@ -616,7 +632,7 @@ fn click(e: *Editor, x: i64, y: i64) {
     if e.prompt == GIT { git_click(e, x, y); return }
     if e.prompt != 0 {
         let row = (e.window.height - 43 - y) / 30
-        if (e.prompt == COMMAND || e.prompt == BUFFERS || e.prompt == COMPLETE) && y < e.window.height - 42 &&
+        if lists_choices(e.prompt) && y < e.window.height - 42 &&
            row >= 0 && row < 5 && e.window.height - 32 - (row+1)*30 > TOP &&
            suggestion(e, e.menu + row) != null {
             e.menu += row
@@ -764,12 +780,9 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
         let r = c.last
         if e.prompt == 0 && e.confirm == 0 {
             if action == lsp.DEFINITION {
-                if r.path == null { e.notice = "No definition at cursor" }
-                else if visit(e, r.path) {
-                    let b = e.buffers.active
-                    if ws.editable(b) && lsp.jump(&b.d, r.line, r.column) { b.follow = true }
-                    else { e.notice = "Definition location has changed" }
-                }
+                if r.offered == 0 { e.notice = "No definition at cursor" }
+                else if r.offered == 1 { follow_definition(e, "", 0) }
+                else { prompt(e, DEFINITIONS) }
             } else if action == lsp.HOVER {
                 if r.hover == null || length(r.hover) > 2048 { e.notice = "No information at cursor" }
                 else {

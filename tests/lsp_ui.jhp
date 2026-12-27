@@ -10,6 +10,12 @@ fn pixel(img: str, x: i64, y: i64) -> str {
     img[start..start + 4]
 }
 
+fn definition(w: *way.Window) {
+    // Linux KEY_F12.
+    way.raw_key(w, 88, true)
+    way.raw_key(w, 88, false)
+}
+
 fn preview(img: str, adding: bool) -> bool {
     let row: str = if adding { "\x35\x24\x1a\xff" } else { "\x30\x25\x34\xff" }
     pixel(img, 6, 570) == row && pixel(img, 6, 600) == "\x32\x35\x19\xff"
@@ -78,9 +84,8 @@ pub fn test_edit(ctx: *Context) {
     way.key(w, "e")
     way.wait_pixels(w, fn img => pixel(img, 166, 106) != red)
     expect_equal(read(ctx, file), source)
-    // Linux KEY_F12. A fresh native tab opens at column seven.
-    way.raw_key(w, 88, true)
-    way.raw_key(w, 88, false)
+    // A fresh native tab opens at column seven.
+    definition(w)
     way.wait_pixels(w, fn img => pixel(img, 150, 70) == "\xc0\xe1\x73\xff")
     way.key(w, "Shift+End")
     way.key(w, "Ctrl+c")
@@ -102,6 +107,37 @@ pub fn test_edit(ctx: *Context) {
     way.key(w, "Ctrl+s")
     wait_file(file, format(ctx.mem, f"{corrected}\npri"))
     expect_equal(read(ctx, "math.jhp"), native)
+    way.request_close(w)
+    finish(w)
+}
+
+// Follow the field alternative from the two-row definition picker.
+pub fn test_definitions(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let file = "한 글 #%.jhp"
+    let code: str = "import \"pixel.jhp\" { Pixel }\nlet 색 = 42\nlet p = Pixel { 색 }\nprintln(p.색)"
+    let record: str = "pub struct Pixel { 색: i64 }\n"
+    write(ctx, file, code)
+    write(ctx, "pixel.jhp", record)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+End")
+    way.key(w, "Up")
+    way.key(w, "End")
+    for i in 0..3 { way.key(w, "Left") }
+    definition(w)
+    way.wait_pixels(w, fn img => pixel(img, 35, 595) == "\x78\x4f\x34\xff" && pixel(img, 35, 565) == "\x2b\x1e\x18\xff")
+    screenshot(d, "lsp-definitions")
+    way.key(w, "Up")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => pixel(img, 270, 70) == "\xc0\xe1\x73\xff")
+    way.key(w, "Shift+End")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "색: i64 }")
+    expect_equal(read(ctx, file), code)
+    expect_equal(read(ctx, "pixel.jhp"), record)
     way.request_close(w)
     finish(w)
 }

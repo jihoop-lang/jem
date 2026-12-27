@@ -1,6 +1,7 @@
 // One outstanding request. Its arena is reset after every incoming frame.
 // Only bounded strings and the first diagnostic per revision cross to the UI.
 const MAX_FRAME = 33554432
+const MAX_CHOICES_BYTES = 60000
 
 fn begin(c: *Client, method: *u8, request: bool) -> *mem.Buffer {
     let a = c.job.wire
@@ -197,30 +198,59 @@ fn quick_fix(c: *Client, file: *Revision) -> bool {
     true
 }
 
+// A shorthand initializer can name both a local binding and a record
+// field. Keep the server's order and retain paths past the frame reset.
+fn definitions(r: *Result, result: *json.Value) -> bool {
+    let list = result.kind == json.ARRAY
+    var item = if list { result.first } else { result }
+    var total = 0
+    while item != null && r.offered < r.choices.len {
+        let uri = json.get(item, "uri")
+        // A byte in a local path expands to at most one %xx escape.
+        if uri == null || length(uri) > 3 * 4096 + length("file://localhost") { return false }
+        let first = json.field(json.field(item, "range"), "start")
+        let line = coordinate(first, "line")
+        let col = coordinate(first, "character")
+        let name = path.file_path(r.storage, uri)
+        if name == null || length(name) >= 4096 || line < 0 || line > doc.LIMIT || col < 0 || col > doc.LIMIT {
+            return false
+        }
+        let label = mem.buffer(r.storage)
+        mem.append_string(label, path.base(name))
+        mem.push(label, ':')
+        mem.append_int(label, line + 1)
+        mem.push(label, ':')
+        mem.append_int(label, col + 1)
+        total += label.len + length(name) + 2
+        if total > MAX_CHOICES_BYTES { break }
+        let target = mem.alloc_one(Location, r.storage)
+        *target = Location { path: name, line, column: col }
+        r.choices[r.offered] = Choice { label: mem.as_c_string(label), detail: name, target }
+        r.offered += 1
+        if !list { break }
+        item = item.next
+    }
+    true
+}
+
 fn answer(r: *Result, result: *json.Value) -> bool {
     if result == null { return false }
     if result.kind == json.NIL { return true }
     let kind = r.action.kind
-    if kind == DEFINITION {
-        let first = json.field(json.field(result, "range"), "start")
-        r.line = coordinate(first, "line")
-        r.column = coordinate(first, "character")
-        r.path = path.file_path(r.storage, json.get(result, "uri"))
-        return r.path != null && length(r.path) < 4096 && r.line >= 0 && r.column >= 0
-    }
+    if kind == DEFINITION { return definitions(r, result) }
     if kind == HOVER {
         r.hover = clean(r.storage, json.field(json.field(result, "contents"), "value"), 500)
     } else if kind == COMPLETE {
         if result.kind != json.ARRAY { return false }
         var item = result.first
         var total = 0
-        while item != null && r.offered < 128 {
+        while item != null && r.offered < r.choices.len {
             let label = json.get(item, "label")
             if label != null && label[0] != 0 && length(label) <= 256 {
                 let detail = clean(r.storage, json.field(item, "detail"), 120)
                 total += length(label) + length(detail) + 2
-                if total > 60000 { break }
-                r.choices[r.offered] = Choice { label: mem.substring(r.storage, label, length(label)), detail }
+                if total > MAX_CHOICES_BYTES { break }
+                r.choices[r.offered] = Choice { label: mem.substring(r.storage, label, length(label)), detail, target: null }
                 r.offered += 1
             }
             item = item.next

@@ -226,13 +226,16 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64, resul
 
 fn menu(e: *Editor, y: i64) -> bool {
     let w = &e.window
-    let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" } else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" } else if e.prompt == RENAME { "Rename" } else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
+    let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" }
+        else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
+        else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
+        else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
     let text = mem.as_c_string(e.input)
     let cols = tui.width(text, e.input.len)
     let offset = if 130 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { 104 }
     if !label(e, 19, y, title, MINT) || !ui.clip(w, ui.rect(104, y, w.width - 104, CH)) ||
        !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * 9, y) || !ui.unclip(w) { return false }
-    if e.prompt == COMMAND || e.prompt == BUFFERS || e.prompt == COMPLETE {
+    if lists_choices(e.prompt) {
         var i = 0
         while i < 5 && y - (i + 1) * 30 > TOP {
             let b = if e.prompt == BUFFERS { ws.choice(&e.buffers, text, e.menu + i) } else { null }
@@ -249,11 +252,17 @@ fn menu(e: *Editor, y: i64) -> bool {
                 let title = tabs.shorten(e.temp, name, (split - 90) / 9, false)
                 let hint = tabs.shorten(e.temp, path, (w.width - split - 12) / 9, true)
                 if !label(e, 74, top + 2, title, color) || !label(e, split, top + 2, hint, MUTED) { return false }
-            } else if e.prompt == COMPLETE {
+            } else if e.prompt == COMPLETE || e.prompt == DEFINITIONS {
                 let item = lsp.choice(&e.language, text, e.menu + i)
                 let split = if w.width > 700 { 330 } else { w.width - 10 }
-                if !clipped(e, 104, top + 2, split - 120, name, color) { return false }
-                if split == 330 && !clipped(e, split, top + 2, w.width - split - 10, item.detail, MUTED) { return false }
+                if e.prompt == DEFINITIONS {
+                    let title = tabs.shorten(e.temp, name, (split - 120) / 9, false)
+                    let hint = tabs.shorten(e.temp, item.detail, (w.width - split - 10) / 9, true)
+                    if !label(e, 104, top + 2, title, color) || !label(e, split, top + 2, hint, MUTED) { return false }
+                } else {
+                    if !clipped(e, 104, top + 2, split - 120, name, color) { return false }
+                    if split == 330 && !clipped(e, split, top + 2, w.width - split - 10, item.detail, MUTED) { return false }
+                }
             } else if !label(e, 104, top + 2, name, color) { return false }
             i += 1
         }
