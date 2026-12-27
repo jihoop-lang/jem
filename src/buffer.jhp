@@ -1,7 +1,7 @@
 // Logical offsets count UTF-8 bytes. Park the gap after a newline or at
 // EOF, so tui can always inspect a complete cluster in contiguous memory.
 import std.arena as mem
-import std.bytes { copy_bytes }
+import std.bytes { copy_bytes, equal_bytes }
 import std.utf8
 import libjihoop.cstring { memmove }
 import tui
@@ -274,6 +274,18 @@ fn pattern(needle: *u8, n: i64, a: *mem.Arena) -> Pattern {
     Pattern { text: needle, n, prefix }
 }
 
+// ASCII starts its own cluster except for the LF in a CRLF. Jump directly
+// to such offsets instead of decoding whole lines between sparse matches.
+fn match_boundary(d: *Doc, p: i64, target: i64) -> i64 {
+    if p >= target { return p }
+    if target == d.size { return target }
+    let ch = *at(d, target)
+    if ch < 128 && (ch != '\n' || !crlf(d, target - 1)) { return target }
+    var i = p
+    while i < target { i = next(d, i) }
+    i
+}
+
 // Return the first or last match starting in [from, until). Walk cluster
 // boundaries in parallel so even a match inside a ZWJ is skipped.
 fn search(d: *Doc, q: *Pattern, from: i64, until: i64, backward: bool) -> i64 {
@@ -291,9 +303,9 @@ fn search(d: *Doc, q: *Pattern, from: i64, until: i64, backward: bool) -> i64 {
         if needle[k] == c { k += 1 }
         i += 1
         if k == n {
-            while left < i - n { left = next(d, left) }
+            left = match_boundary(d, left, i - n)
             if right < left { right = left }
-            while right < i { right = next(d, right) }
+            right = match_boundary(d, right, i)
             if left == i - n && right == i && left < until {
                 if !backward { return left }
                 found = left
@@ -326,4 +338,47 @@ pub fn find_previous(d: *Doc, needle: *u8, n: i64, a: *mem.Arena) -> bool {
     var pos = search(d, &q, 0, first(d) - n + 1, true)
     if pos < 0 { pos = search(d, &q, 0, d.size, true) }
     highlight(d, pos, n)
+}
+
+// Preview exactly the non-overlapping matches that replace_all will use.
+pub fn preview_all(d: *Doc, needle: *u8, n: i64, a: *mem.Arena) -> i64 {
+    if n < 1 || n > d.size { return 0 }
+    var q = pattern(needle, n, a)
+    var pos = search(d, &q, 0, d.size, false)
+    if !highlight(d, pos, n) { return 0 }
+    var count = 0
+    while pos >= 0 {
+        count += 1
+        pos = search(d, &q, pos + n, d.size, false)
+    }
+    count
+}
+
+// Read the original gap buffer once, then commit just the span from the
+// first to the last match in one undo step. A negative result means the
+// entire operation was refused. No per-match allocation or partial edits.
+pub fn replace_all(d: *Doc, needle: *u8, n: i64, text: *u8, m: i64, a: *mem.Arena) -> i64 {
+    if n < 1 || n > d.size { return 0 }
+    if m < 0 || m > LIMIT || !valid(text, m) { return -1 }
+    if m == n && equal_bytes(needle, text, n) { return 0 }
+    var q = pattern(needle, n, a)
+    let start = search(d, &q, 0, d.size, false)
+    if start < 0 { return 0 }
+    let out = mem.alloc(a, LIMIT)
+    var size = 0
+    var count = 0
+    var end = start
+    var pos = start
+    while pos >= 0 {
+        count += 1
+        if d.size + count * (m - n) > LIMIT { return -1 }
+        if end < pos {
+            copy(d, end, pos, out + size)
+            size += pos - end
+        }
+        if m > 0 { copy_bytes(out + size, text, m); size += m }
+        end = pos + n
+        pos = search(d, &q, end, d.size, false)
+    }
+    if replace(d, start, end, out, size) { count } else { -1 }
 }

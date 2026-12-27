@@ -153,3 +153,61 @@ pub fn test_reverse_search() -> i64 {
     mem.release(a)
     0
 }
+
+// Replace intact matches across the gap in one step and keep undo after a no-op.
+pub fn test_replace_all() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "한\r\n글 x é 👩‍💻 한\r\n글!"
+    let needle = "한\r\n글"
+    doc.load(&d, text, length(text))
+    doc.insert(&d, "x", 1)
+    if d.gap != 6 || doc.preview_all(&d, needle, 8, a) != 2 || d.mark != 1 || d.point != 9 { return 1 }
+    doc.move(&d, 9, false)
+    doc.move(&d, 1, true)
+    let version = d.version
+    if doc.replace_all(&d, "e", 1, "", 0, a) != 0 || doc.replace_all(&d, "💻", 4, "", 0, a) != 0 ||
+        doc.replace_all(&d, "\n", 1, "", 0, a) != 0 || doc.replace_all(&d, "", 0, "x", 1, a) != 0 ||
+        doc.replace_all(&d, "x", 1, "\xff", 1, a) >= 0 || d.version != version { return 2 }
+    if doc.replace_all(&d, needle, 8, "둘", 3, a) != 2 || !same(&d, "x둘 x é 👩‍💻 둘!") ||
+        d.version != version + 1 || d.row != 0 || d.point != d.size - 1 || d.mark != d.point { return 3 }
+    doc.undo(&d)
+    if d.mark != 9 || d.point != 1 || d.row != 0 || !same(&d, "x한\r\n글 x é 👩‍💻 한\r\n글!") { return 4 }
+    if doc.replace_all(&d, needle, 8, needle, 8, a) != 0 { return 5 }
+    doc.redo(&d)
+    if !same(&d, "x둘 x é 👩‍💻 둘!") || d.point != d.size - 1 { return 6 }
+    doc.load(&d, "aaaaa", 5)
+    if doc.preview_all(&d, "aa", 2, a) != 2 || doc.replace_all(&d, "aa", 2, "aaa", 3, a) != 2 ||
+        !same(&d, "aaaaaaa") || d.point != 6 { return 7 }
+    if doc.replace_all(&d, "aa", 2, "", 0, a) != 3 || !same(&d, "a") || d.point != 0 { return 8 }
+    mem.release(a)
+    0
+}
+
+// Reject overflow before editing and delete millions of matches in one undo step.
+pub fn test_replace_limit() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let source = mem.alloc(a, doc.LIMIT)
+    for i in 0..doc.LIMIT { source[i] = 'a' }
+    doc.load(&d, source, doc.LIMIT)
+    doc.move(&d, 2, false)
+    let version = d.version
+    if doc.replace_all(&d, "aa", 2, "bbb", 3, a) >= 0 || d.point != 2 || d.size != doc.LIMIT ||
+        d.version != version || d.index != 0 || !equal_bytes(d.data, source, d.size) { return 1 }
+    // The first two expansions fit. Refuse the whole change at the third.
+    doc.load(&d, source, doc.LIMIT - 2)
+    if doc.replace_all(&d, "aa", 2, "bbb", 3, a) >= 0 || d.size != doc.LIMIT - 2 ||
+        d.index != 0 || !equal_bytes(d.data, source, d.size) { return 5 }
+    doc.load(&d, source, doc.LIMIT)
+    doc.move(&d, 2, false)
+    if doc.replace_all(&d, "aa", 2, "", 0, a) != doc.LIMIT / 2 || d.size != 0 || d.index != 1 { return 2 }
+    doc.undo(&d)
+    if d.point != 2 || d.size != doc.LIMIT || d.state != d.saved || !equal_bytes(d.data, source, d.size) { return 3 }
+    doc.redo(&d)
+    if d.size != 0 || d.point != 0 { return 4 }
+    mem.release(a)
+    0
+}
