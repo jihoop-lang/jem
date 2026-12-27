@@ -23,7 +23,7 @@ jem
 
 ## 예제 실행
 
-Jem 저장소에서 위 버전들과 jbuild 0.2.1을 사용하세요. Jihoop Script를 직접
+Jem 저장소에서 위 버전들과 jbuild 0.3.0을 사용하세요. Jihoop Script를 직접
 빌드했다면 `JIHOOP_SCRIPT`에 `jihoop-script/out/bin/jihoop-script`의
 절대 경로를 지정하세요.
 

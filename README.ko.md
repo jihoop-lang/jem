@@ -46,7 +46,7 @@ jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 이 단축키는 예제 설정에 들어 있습니다. **Alt+T**로 패널을 숨길 수 있고
 **F5**로 임시 설정을 해제할 수 있습니다.
 
-Jihoop 0.19.0, Jihoop Script 0.5.0, jbuild 0.2.1, Linux x86-64 또는 AArch64, glibc
+Jihoop 0.19.0, Jihoop Script 0.5.0, jbuild 0.3.0, Linux x86-64 또는 AArch64, glibc
 2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 세션이 필요합니다.
 위의 fetch 명령은 [jihoop.jihoop](jihoop.jihoop)에 지정한 릴리스 태그에 해당하는
 커밋을 [jihoop.lock](jihoop.lock)에서 읽어 이웃한 Git 저장소에서 가져옵니다.

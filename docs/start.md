@@ -23,7 +23,7 @@ The editor explains an error and lets you review the suggested change.
 
 ## Run the example
 
-From the Jem checkout, use jbuild 0.2.1 with the versions above. If you built
+From the Jem checkout, use jbuild 0.3.0 with the versions above. If you built
 Jihoop Script locally, set `JIHOOP_SCRIPT` to the absolute path of
 `jihoop-script/out/bin/jihoop-script`.
 
