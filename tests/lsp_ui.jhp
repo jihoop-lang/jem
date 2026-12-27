@@ -140,7 +140,7 @@ pub fn test_edit(ctx: *Context) {
     finish(w)
 }
 
-// Distinguish a value's type from its binding, retaining F12 on older servers.
+// Revisit the use, type and binding within a file, retaining F12 on older servers.
 pub fn test_type_definition(ctx: *Context) {
     let file = "points.jhp"
     let code = read(ctx, "examples/points.jhp")
@@ -168,7 +168,8 @@ pub fn test_type_definition(ctx: *Context) {
         way.key(w, "Ctrl+c")
         way.sync(w)
         expect_equal(way.clipboard_get(d), "Point { x: i64 }")
-        way.click(w)
+        way.key(w, "Alt+Left")
+        way.wait_pixels(w, fn img => pixel(img, 160, 145) == mint)
     }
     definition(w)
     way.wait_pixels(w, fn img => pixel(img, 120, 120) == mint)
@@ -176,6 +177,12 @@ pub fn test_type_definition(ctx: *Context) {
     way.key(w, "Ctrl+c")
     way.sync(w)
     expect_equal(way.clipboard_get(d), "point = Point { x }")
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => pixel(img, 160, 145) == mint)
+    way.key(w, "Alt+x")
+    way.type_text(w, "go-forward")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => pixel(img, 120, 120) == mint)
     expect_equal(read(ctx, file), code)
     way.request_close(w)
     finish(w)
@@ -201,6 +208,10 @@ pub fn test_definitions(ctx: *Context) {
     screenshot(d, "lsp-definitions")
     way.key(w, "Up")
     way.key(w, "Return")
+    way.wait_pixels(w, fn img => pixel(img, 270, 70) == "\xc0\xe1\x73\xff")
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => pixel(img, 240, 120) == "\xc0\xe1\x73\xff")
+    way.key(w, "Alt+Right")
     way.wait_pixels(w, fn img => pixel(img, 270, 70) == "\xc0\xe1\x73\xff")
     way.key(w, "Shift+End")
     way.key(w, "Ctrl+c")

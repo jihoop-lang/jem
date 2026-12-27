@@ -223,6 +223,7 @@ and keeps processing output in the background.
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
+| Alt+Left, Alt+Right | [Go back or forward through definition jumps](#jihoop-language-server) |
 | F1, Ctrl+Space | [Inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
@@ -357,7 +358,8 @@ jem/out/jem --lsp jem/examples/square.jhp
 
 Put the cursor on `square`. Press **F1** (`show-hover`) to read its signature
 or **F12** (`goto-definition`) to visit its declaration in
-[math.jhp](examples/math.jhp). **Ctrl+Tab** cycles back to the caller.
+[math.jhp](examples/math.jhp). Press **Alt+Left** (`go-back`) to return
+to the call or **Alt+Right** (`go-forward`) to revisit the declaration.
 
 Place the cursor just before the `4` in `square(4)`. **Ctrl+Shift+Space**
 (`show-signature`) highlights `x: i64` in the footer next to the signature.
@@ -380,6 +382,17 @@ On the `x` in `Point { x }`, **F12** offers both the local variable and the
 field declaration. The **Go to** list shows each file, line and UTF-8 byte
 column, starting at 1. Filter by filename or use ↑ and ↓, then press Enter.
 You can also click a row or press Escape to stay where you are.
+
+Jem remembers the last 64 jumps, including jumps within one file and
+choices from **Go to**. After going back, another successful jump replaces
+the forward history. Moving the cursor, changing tabs and cancelling a
+lookup leave that history intact. Closed buffers are skipped, even if you
+reopen the same path.
+
+Going back restores your cursor and selection in unchanged text. After
+edits, the cursor follows the original text through the available undo
+history and the selection clears. If those edits are no longer in the log,
+Jem uses the closest available line and display column.
 
 Type `pri` on a new line and press **Ctrl+Space** (`complete-symbol`).
 Filter by typing or use the arrow keys. Press Enter to accept or Escape to
@@ -479,8 +492,10 @@ and checks for both Linux targets with `jihoop ci`. Select display groups separa
 Run `jihoop test lsp extensions/quickfix` for cross-module navigation,
 stale replies, parameter hints, completion and safe quick fixes.
 `jihoop test lsp/type_definition` checks the type jump or the notice
-on older servers. With jway and Vulkan, `jihoop test lsp_ui` checks
-the underline, F12, Ctrl+F12, the definition picker,
+on older servers. Run `jihoop test lsp/navigation lsp/closed_locations lsp/navigation_limit`
+for Back and Forward across edits and closed buffers.
+With jway and Vulkan, `jihoop test lsp_ui` checks the underline, F12,
+Ctrl+F12, Back and Forward, the definition picker,
 parameter hints, completion and both quick fix previews in a private display.
 
 `jihoop test input/version compile/linux` checks the version without opening

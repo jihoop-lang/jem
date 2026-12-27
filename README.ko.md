@@ -230,6 +230,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
 | F12, Ctrl+F12 | [심벌 정의로 이동, 타입 정의로 이동](#jihoop-언어-서버) |
+| Alt+Left, Alt+Right | [정의 이동 기록에서 뒤로 가기, 앞으로 가기](#jihoop-언어-서버) |
 | F1, Ctrl+Space | [이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
 | Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
@@ -365,7 +366,8 @@ jem/out/jem --lsp jem/examples/square.jhp
 
 `square`에 커서를 놓으세요. **F1**(`show-hover`)으로 함수 시그니처를 보고
 **F12**(`goto-definition`)로 [math.jhp](examples/math.jhp)의 선언에 이동합니다.
-**Ctrl+Tab**으로 호출한 곳에 돌아옵니다.
+**Alt+Left**(`go-back`)로 호출한 곳에 돌아오고 **Alt+Right**(`go-forward`)로
+선언을 다시 찾아갈 수 있습니다.
 
 `square(4)`에서 `4` 바로 앞에 커서를 놓고 **Ctrl+Shift+Space**(`show-signature`)를
 누르세요. 하단에 함수 시그니처가 나타나고 현재 매개변수인 `x: i64`가 강조됩니다.
@@ -389,6 +391,16 @@ Escape를 누르거나 커서를 옮기면 안내가 사라집니다.
 UTF-8 바이트 기준 열 번호가 표시됩니다. 파일 이름을 입력해 목록을 좁히거나
 ↑와 ↓로 후보를 고른 뒤 Enter를 누르세요. 원하는 행을 클릭해도 됩니다.
 Escape를 누르면 이동을 취소합니다.
+
+Jem은 같은 파일 안에서 이동하거나 **Go to**에서 고른 경우를 포함해
+최근 64번의 이동을 기억합니다. 뒤로 간 다음 다른 정의로 이동하면
+앞으로 가기 기록이 새 경로로 바뀝니다. 커서를 옮기거나 탭을 바꾸거나
+조회를 취소하면 기록은 그대로 남습니다. 닫은 버퍼는 같은 경로를 다시
+열어도 건너뜁니다.
+
+내용이 그대로라면 뒤로 갈 때 커서와 선택 영역도 복원됩니다. 내용을 고쳤다면
+실행 취소 기록을 따라 원래 텍스트의 현재 위치로 이동하고 선택을 해제합니다.
+해당 기록이 사라진 경우에는 원래 줄과 화면상 열에 가장 가까운 위치로 이동합니다.
 
 새 줄에 `pri`를 입력한 뒤 **Ctrl+Space**(`complete-symbol`)를 누르세요.
 이어서 글자를 입력하거나 방향키로 후보를 골라 Enter로 확정하고
@@ -490,8 +502,10 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 `jihoop test lsp extensions/quickfix`로 모듈 사이의 이동, 오래된 응답 무시,
 매개변수 안내, 자동 완성과 빠른 수정의 안전성을 검사하세요.
 `jihoop test lsp/type_definition`은 타입 정의로 이동하거나 구버전 서버에서
-안내 문구를 표시하는지 검사합니다. jway와 Vulkan이 있다면
-`jihoop test lsp_ui`로 비공개 화면에서 밑줄, F12와 Ctrl+F12 이동, 정의 선택 목록,
+안내 문구를 표시하는지 검사합니다. `jihoop test lsp/navigation lsp/closed_locations lsp/navigation_limit`으로
+내용을 고치거나 버퍼를 닫은 뒤에도 뒤로 가기와 앞으로 가기가 작동하는지 확인하세요.
+jway와 Vulkan이 있다면 `jihoop test lsp_ui`로 비공개 화면에서 밑줄,
+F12와 Ctrl+F12 이동, 뒤로 가기와 앞으로 가기, 정의 선택 목록,
 매개변수 안내, 자동 완성과 두 가지 빠른 수정 미리 보기를 확인할 수 있습니다.
 
 `jihoop test input/version compile/linux`는 창을 열지 않고 버전을 확인하고

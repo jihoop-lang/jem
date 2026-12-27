@@ -210,18 +210,20 @@ pub fn test_terminal(ctx: *Context) {
     wait_file("paste", "pasted\n")
 
     // Built-in editing keys and extension bindings both reach a raw PTY.
-    line(w, "stty raw -echo; echo ready >raw; dd bs=1 count=9 of=keys 2>/dev/null; stty sane; echo done >cooked")
+    let expected: str = "\x04\x15\x17\x07\x10\x0f\x0e\x03\x1b\x1b[1;3D\x1b[1;3C"
+    line(w, format(ctx.mem, f"stty raw -echo; echo ready >raw; dd bs=1 count={expected.len} of=keys 2>/dev/null; stty sane; echo done >cooked"))
     wait_nonempty("raw")
     // Cancelling a close must leave the terminal program untouched.
     way.key(w, "Ctrl+Shift+w")
     way.key(w, "Escape")
     way.key(w, "Ctrl+q")
     way.key(w, "Escape")
-    for key in ["Ctrl+d", "Ctrl+u", "Ctrl+w", "Ctrl+g", "Ctrl+p", "Ctrl+o", "Ctrl+n", "Ctrl+c", "Escape"] {
+    for key in ["Ctrl+d", "Ctrl+u", "Ctrl+w", "Ctrl+g", "Ctrl+p", "Ctrl+o", "Ctrl+n", "Ctrl+c",
+        "Escape", "Alt+Left", "Alt+Right"] {
         way.key(w, key)
     }
     wait_nonempty("cooked")
-    expect(read(ctx, "keys") == "\x04\x15\x17\x07\x10\x0f\x0e\x03\x1b")
+    expect(read(ctx, "keys") == expected)
 
     way.resize(w, 780, 480)
     line(w, "stty size >size")

@@ -214,6 +214,8 @@ fn definitions(e: *ed.Editor, root: *u8) -> i64 {
     ed.key(e, ui.UP, 0)
     ed.key(e, 27, 0)
     if e.prompt != 0 || d.point != point || w.active != src { return 5 }
+    ed.key(e, ui.LEFT, ui.ALT)
+    if e.notice == null || !equal(e.notice, "No earlier location") || d.point != point { return 16 }
     ed.key(e, ui.F12, 0)
     if !settle(e) { return 6 }
     ed.key(e, 13, 0)
@@ -235,6 +237,10 @@ fn definitions(e: *ed.Editor, root: *u8) -> i64 {
     if e.prompt != 0 || w.active != pixel || pixel.d.point != 19 || w.count != 2 { return 12 }
     if !settle(e) || e.language.child.pid != pid || !matches(d, code) || !matches(&pixel.d, record) ||
         os_file_info(lib, false).status != -2 || os_file_info(src.file.path, false).status != -2 { return 13 }
+    ed.key(e, ui.LEFT, ui.ALT)
+    if w.active != src || d.point != point { return 14 }
+    ed.key(e, ui.RIGHT, ui.ALT)
+    if w.active != pixel || pixel.d.point != 19 { return 15 }
     0
 }
 
@@ -260,7 +266,11 @@ fn type_definition(e: *ed.Editor, root: *u8) -> i64 {
     let unavailable = "This server does not support type definitions. Use F12 for the symbol."
     if supported {
         if w.active != points || points.d.point != length("// draft\r\npub struct ") { return 4 }
-        ed.select_buffer(e, src)
+        ed.key(e, ui.LEFT, ui.ALT)
+        if w.active != src || d.point != point { return 14 }
+        ed.key(e, ui.RIGHT, ui.ALT)
+        if w.active != points || points.d.point != length("// draft\r\npub struct ") { return 15 }
+        ed.key(e, ui.LEFT, ui.ALT)
     } else if w.active != src || e.notice == null || !equal(e.notice, unavailable) { return 5 }
     if e.prompt != 0 || d.point != point || pid <= 0 { return 6 }
     // F12 still visits the binding, including on 0.20.1.
@@ -283,6 +293,157 @@ fn type_definition(e: *ed.Editor, root: *u8) -> i64 {
     if !settle(e) || e.notice != null || e.prompt != 0 || w.active != src || d.point != point { return 12 }
     if e.language.child.pid != pid || w.count != 2 || !matches(d, code) || !matches(&points.d, record) ||
         os_file_info(lib, false).status != -2 || os_file_info(src.file.path, false).status != -2 { return 13 }
+    0
+}
+
+fn navigation(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "let 길이 = 42\r\nlet y = 길이\r\nprintln(\"🌱\", y, 길이)\r\n"
+    doc.insert(d, code, length(code))
+    let version = d.version
+    if !lsp.jump(d, 2, length("println(\"🌱\", y, 길")) { return 1 }
+    let source = d.point
+    d.mark = source + 3
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || d.point != 4 || d.mark != 4 { return 2 }
+    // A composition stays attached to the text where it began.
+    ed.event(e, ui.Preedit("하", 3, 3, 3))
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.point != 4 || e.pending.len != 3 { return 3 }
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.point != source || d.mark != source + 3 || d.row != 2 { return 4 }
+    ed.key(e, 'x', ui.ALT)
+    mem.append_string(e.input, "go-")
+    if !equal(ed.suggestion(e, 0), "go-back") || !equal(ed.suggestion(e, 1), "go-forward") { return 5 }
+    ed.key(e, ui.UP, 0)
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || d.point != 4 || d.mark != 4 { return 6 }
+    // A second jump from a different call site in the same file.
+    if !lsp.jump(d, 2, length("println(\"🌱\", ")) { return 7 }
+    let second = d.point
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || d.row != 1 || doc.column(d) != 4 { return 8 }
+    ed.run(e, "go-back")
+    if d.point != second { return 9 }
+    // Trying the declaration itself, a failed lookup and a cancelled
+    // request should all leave the forward jump intact.
+    doc.move(d, 4, false)
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || d.point != 4 { return 10 }
+    doc.move(d, d.size, false)
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || e.notice == null || !equal(e.notice, "No definition at cursor") { return 11 }
+    doc.move(d, source, false)
+    ed.key(e, ui.F12, 0)
+    if ed.poll_language(e, os_millis()) < 0 { return 12 }
+    ed.key(e, ui.RIGHT, ui.ALT)
+    if !settle(e) || d.row != 1 || doc.column(d) != 4 { return 13 }
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.point != second || d.version != version || !matches(d, code) { return 14 }
+    // A successful jump replaces that forward branch.
+    if !lsp.jump(d, 1, 8) { return 15 }
+    let branch = d.point
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || d.point != 4 { return 16 }
+    ed.key(e, ui.RIGHT, ui.ALT)
+    if d.point != 4 || e.notice == null || !equal(e.notice, "No later location") { return 17 }
+    let prefix = "// 주석\r\n"
+    doc.replace(d, 0, 0, prefix, length(prefix))
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.row != 2 || d.point != branch + length(prefix) || d.mark != d.point { return 18 }
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.point != source + length(prefix) || d.mark != d.point { return 19 }
+    doc.undo(d)
+    ed.key(e, ui.RIGHT, ui.ALT)
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.point != source || d.mark != source + 3 || !matches(d, code) { return 20 }
+    0
+}
+
+fn closed_locations(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let path = mem.join(w.arena, root, "/math.jhp")
+    if !ed.visit(e, path) { return 1 }
+    let math = w.active
+    let id = math.d.id
+    let lib = "pub fn square(x: i64) -> i64 { x*x }\n"
+    let code = "import \"math.jhp\" { square }\nprintln(square(4))"
+    doc.insert(&math.d, lib, length(lib))
+    ed.select_buffer(e, src)
+    doc.insert(&src.d, code, length(code))
+    let point = src.d.size - 6
+    doc.move(&src.d, point, false)
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || w.active != math || math.d.point != 7 { return 2 }
+    doc.move(&math.d, math.d.size - 4, false)
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || math.d.point != 14 { return 3 }
+    ed.key(e, 'w', ui.CTRL)
+    ed.key(e, 'w', ui.CTRL)
+    if w.active != src || w.count != 1 { return 4 }
+    doc.move(&src.d, 0, false)
+    if !ed.visit(e, path) || w.active.d.id == id { return 5 }
+    ed.key(e, ui.LEFT, ui.ALT)
+    if w.active != src || src.d.point != point || w.count != 2 { return 6 }
+    ed.key(e, ui.RIGHT, ui.ALT)
+    if w.active != src || e.notice == null || !equal(e.notice, "No later location") { return 7 }
+    0
+}
+
+fn missing_destination(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let path = mem.join(w.arena, root, "/pixel.jhp")
+    if !ed.visit(e, path) { return 1 }
+    let record = "pub struct Pixel { x: i64 }"
+    doc.insert(&w.active.d, record, length(record))
+    ed.key(e, 's', ui.CTRL)
+    ed.key(e, 'w', ui.CTRL)
+    if w.active != src || w.count != 1 { return 2 }
+    let d = &src.d
+    let code = "import \"pixel.jhp\" { Pixel }\nlet x = 42\nlet p = Pixel { x }\nprintln(p.x)"
+    doc.insert(d, code, length(code))
+    if !lsp.jump(d, 2, 16) { return 3 }
+    let point = d.point
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || e.prompt != ed.DEFINITIONS { return 4 }
+    ed.key(e, 13, 0)
+    if d.row != 1 || doc.column(d) != 4 { return 5 }
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.point != point { return 6 }
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || e.prompt != ed.DEFINITIONS { return 7 }
+    os_unlink(path)
+    ed.key(e, ui.UP, 0)
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || e.notice == null || !equal(e.notice, "Definition location has changed") ||
+        w.active != src || w.count != 1 || d.point != point { return 8 }
+    ed.key(e, ui.RIGHT, ui.ALT)
+    if d.row != 1 || doc.column(d) != 4 || !matches(d, code) { return 9 }
+    0
+}
+
+fn navigation_limit(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = mem.buffer(e.buffers.arena)
+    mem.append_string(source, "let n = 42\n")
+    for i in 0..66 { mem.append_string(source, "println(n)\n") }
+    doc.insert(d, source.data, source.len)
+    for row in 1..67 {
+        if !lsp.jump(d, row, 8) { return 1 }
+        ed.key(e, ui.F12, 0)
+        if !settle(e) || d.point != 4 { return 2 }
+    }
+    for i in 0..64 {
+        ed.key(e, ui.LEFT, ui.ALT)
+        if d.row != 66 - i || doc.column(d) != 8 { return 3 }
+    }
+    ed.key(e, ui.LEFT, ui.ALT)
+    if d.row != 3 || e.notice == null || !equal(e.notice, "No earlier location") { return 4 }
+    ed.key(e, ui.RIGHT, ui.ALT)
+    if d.point != 4 { return 5 }
     0
 }
 
@@ -589,6 +750,18 @@ pub fn test_definitions(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", def
 
 // Visit a value's inferred type across unsaved imports or keep F12 working on older servers.
 pub fn test_type_definition(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", type_definition) }
+
+// Return to a selection, branch only on a real jump and follow edits within a file.
+pub fn test_navigation(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", navigation) }
+
+// Skip closed jump targets, even after the same path is reopened.
+pub fn test_closed_locations(ctx: *Context) -> i64 { exercise(ctx, "/entry.jhp", closed_locations) }
+
+// Do not open an empty tab or replace forward history if a definition disappears during selection.
+pub fn test_missing_destination(ctx: *Context) -> i64 { exercise(ctx, "/use.jhp", missing_destination) }
+
+// Keep exactly the latest 64 successful jumps.
+pub fn test_navigation_limit(ctx: *Context) -> i64 { exercise(ctx, "/calls.jhp", navigation_limit) }
 
 // Pick and undo a completion next to Unicode text and respect grapheme boundaries.
 pub fn test_complete(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", complete) }
