@@ -1,6 +1,7 @@
 // The editor gives the worker its own descriptors, leaving stdout free
 // for extensions. Partial reads are normal for large text or filenames.
-import "packet.jhp" { field, number, REQUEST_BYTES, SELECTED, CRLF }
+import "packet.jhp" { field }
+import "request.jhp" as request
 import std.io { write_all }
 import libjihoop.linux { os_read }
 
@@ -17,21 +18,18 @@ fn receive(a: *mem.Arena, n: i64) -> *u8 {
 }
 
 fn respond(j: *Editor, a: *mem.Arena) -> bool {
-    let h = receive(a, REQUEST_BYTES)
-    if h == null { return false }
-    let flags = h[1] as i64
-    let path_len = number(h + 6)
-    let text_len = number(h + 10)
-    if h[0] > 80 || path_len >= 4096 || text_len > 65536 { return false }
-    let name = receive(a, h[0] as i64)
-    let path = receive(a, path_len)
-    let text = receive(a, text_len)
+    let header = receive(a, request.SIZE)
+    if header == null { return false }
+    let h = request.decode(header)
+    if h.name_size > 80 || h.path_size >= 4096 || h.text_size > 65536 { return false }
+    let name = receive(a, h.name_size)
+    let path = receive(a, h.path_size)
+    let text = receive(a, h.text_size)
     if name == null || path == null || text == null { return false }
     var c = Context {
         mem: a, editor: j, compiler: j.compiler, text: str(text), path: str(path),
-        buffer_id: number(h + 14) | (number(h + 18) << 32),
-        line: number(h + 2), selected: (flags & SELECTED) != 0, modified: h[22] == 1,
-        newline: if (flags & CRLF) != 0 { "\r\n" } else { "\n" },
+        buffer_id: h.buffer_id, line: h.line, selected: h.selected, modified: h.modified,
+        newline: if h.crlf { "\r\n" } else { "\n" },
     }
     var result = invoke(&c, str(name), c.text)
     if result.text.len > 65536 || (result.kind != 'T' && contains(result.text, "\0")) {

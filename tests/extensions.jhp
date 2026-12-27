@@ -182,6 +182,22 @@ fn config(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
     0
 }
 
+fn selected(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
+    // This callback uses only the original 0.4.0 context fields.
+    let source = `command(jem, "selected", fn c => message(format(c.mem, f"{c.selected} {c.modified} {c.text}")))`
+    doc.load(d, source, length(source))
+    if !ext.submit(h, d, "", "", true, true) || !equal(wait(h, d), "Extensions ready") { return 1 }
+    let text = "one\r\ntwo\r\nthree"
+    doc.load(d, text, length(text))
+    doc.move(d, 8, true)
+    if !ext.submit(h, d, "selected", "", false, false) || !equal(wait(h, d), "true false one\r\ntwo") { return 2 }
+    doc.move(d, 8, false)
+    doc.insert(d, "!", 1)
+    doc.move(d, 0, true)
+    if !ext.submit(h, d, "selected", "", false, false) || !equal(wait(h, d), "true true one\r\ntwo!") { return 3 }
+    0
+}
+
 fn evaluate(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
     h.config = "examples/init.jhp"
     let src = file.read(a, h.config, 65536)
@@ -223,6 +239,9 @@ pub fn test_crlf(ctx: *Context) { exercise(ctx, crlf) }
 
 // Invoke the 0.4.0 example commands before and after a configuration reload.
 pub fn test_config(ctx: *Context) { exercise(ctx, config) }
+
+// Report forward and backward CRLF selections to commands using the original context fields.
+pub fn test_selected(ctx: *Context) { exercise(ctx, selected) }
 
 // Re-evaluate a saved init file with named functions without duplicating declarations.
 pub fn test_evaluate(ctx: *Context) { exercise(ctx, evaluate) }

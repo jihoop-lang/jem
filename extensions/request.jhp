@@ -1,0 +1,34 @@
+// Keep the 0.4.0 header size and field offsets. Only workers importing
+// this module can interpret the CRLF bit alongside the selection bit.
+import std.arena as mem
+import "packet.jhp" { field, number }
+
+pub const SIZE = 23
+const SELECTED = 1
+const CRLF = 2
+
+pub struct Header {
+    name_size: i64, path_size: i64, text_size: i64, buffer_id: i64, line: i64
+    selected: bool, modified: bool, crlf: bool
+}
+
+pub fn encode(b: *mem.Buffer, h: Header) {
+    mem.push(b, h.name_size)
+    let selection = if h.selected { SELECTED } else { 0 }
+    mem.push(b, if h.crlf { selection | CRLF } else { selection })
+    field(b, h.line)
+    field(b, h.path_size)
+    field(b, h.text_size)
+    field(b, h.buffer_id)
+    field(b, h.buffer_id >> 32)
+    mem.push(b, if h.modified { 1 } else { 0 })
+}
+
+pub fn decode(data: *u8) -> Header {
+    let flags = data[1] as i64
+    Header {
+        name_size: data[0] as i64, path_size: number(data + 6), text_size: number(data + 10),
+        buffer_id: number(data + 14) | (number(data + 18) << 32), line: number(data + 2),
+        selected: (flags & SELECTED) != 0, modified: data[22] == 1, crlf: (flags & CRLF) != 0,
+    }
+}

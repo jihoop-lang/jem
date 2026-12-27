@@ -11,11 +11,12 @@ import std.atomic
 import libjihoop.linux *
 import libjihoop.numbers { LINUX_NR_KILL, LINUX_NR_LSEEK }
 import "buffer.jhp" as doc
-import "../extensions/packet.jhp" { field, number, SELECTED, CRLF }
+import "../extensions/packet.jhp" { number }
+import "../extensions/request.jhp" as request
 
 const MAX_TEXT = 65536
 const MAX_OUTPUT = MAX_TEXT + 5
-struct Child { pid: i64, input: i64, output: i64 }
+struct Child { pid: i64, input: i64, output: i64, context_flags: bool }
 pub struct Map { keys: [128]*u8, names: [128]*u8, count: i64, storage: *mem.Arena }
 pub struct Host {
     entries: **u8, root: *u8, runtime: *u8, config: *u8, active: Map, child: Child
@@ -247,6 +248,10 @@ fn configure(h: *Host, b: *mem.Buffer) -> bool {
     mem.append(b, h.input, h.size)
     mem.append_string(b, "\nlisten(jem)\n")
     var c = zeroed(Child)
+    // Development builds symlink their resources. A 0.4.0 worker does
+    // not ship the request module and tests byte 1 for exact equality.
+    let header = os_file_info(mem.join(a, h.root, "/request.jhp"), true)
+    c.context_flags = header.status == 0 && header.kind == OS_REGULAR
     h.candidate.storage = mem.arena()
     if !launch(&c, h, b, compiler) || !receive(h, &c, a) {
         stop(&c)
@@ -265,15 +270,11 @@ fn worker(h: *Host) {
     if h.reload {
         if !configure(h, b) { h.notice = "Could not load extensions. Check stderr and JIHOOP." }
     } else {
-        mem.push(b, length(h.name))
-        let selection = if h.mark == h.point { 0 } else { SELECTED }
-        mem.push(b, if h.crlf { selection | CRLF } else { selection })
-        field(b, h.line)
-        field(b, length(h.path))
-        field(b, h.size)
-        field(b, h.buffer_id)
-        field(b, h.buffer_id >> 32)
-        mem.push(b, if h.modified { 1 } else { 0 })
+        request.encode(b, request.Header {
+            name_size: length(h.name), path_size: length(h.path), text_size: h.size,
+            buffer_id: h.buffer_id, line: h.line, selected: h.mark != h.point,
+            modified: h.modified, crlf: h.child.context_flags && h.crlf,
+        })
         mem.append_string(b, h.name)
         mem.append_string(b, h.path)
         mem.append(b, h.input, h.size)
