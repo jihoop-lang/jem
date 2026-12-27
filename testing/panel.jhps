@@ -3,6 +3,8 @@ import "@termtests/terminal.jhps" { line, wait_file }
 import "window.jhps" { ready, toggle }
 
 way.session(fn(d) {
+    let hello = read_text("hello.jhp")
+    let init = read_text("init.jhps")
     let app = way.launch(d, [env("JEM"), "hello.jhp", "init.jhps"])
     let w = way.window(d, "Jem", app)
     ready(w)
@@ -23,8 +25,7 @@ way.session(fn(d) {
     way.key(w, "Ctrl+End")
     way.type_text(w, "// saved")
     way.key(w, "Ctrl+s")
-    way.sync(w)
-    assert(read_text("hello.jhp").ends_with("// saved"))
+    wait_file("hello.jhp", hello + "// saved")
     way.drag(w, 490, 379, 490, 309, steps=4)
     way.motion(w, 156, 426)
     way.click(w)
@@ -43,8 +44,7 @@ way.session(fn(d) {
     way.key(w, "Ctrl+End")
     way.type_text(w, "// second")
     way.key(w, "Ctrl+s")
-    way.sync(w)
-    assert(read_text("init.jhps").ends_with("// second"))
+    wait_file("init.jhps", init + "// second")
     toggle(w)
     line(w, "stty size >full")
     wait_file("full", "23 95\n")
@@ -56,8 +56,7 @@ way.session(fn(d) {
     way.key(w, "Ctrl+End")
     way.type_text(w, " again")
     way.key(w, "Alt+s")
-    way.sync(w)
-    assert(read_text("hello.jhp").ends_with("// saved again"))
+    wait_file("hello.jhp", hello + "// saved again")
     way.key(w, "Alt+r")
     let dot = (23 * 980 + 441) * 4
     let output = way.wait_pixels(w, img => img[dot:dot+4] == b"\x9e\x82\x71\xff")

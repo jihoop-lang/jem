@@ -24,8 +24,7 @@ way.session(fn(d) {
     toggle(w)
     way.type_text(w, "saved")
     way.key(w, "Ctrl+s")
-    way.sync(w)
-    assert(read_text("edit.txt") == "saved")
+    wait_file("edit.txt", "saved")
     wait_file("second", "two\n")
     wait_file("first", "one\n")
 

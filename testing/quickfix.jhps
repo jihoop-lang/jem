@@ -1,5 +1,6 @@
 import "@jway/automation.jhps" as way
-import "window.jhps" { ready, saved }
+import "window.jhps" { ready }
+import "@termtests/terminal.jhps" { wait_file }
 
 let adding = len(args) > 1 && args[1] == "import"
 
@@ -39,10 +40,10 @@ way.session(fn(d) {
     way.wait_pixels(w, img => !preview(img) && pixel(img, x, y) != red)
     assert(read_text(file) == source)
     way.key(w, "Ctrl+s")
-    saved(file, corrected)
+    wait_file(file, corrected)
     way.key(w, "Ctrl+z")
     way.key(w, "Ctrl+s")
-    saved(file, source)
+    wait_file(file, source)
     way.request_close(w)
     assert(way.wait(app) == 0)
 }, width=980, height=660)

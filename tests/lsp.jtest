@@ -7,6 +7,7 @@ group lsp "Live Jihoop and Script language server" optional {
     case fix "Preview the first native error after emoji, cancel, accept via Alt+X and undo without saving" "fix"
     case fix-stale "Reject stale edits and fix a declaration on a different line from the error" "fix-stale"
     case fix-import "Preview a selective import, preserve CRLF, undo and refuse an incompatible call" "fix-import"
+    case fix-length "Fix an array length but refuse an edit that would leave trailing parentheses" "fix-length"
     case fix-proof "Apply and undo a name correction in a checked cubical theorem" "fix-proof"
     case stale "Ignore stale requests after movement, typing, Escape and switching away and back" "stale"
     case unavailable "Keep safe mode offline and retry an unavailable runtime on demand" "unavailable"

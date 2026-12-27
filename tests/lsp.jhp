@@ -223,6 +223,28 @@ fn fix_import(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn fix_length(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    if !ed.visit(e, mem.join(w.arena, root, "/length.jhp")) { return 1 }
+    let d = &w.active.d
+    let code = "println([4, 2].length)"
+    doc.insert(d, code, length(code))
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != ed.FIX { return 2 }
+    let change = lsp.preview(&e.language, w)
+    if change == null || !equal(change.before, "length") || !equal(change.after, "len") { return 3 }
+    ed.key(e, 13, 0)
+    if !matches(d, "println([4, 2].len)") || !settle(e) || e.language.last.error[0] != 0 { return 4 }
+    ed.key(e, 'z', ui.CTRL)
+    if !matches(d, code) { return 5 }
+    let call = "println([4, 2].length())"
+    doc.replace(d, 0, d.size, call, length(call))
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != 0 || !matches(d, call) ||
+       e.notice == null || !equal(e.notice, "No quick fix for the first error") { return 6 }
+    0
+}
+
 fn fix_proof(e: *ed.Editor, root: *u8) -> i64 {
     let w = &e.buffers
     if !ed.visit(e, mem.join(w.arena, root, "/identity.jhp")) { return 1 }
@@ -299,6 +321,7 @@ fn main(argc: i64, argv: **u8) -> i64 {
         else if equal(argv[1], "fix") { fix(e, argv[2]) }
         else if equal(argv[1], "fix-stale") { fix_stale(e, argv[2]) }
         else if equal(argv[1], "fix-import") { fix_import(e, argv[2]) }
+        else if equal(argv[1], "fix-length") { fix_length(e, argv[2]) }
         else if equal(argv[1], "fix-proof") { fix_proof(e, argv[2]) }
         else if equal(argv[1], "stale") { stale(e) }
         else { unavailable(e) }

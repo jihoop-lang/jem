@@ -1,5 +1,6 @@
 import "@jway/automation.jhps" as way
-import "window.jhps" { ready, saved }
+import "window.jhps" { ready }
+import "@termtests/terminal.jhps" { wait_file }
 
 fn pixel(img, x, y) {
     let start = 4 * (980*y + x)
@@ -45,10 +46,10 @@ way.session(fn(d) {
     way.key(w, "Return")
     way.key(w, "Ctrl+s")
     let corrected = source.replace("squarx", "square")
-    saved(file, corrected + "\nprintln")
+    wait_file(file, corrected + "\nprintln")
     way.key(w, "Ctrl+z")
     way.key(w, "Ctrl+s")
-    saved(file, corrected + "\npri")
+    wait_file(file, corrected + "\npri")
     assert(read_text("math.jhp") == native)
     way.request_close(w)
     assert(way.wait(app) == 0)

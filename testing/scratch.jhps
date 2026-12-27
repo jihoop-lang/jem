@@ -1,4 +1,5 @@
 import "@jway/automation.jhps" as way
+import "@termtests/terminal.jhps" { wait_file }
 
 way.session(fn(d) {
     let app = way.launch(d, [env("JEM"), "--safe-mode"])
@@ -14,8 +15,7 @@ way.session(fn(d) {
     way.key(w, "Ctrl+s")
     way.type_text(w, "one file.txt")
     way.key(w, "Return")
-    way.sync(w)
-    assert(read_text("one file.txt") == "one\n한글 끝")
+    wait_file("one file.txt", "one\n한글 끝")
     way.key(w, "Ctrl+End")
     way.type_text(w, "!")
     way.key(w, "Ctrl+Shift+s")

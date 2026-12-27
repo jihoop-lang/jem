@@ -60,6 +60,12 @@ group workspace "Buffers and interactive PTYs on a private jway display" optiona
         exec "cp" "${root}/tests/data/first.gif" "motion.gif"
         exec "${script}" "run" "--offline" "${root}/testing/inline.jhps" timeout 20
     }
+    test lesson "Deliver every keystroke and run a Jihoop lesson while scaling an image" {
+        exec "cp" "${root}/tests/data/rgba.png" "picture.png"
+        exec "ln" "-s" "${jihoop}" "jihoop"
+        env "PATH" "${tmp}:${path}"
+        exec "${script}" "run" "--offline" "${root}/testing/lesson.jhps" timeout 20
+    }
     test terminal "Run an interactive shell, commit Korean once, copy, paste, resize and interrupt" {
         exec "${script}" "run" "--offline" "${root}/testing/terminal.jhps" "--" "${root}/out/terminal.bmp" timeout 20
     }

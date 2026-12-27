@@ -62,6 +62,10 @@ fn loop(e: *ed.Editor) -> i64 {
         if e.dirty && now >= frame {
             if !view.draw(e) { return error("Drawing failed") }
             frame = now + 12
+            // A large image can take longer than one frame to draw.
+            // Give queued input and PTY output a turn before repainting.
+            let shown = os_millis()
+            if frame <= shown { frame = shown + 1 }
             e.dirty = false
         }
         var wait = if e.dirty { frame - now } else { ed.image_wait(e, os_millis()) }

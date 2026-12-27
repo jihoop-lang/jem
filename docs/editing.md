@@ -97,6 +97,10 @@ lead to a fix at an earlier declaration, changing `let` to `var`. Jem
 checks the active file, cursor, selection and open document versions again
 before applying the suggestion.
 
+Try `println([4, 2].length)`. Jem offers to replace `length` with `len`.
+For `.length()`, read the hint and write `.len` yourself. Changing one
+word would leave a pair of unwanted parentheses.
+
 ## Add a missing import
 
 Open `scores.jhp` and enter `println(sum([14, 28]))`. Press **Ctrl+.**.

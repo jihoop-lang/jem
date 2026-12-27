@@ -4,6 +4,17 @@ Click **>_** to start a shell. Run `pwd` and compare its output with the directo
 
 ![A Jem terminal below the source](@/terminal.png)
 
+With Jihoop 0.19 installed, run this in the panel. Even while scaling
+an image in the other pane, Jem can process a burst of keystrokes
+between repaints.
+
+```sh
+jihoop run -e 'fn square(n) = n * n; println([for n in 1..=4 => square(n)])'
+```
+
+You should see `[1, 4, 9, 16]`. Change `4` to `5` and run it again.
+For a guided lesson in the panel, enter `jihoop learn`.
+
 ## Focus and sessions
 
 | Keys or control | Action | Alt+X command |
