@@ -449,7 +449,7 @@ fn document(e: *Editor, b: *ws.Buffer) -> bool {
         let end = doc.finish(&b.d, pos)
         if !line(e, b, TOP + i * CH, b.line + i, pos, end, result) { return false }
         if end == b.d.size { break }
-        pos = end + 1
+        pos = doc.next(&b.d, end)
         i += 1
     }
     if b.d.size == 0 && e.pending.len == 0 && e.prompt == 0 && w.width > 520 &&

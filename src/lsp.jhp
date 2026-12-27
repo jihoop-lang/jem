@@ -329,7 +329,7 @@ fn line_start(d: *doc.Doc, line: i64) -> i64 {
     while row < line {
         let last = doc.finish(d, start)
         if last == d.size { return -1 }
-        start = last + 1
+        start = doc.next(d, last)
         row += 1
     }
     start

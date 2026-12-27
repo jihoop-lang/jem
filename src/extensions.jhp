@@ -22,7 +22,7 @@ pub struct Host {
     task: thread.Thread, busy: bool, cancel: i64, deadline: i64
     reload: bool, candidate: Map, name: *u8, input: *u8, size: i64
     buffer_id: i64, version: i64, point: i64, mark: i64, start: i64, end: i64
-    path: *u8, line: i64, modified: bool, result: *u8, edit: bool, notice: *u8
+    path: *u8, line: i64, modified: bool, crlf: bool, result: *u8, edit: bool, notice: *u8
     argc: i64, args: [129]*u8
 }
 
@@ -273,6 +273,7 @@ fn worker(h: *Host) {
         field(b, h.buffer_id)
         field(b, h.buffer_id >> 32)
         mem.push(b, if h.modified { 1 } else { 0 })
+        mem.push(b, if h.crlf { 1 } else { 0 })
         mem.append_string(b, h.name)
         mem.append_string(b, h.path)
         mem.append(b, h.input, h.size)
@@ -306,6 +307,7 @@ pub fn submit(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region:
     h.version = d.version
     h.buffer_id = d.id
     h.modified = d.state != d.saved
+    h.crlf = !reload && doc.use_crlf(d)
     h.reload = reload
     h.cancel = 0
     h.edit = false

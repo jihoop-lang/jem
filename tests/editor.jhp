@@ -32,6 +32,42 @@ pub fn test_unicode() -> i64 {
     0
 }
 
+// Move, erase and search across complete CRLF pairs, including an empty line.
+pub fn test_crlf() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "한\r\n\r\né\r\n"
+    doc.load(&d, text, length(text))
+    if doc.finish(&d, 0) != 3 || doc.locate(&d, 0, 99) != 3 || doc.next(&d, 3) != 5 ||
+        doc.previous(&d, 5) != 3 { return 1 }
+    doc.move(&d, 3, false)
+    doc.vertical(&d, 1, false)
+    if d.point != 5 || d.row != 1 || doc.column(&d) != 0 { return 2 }
+    doc.vertical(&d, 1, false)
+    if d.point != 10 || d.row != 2 || doc.column(&d) != 1 { return 3 }
+    doc.erase(&d, false)
+    if !same(&d, "한\r\n\r\né") { return 4 }
+    doc.undo(&d)
+    doc.move(&d, 5, false)
+    doc.erase(&d, true)
+    if !same(&d, "한\r\né\r\n") || d.row != 0 || d.point != 3 { return 5 }
+    doc.undo(&d)
+    if !same(&d, text) || d.point != 5 || d.row != 1 || doc.find(&d, "\r", 1, a) ||
+        doc.find(&d, "\n", 1, a) || !doc.find(&d, "한\r\n", 5, a) || d.mark != 0 || d.point != 5 { return 6 }
+    // An edit can turn a lone CR into part of a line break.
+    doc.load(&d, "a\rx\nb\r", 6)
+    doc.move(&d, 2, false)
+    doc.erase(&d, false)
+    if !same(&d, "a\r\nb\r") || d.point != 3 || d.row != 1 || doc.finish(&d, 3) != 5 { return 7 }
+    doc.undo(&d)
+    if !same(&d, "a\rx\nb\r") || d.point != 2 || d.row != 0 { return 8 }
+    doc.redo(&d)
+    if !same(&d, "a\r\nb\r") || d.point != 3 || d.row != 1 { return 9 }
+    mem.release(a)
+    0
+}
+
 // Restore multi-line selections and discard redo after a new edit.
 pub fn test_history() -> i64 {
     let a = mem.arena()

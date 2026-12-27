@@ -141,6 +141,26 @@ bind(jem, "C-d", "shout")`
     0
 }
 
+fn crlf(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
+    let source = `command(jem, "bracket", fn c => edit(format(c.mem, f"[{c.text}]")))`
+    doc.load(d, source, length(source))
+    if !ext.submit(h, d, "", "", true, true) || !equal(wait(h, d), "Extensions ready") { return 1 }
+    let text = "한\r\nend"
+    doc.load(d, text, length(text))
+    if !ext.submit(h, d, "bracket", "", false, false) || !equal(wait(h, d), "Applied command") { return 2 }
+    if d.size != 10 || d.point != 5 || !equal_bytes(d.data, "[한]\r\n", 7) { return 3 }
+    if !ext.submit(h, d, "duplicate-line", "", false, false) || !equal(wait(h, d), "Applied command") { return 4 }
+    if d.size != 17 || !equal_bytes(d.data, "[한]\r\n[한]\r\n", 14) { return 5 }
+    doc.undo(d)
+    doc.move(d, d.size, false)
+    if !ext.submit(h, d, "duplicate-line", "", false, false) || !equal(wait(h, d), "Applied command") { return 6 }
+    if d.size != 15 || !equal_bytes(d.data, "[한]\r\nend\r\nend", d.size) { return 7 }
+    doc.move(d, 0, true)
+    if !ext.submit(h, d, "bracket", "", false, false) || !equal(wait(h, d), "Applied command") { return 8 }
+    if d.size != 17 || !equal_bytes(d.data, "[[한]\r\nend\r\nend]", d.size) { return 9 }
+    0
+}
+
 fn evaluate(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
     h.config = "examples/init.jhp"
     let src = file.read(a, h.config, 65536)
@@ -176,6 +196,9 @@ pub fn test_live(ctx: *Context) { exercise(ctx, check) }
 
 // Compose extensions, rebind a default key and transform Unicode text.
 pub fn test_defaults(ctx: *Context) { exercise(ctx, defaults) }
+
+// Omit the line ending from c.text and preserve it when duplicating a CRLF line.
+pub fn test_crlf(ctx: *Context) { exercise(ctx, crlf) }
 
 // Re-evaluate a saved init file with named functions without duplicating declarations.
 pub fn test_evaluate(ctx: *Context) { exercise(ctx, evaluate) }

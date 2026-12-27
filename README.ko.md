@@ -239,7 +239,12 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 계약을 나타내는 `requires`와 `ensures`도 강조합니다. 그 밖의 텍스트 파일은
 일반 텍스트로 엽니다.
 
-NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 열며 새 줄에는 LF를 넣습니다.
+NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기거나 글자를
+선택하고 지울 때 CRLF를 줄바꿈 하나로 처리합니다. Enter는 현재 줄의 줄바꿈
+방식을 따르고 마지막 줄에서는 앞줄의 방식을 따릅니다. 줄바꿈을 모두 지워도
+원본 파일의 첫 줄바꿈 방식을 기억합니다. 새 파일은 LF로 시작합니다.
+붙여 넣은 내용은 바이트 그대로 유지합니다.
+
 파일 열기와 저장은 동기식입니다. 저장 전 디스크와 원본을 비교한 뒤
 같은 디렉터리의 임시 파일로 교체합니다. 기존 파일은 사용자가 소유하고
 쓸 수 있으며 하드 링크가 하나여야 합니다. 심볼릭 링크는 거부합니다.
@@ -287,7 +292,9 @@ bind(jem, "M-r", "build")
 `fn my_command(c: *Context) -> Reply { ... }`처럼 함수를 따로 정의하고
 `command(jem, "my-command", my_command)`로 등록할 수 있습니다.
 
-- `c.text`에는 선택 영역 또는 마지막 줄바꿈을 뺀 현재 줄이 들어 있습니다.
+- `c.text`에는 선택 영역 그대로 또는 끝의 LF나 CRLF를 뺀 현재 줄이 들어
+  있습니다. `c.newline`은 Enter를 눌렀을 때 들어가는 줄바꿈입니다.
+  기본 명령 `duplicate-line`은 이 값을 두 사본 사이에 넣습니다.
   `edit(text)`는 그 범위를 교체합니다. `insert(text)`는 커서 위치에 삽입하거나
   선택 영역을 교체하고 `message(text)`는 안내를 표시합니다.
 - `c.path`, `c.line`, `c.selected`, `c.modified`는 명령을 요청한 시점의 경로,
@@ -453,6 +460,12 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 `jihoop test buffers/images buffers/viewport`로 읽기 전용 이미지 탭과 배율을
 검사합니다. `jihoop test workspace/images workspace/inline`으로 전용 화면에서
 투명도, GIF 재생, 이미지 아래 터미널의 출력을 확인하세요.
+
+`jihoop test editor/crlf buffers/crlf extensions/crlf lsp/crlf`로 편집,
+확장 명령과 정의 이동에서 줄바꿈 처리를 검사하세요.
+`jihoop test display/crlf`는 비공개 화면에서 클립보드 내용과 저장한
+파일의 바이트까지 확인합니다.
+
 `jihoop test buffers extensions/buffers extensions/terminal`은 버퍼 수명과
 확장 응답을 검사합니다. 선택 검사 `workspace`는 이웃한 jterm의 테스트
 도구와 비공개 jway 화면을 사용합니다. 예제는

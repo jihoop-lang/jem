@@ -91,6 +91,20 @@ fn complete(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn crlf(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "let 색 = 42\r\n\r\nprintln(색)\r\n"
+    doc.insert(d, code, length(code))
+    let end = length("let 색 = 42")
+    if !lsp.jump(d, 0, end) || d.point != end || lsp.jump(d, 0, end + 1) { return 1 }
+    if !lsp.jump(d, 1, 0) || d.point != end + 2 || lsp.jump(d, 1, 1) { return 2 }
+    if !lsp.jump(d, 2, 8) || d.point != end + 12 { return 3 }
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || e.language.last.error[0] != 0 || d.point != 4 || d.row != 0 { return 4 }
+    if !lsp.jump(d, 3, 0) || d.point != d.size || lsp.jump(d, 4, 0) { return 5 }
+    0
+}
+
 fn matches(d: *doc.Doc, text: *u8) -> bool {
     if d.size != length(text) { return false }
     for i in 0..d.size {
@@ -438,6 +452,9 @@ pub fn test_definitions(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", def
 
 // Pick and undo a completion next to Unicode text and respect grapheme boundaries.
 pub fn test_complete(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", complete) }
+
+// Follow a definition across CRLF and reject positions inside line endings.
+pub fn test_crlf(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", crlf) }
 
 // Preview the first native error after emoji, cancel, accept via Alt+X and undo without saving.
 pub fn test_fix(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.txt", fix) }

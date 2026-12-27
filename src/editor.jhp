@@ -76,7 +76,7 @@ pub fn scroll(e: *Editor, b: *ws.Buffer, delta: i64) {
     while n > 0 {
         let last = doc.finish(&b.d, b.top)
         if last == b.d.size { break }
-        b.top = last + 1
+        b.top = doc.next(&b.d, last)
         b.line += 1
         n -= 1
     }
@@ -122,7 +122,7 @@ fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
     while n > 0 {
         let end = doc.finish(d, line)
         if end == d.size { break }
-        line = end + 1
+        line = doc.next(d, end)
         n -= 1
     }
     doc.move(d, doc.locate(d, line, (x - LEFT) / CW + b.left), extend)
@@ -597,7 +597,11 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         }
         if code == ui.END { doc.move(d, if ctrl { d.size } else { doc.finish(d, d.point) }, extend); return }
         if code == 8 || code == ui.DELETE { doc.erase(d, code == 8); return }
-        if code == 13 { insert(e, "\n", 1); return }
+        if code == 13 {
+            if doc.use_crlf(d) { insert(e, "\r\n", 2) }
+            else { insert(e, "\n", 1) }
+            return
+        }
         if code == 9 { insert(e, "\t", 1); return }
     }
     if (mods & (ui.CTRL | ui.ALT | ui.SUPER)) == 0 && code <= 0x10ffff && tui.printable(code) {

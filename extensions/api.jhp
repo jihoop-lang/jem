@@ -9,6 +9,7 @@ pub struct Context {
     compiler: str
     mem: *mem.Arena
     text: str
+    newline: str
     path: str
     buffer_id: i64
     line: i64

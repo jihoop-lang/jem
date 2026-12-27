@@ -17,7 +17,7 @@ fn receive(a: *mem.Arena, n: i64) -> *u8 {
 }
 
 fn respond(j: *Editor, a: *mem.Arena) -> bool {
-    let h = receive(a, 23)
+    let h = receive(a, 24)
     if h == null { return false }
     let path_len = number(h + 6)
     let text_len = number(h + 10)
@@ -30,6 +30,7 @@ fn respond(j: *Editor, a: *mem.Arena) -> bool {
         mem: a, editor: j, compiler: j.compiler, text: str(text), path: str(path),
         buffer_id: number(h + 14) | (number(h + 18) << 32),
         line: number(h + 2), selected: h[1] == 1, modified: h[22] == 1,
+        newline: if h[23] == 1 { "\r\n" } else { "\n" },
     }
     var result = invoke(&c, str(name), c.text)
     if result.text.len > 65536 || (result.kind != 'T' && contains(result.text, "\0")) {

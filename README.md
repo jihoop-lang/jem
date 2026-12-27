@@ -232,7 +232,12 @@ syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
 
-Jem accepts regular UTF-8 files up to 8 MiB without NUL. It inserts LF.
+Jem accepts regular UTF-8 files up to 8 MiB without NUL. Cursor movement,
+selection and deletion treat CRLF as one line break. Enter follows the
+current line's ending, or the previous line's ending on the last line.
+If you remove all line breaks, Jem remembers the first ending from the
+original file. New files start with LF. Pasting keeps the supplied bytes.
+
 Open and save use synchronous local file I/O. Saving compares the original
 bytes with the current disk contents before replacing an owned, writable,
 single-link file with a sibling temporary file. Existing symbolic links
@@ -281,7 +286,9 @@ A callback takes a `*Context` and returns a `Reply`. For a longer command,
 write `fn my_command(c: *Context) -> Reply { ... }` and pass its name to
 `command(jem, "my-command", my_command)`.
 
-- `c.text` contains the selection or current line without the final LF.
+- `c.text` contains the exact selection or the current line without its LF
+  or CRLF. `c.newline` is the line break Enter would insert. The default
+  `duplicate-line` command uses it to separate the copies.
   `edit(text)` replaces that range. `insert(text)` inserts at the cursor
   or replaces the selection. `message(text)` displays a notice.
 - `c.path`, `c.line`, `c.selected` and `c.modified` describe the snapshot.
@@ -446,6 +453,11 @@ a callback waits and a producer streams notifications.
 Use `jihoop test buffers/images buffers/viewport` for read-only image tabs
 and zoom. Run `jihoop test workspace/images workspace/inline` to check
 transparency, GIF playback and a terminal below a picture on a private display.
+
+Run `jihoop test editor/crlf buffers/crlf extensions/crlf lsp/crlf` to check
+line endings across edits, commands and navigation. `jihoop test display/crlf`
+also checks clipboard contents and saved bytes on a private display.
+
 Use `jihoop test buffers extensions/buffers extensions/terminal` for buffer
 lifetime and extension replies. The optional `workspace` group uses the
 sibling jterm test helpers and a private jway display. Try

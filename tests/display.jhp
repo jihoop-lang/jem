@@ -66,6 +66,37 @@ pub fn test_scratch(ctx: *Context) {
     expect_equal(read(ctx, "copy.txt"), "one\n한글 끝!")
 }
 
+// Copy a whole CRLF, rejoin and split its lines, duplicate and save.
+pub fn test_crlf(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let file = "note.txt"
+    let original = "한\r\n끝"
+    write(ctx, file, original)
+    let app = way.launch(d, [getenv(ctx, "JEM"), file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "End")
+    let first = (70 * 980 + 100) * 4
+    way.wait_pixels(w, fn img => img[first..first + 4] == "\xc0\xe1\x73\xff")
+    way.key(w, "Shift+Right")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "\r\n")
+    way.key(w, "Right")
+    way.key(w, "BackSpace")
+    way.key(w, "Return")
+    way.key(w, "Ctrl+d")
+    let third = (120 * 980 + 100) * 4
+    way.wait_pixels(w, fn img => img[third..third + 4] == "\xc0\xe1\x73\xff")
+    way.key(w, "Ctrl+s")
+    wait_file(file, "한\r\n끝\r\n끝")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    wait_file(file, original)
+    way.request_close(w)
+    finish(w)
+}
+
 // Compose Korean text, undo, save and guard an unsaved close.
 pub fn test_edit(ctx: *Context) {
     let d = desktop(ctx, 1280, 960)

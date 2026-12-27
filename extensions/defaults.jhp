@@ -28,7 +28,7 @@ pub fn defaults(compiler: str) -> *Editor {
     let j = mem.alloc_one(Editor, a)
     j.mem = a
     j.compiler = compiler
-    command(j, "duplicate-line", fn c => edit(format(c.mem, f"{c.text}\n{c.text}")))
+    command(j, "duplicate-line", fn c => edit(format(c.mem, f"{c.text}{c.newline}{c.text}")))
     command(j, "uppercase", fn c => edit(upper(c.mem, c.text)))
     command(j, "lowercase", fn c => edit(lower(c.mem, c.text)))
     command(j, "sort-lines", sorted)

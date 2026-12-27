@@ -28,6 +28,43 @@ fn finish(e: *ed.Editor) {
 
 fn text(e: *ed.Editor, s: *u8) { ed.event(e, ui.Commit(s, length(s))) }
 
+// Keep CRLF intact across End, selection, scrolling, clicks and Enter.
+pub fn test_crlf() -> i64 {
+    let e = editor(mem.arena())
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "a\r\nb\n한\r\nz"
+    doc.load(d, source, length(source))
+    ed.key(e, ui.END, 0)
+    if d.point != 1 || doc.column(d) != 1 { return 1 }
+    ed.key(e, ui.RIGHT, ui.SHIFT)
+    if d.mark != 1 || d.point != 3 || d.row != 1 { return 2 }
+    ed.key(e, 13, 0)
+    if d.point != 3 || d.size != length(source) || !equal_bytes(d.data, "a\r\n", 3) { return 3 }
+    ed.key(e, ui.END, 0)
+    ed.key(e, 13, 0)
+    if d.point != 5 || d.row != 2 || !equal_bytes(d.data, "a\r\nb\n\n", 6) { return 4 }
+    ed.key(e, 'z', ui.CTRL)
+    ed.key(e, ui.HOME, ui.CTRL)
+    ed.scroll(e, b, 1)
+    if b.top != 3 || b.line != 1 { return 5 }
+    ed.event(e, ui.Click(300, ed.TOP + ed.CH + 4))
+    if d.point != 8 || d.row != 2 || doc.column(d) != 2 { return 6 }
+    ed.key(e, ui.END, ui.CTRL)
+    ed.key(e, 13, 0)
+    if d.row != 4 || d.size != length(source) + 2 || !equal_bytes(d.data + length(source), "\r\n", 2) { return 7 }
+    doc.load(d, "a\r\nb", 4)
+    ed.key(e, ui.END, 0)
+    ed.key(e, ui.DELETE, 0)
+    ed.key(e, 13, 0)
+    if d.size != 4 || !equal_bytes(d.data, "a\r\nb", 4) { return 8 }
+    ed.key(e, 'n', ui.CTRL)
+    ed.key(e, 13, 0)
+    if e.buffers.active.d.size != 1 || e.buffers.active.d.data[0] != '\n' { return 9 }
+    finish(e)
+    0
+}
+
 // Keep image buffers read-only across commands, IME, late paste, tab switches and close.
 pub fn test_images(ctx: *Context) -> i64 {
     let a = mem.arena()
