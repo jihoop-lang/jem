@@ -1,0 +1,41 @@
+import "@jway/automation.jhps" as way
+import "window.jhps" { ready, saved }
+
+fn pixel(img, x, y) {
+    let start = 4 * (980*y + x)
+    img[start:start+4]
+}
+
+fn preview(img) {
+    pixel(img, 6, 570) == b"\x30\x25\x34\xff" && pixel(img, 6, 600) == b"\x32\x35\x19\xff"
+}
+
+way.session(fn(d) {
+    let file = "first fix.jhp"
+    let source = "let answer = 42\nif answer = 42 {{\n    println(\"Correct!\")\n}}\n"
+    write_text(file, source)
+    let app = way.launch(d, [env("JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let red = b"\x89\x89\xff\xff"
+    way.wait_pixels(w, img => pixel(img, 184, 106) == red)
+    way.key(w, "Ctrl+.")
+    way.wait_pixels(w, preview)
+    way.screenshot(d, args[0] + "/lsp-fix.bmp")
+    way.key(w, "Escape")
+    way.wait_pixels(w, img => !preview(img) && pixel(img, 184, 106) == red)
+    way.key(w, "Alt+x")
+    way.type_text(w, "quick-fix")
+    way.key(w, "Return")
+    way.wait_pixels(w, preview)
+    way.key(w, "Return")
+    way.wait_pixels(w, img => !preview(img) && pixel(img, 184, 106) != red)
+    assert(read_text(file) == source)
+    way.key(w, "Ctrl+s")
+    saved(file, source.replace("if answer =", "if answer =="))
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    saved(file, source)
+    way.request_close(w)
+    assert(way.wait(app) == 0)
+}, width=980, height=660)

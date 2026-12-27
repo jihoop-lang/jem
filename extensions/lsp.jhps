@@ -2,6 +2,7 @@
 // translates between editor jobs and JSON-RPC. It never loads user commands.
 import "@std/io.jhps" { read_exact }
 import "@std/path.jhps" as path
+import "quickfix.jhps" { replacement }
 
 fn word(n) { to_bytes(n, 4, "little") }
 fn number() { int_from_bytes(read_exact(0, 4), "little") }
@@ -104,6 +105,9 @@ fn synchronize(files, active) {
         if change == false {
             send("textDocument/didSave", {"textDocument": doc})
         } else if uri in versions {
+            // A new check must publish its own diagnostic before a fix can
+            // use that range, even if the previous error looked identical.
+            if uri in errors { errors.pop(uri) }
             versions[uri] += 1
             doc.version = versions[uri]
             send("textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": change}]})
@@ -130,6 +134,20 @@ fn diagnostic(uri) {
     let last = err.range.end
     let end = if first.line == last.line { last.character } else { first.character + 1 }
     word(first.line) + word(first.character) + word(end) + clean(err.message, 400) + b"\0"
+}
+
+fn quick_fix(uri) {
+    let error = get(errors, uri, null)
+    if error == null || !uri.ends_with(".jhp") || !get(hello.capabilities, "codeActionProvider", false) {
+        return b""
+    }
+    let actions = call("textDocument/codeAction", {
+        "textDocument": {"uri": uri}, "range": error.range,
+        "context": {"diagnostics": [error], "only": ["quickfix"]}
+    })
+    let fix = replacement(uri, actions)
+    if fix == null { return b"" }
+    word(fix[0]) + word(fix[1]) + word(fix[2]) + bytes(fix[3]) + b"\0"
 }
 
 fn answer(action, result) {
@@ -164,10 +182,17 @@ while true {
         files[uri] = if mode == b"T" { field() } else if mode == b"V" { false } else { null }
         active = uri
     }
-    synchronize(files, active)
-    let method = if action == b"D" { "definition" } else if action == b"C" { "completion" } else { "hover" }
-    let result = query(active, method, row, col)
-    let body = diagnostic(active) + answer(action, result)
+    // A fix targets the first underlined diagnostic. Drain even the active
+    // notification before using its range, including on the first command.
+    let fix = action == b"F"
+    synchronize(files, if fix { null } else { active })
+    var reply = b""
+    if fix { reply = quick_fix(active) }
+    else {
+        let method = if action == b"D" { "definition" } else if action == b"C" { "completion" } else { "hover" }
+        reply = answer(action, query(active, method, row, col))
+    }
+    let body = diagnostic(active) + reply
     write_fd(1, word(len(body)) + body)
 }
 call("shutdown", null)

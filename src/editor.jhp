@@ -34,6 +34,7 @@ pub const RENAME = 6
 pub const GIT = 7
 pub const MESSAGE = 8
 pub const COMPLETE = 9
+pub const FIX = 10
 pub const DIVIDER = 32
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -345,10 +346,12 @@ pub fn run(e: *Editor, name: *u8) {
     let config = equal(name, "reload-config")
     if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
-    if equal(name, "goto-definition") || equal(name, "show-hover") || equal(name, "complete-symbol") {
+    let fix = equal(name, "quick-fix")
+    if fix || equal(name, "goto-definition") || equal(name, "show-hover") || equal(name, "complete-symbol") {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
+        if fix && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
         if !lsp.supported(b) { e.notice = "Open a .jhp or .jhps file first"; return }
-        let action = if equal(name, "goto-definition") { lsp.DEFINITION }
+        let action = if fix { lsp.FIX } else if equal(name, "goto-definition") { lsp.DEFINITION }
             else if equal(name, "show-hover") { lsp.HOVER } else { lsp.COMPLETE }
         if action == lsp.COMPLETE && d.point != d.mark { e.notice = "Clear the selection first"; return }
         lsp.request(&e.language, w, action)
@@ -376,6 +379,30 @@ pub fn run(e: *Editor, name: *u8) {
         else if equal(name, "cut") { copy(e, true) }
         else { e.notice = "Unknown command" }
     }
+}
+
+// Never apply a replacement while part of its preview is clipped.
+pub fn fix_fits(e: *Editor, fix: *lsp.Fix) -> bool {
+    let cells = (e.window.width - 128) / 9
+    e.window.height >= 195 && e.window.width >= 448 &&
+        tui.width(fix.before, length(fix.before)) <= cells &&
+        tui.width(fix.after, length(fix.after)) <= cells
+}
+
+fn apply_fix(e: *Editor) {
+    let fix = lsp.preview(&e.language, &e.buffers)
+    if e.safe || fix == null {
+        prompt(e, 0)
+        e.notice = "Quick fix expired. Press Ctrl+. to check again."
+        return
+    }
+    if !fix_fits(e, fix) { return }
+    let b = e.buffers.active
+    let end = fix.offset + fix.end - fix.start
+    let ok = doc.replace(&b.d, fix.offset, end, fix.after, length(fix.after))
+    prompt(e, 0)
+    if ok { b.follow = true }
+    else { e.notice = "Cannot apply quick fix" }
 }
 
 fn accept(e: *Editor) {
@@ -412,6 +439,7 @@ fn accept(e: *Editor) {
 
 fn insert(e: *Editor, s: *u8, n: i64) {
     if n <= 0 || e.prompt == GIT { return }
+    if e.prompt == FIX { prompt(e, 0) }
     if e.prompt == 0 && !ws.editable(e.buffers.active) { return }
     e.dirty = true
     e.notice = null
@@ -473,6 +501,14 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     let b = e.buffers.active
     let d = &b.d
     let c = if code < 128 { ascii_lower(code as u8) } else { 0 as u8 }
+    if e.prompt == FIX {
+        if code == 13 {
+            if mods == 0 { apply_fix(e) }
+            return
+        }
+        // Ordinary typing and movement dismiss the preview and continue.
+        if code != 27 { prompt(e, 0) }
+    }
     if e.prompt == GIT { git_key(e, code, c, mods); return }
     if e.prompt == MESSAGE {
         if code == 27 || (mods == ui.CTRL && c == 'g') { prompt(e, GIT); return }
@@ -675,6 +711,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
         }
         ui.Preedit(data, n, begin, end) => {
             if e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
+            if e.prompt == FIX && n > 0 { prompt(e, 0) }
             if term { terminal_event(e, ev); return }
             e.pending.len = 0
             mem.append(e.pending, data, n)
@@ -739,6 +776,10 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
                     copy_bytes(&e.hover[0], r.hover, length(r.hover) + 1)
                     e.notice = &e.hover[0]
                 }
+            } else if action == lsp.FIX && e.pending.len == 0 {
+                if r.error[0] == 0 { e.notice = "No errors in this file" }
+                else if lsp.preview(c, &e.buffers) == null { e.notice = "No quick fix for the first error" }
+                else { prompt(e, FIX) }
             } else if action == lsp.COMPLETE {
                 let d = &e.buffers.active.d
                 if r.offered == 0 { e.notice = "No matching completion" }

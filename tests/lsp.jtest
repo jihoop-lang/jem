@@ -4,11 +4,17 @@ group lsp "Live Jihoop and Script language server" optional {
     each { exec "${jihoop}" "run" "--offline" "tests/lsp.jhp" "--" "${source}" "${tmp}" expect }
     case bridge "Follow an unsaved native function and refresh import errors across edits and close" "bridge"
     case complete "Pick and undo a completion next to Unicode text and respect grapheme boundaries" "complete"
+    case fix "Preview the first native error after emoji, cancel, accept via Alt+X and undo without saving" "fix"
+    case fix-stale "Reject stale edits and fix a declaration on a different line from the error" "fix-stale"
     case stale "Ignore stale requests after movement, typing, Escape and switching away and back" "stale"
     case unavailable "Keep safe mode offline and retry an unavailable runtime on demand" "unavailable"
 }
 
 group lsp-ui "Language server in a private jway display" optional {
+    test fix "Preview with Ctrl+., cancel and accept from the command palette without saving" {
+        use desktop
+        exec "${script}" "run" "--offline" "${root}/testing/quickfix.jhps" "--" "${root}/out" timeout 20
+    }
     test edit "Clear an unsaved diagnostic, follow F12 across languages and undo a completion" {
         use desktop
         exec "${script}" "run" "--offline" "${root}/testing/lsp.jhps" "--" "${root}/out" timeout 20

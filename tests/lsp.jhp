@@ -80,6 +80,109 @@ fn complete(e: *ed.Editor) -> i64 {
     0
 }
 
+fn matches(d: *doc.Doc, text: *u8) -> bool {
+    if d.size != length(text) { return false }
+    for i in 0..d.size {
+        if *doc.at(d, i) != text[i] { return false }
+    }
+    true
+}
+
+fn fix(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    ed.key(e, '.', ui.CTRL)
+    if e.language.enabled || e.notice == null { return 1 }
+    let path = mem.join(w.arena, root, "/한 #%.jhp")
+    if !ed.visit(e, path) { return 2 }
+    let d = &w.active.d
+    let code = "// example\r\nprintln(\"é😀\"); pritnln(2)\n"
+    doc.insert(d, code, length(code))
+    doc.move(d, 1, true)
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != ed.FIX || !matches(d, code) { return 3 }
+    let change = lsp.preview(&e.language, w)
+    if change == null || change.row != 1 || change.start != 20 ||
+       !equal(change.before, "pritnln") || !equal(change.after, "println") { return 4 }
+    // Refuse a split accent, an interior UTF-8 byte and a range past EOL.
+    let original = *change
+    change.before = null
+    change.start = 9
+    change.end = 10
+    if lsp.preview(&e.language, w) != null { return 5 }
+    change.start = 13
+    change.end = 16
+    if lsp.preview(&e.language, w) != null { return 15 }
+    change.start = 20
+    change.end = 99
+    if lsp.preview(&e.language, w) != null { return 6 }
+    *change = original
+    ed.key(e, 27, 0)
+    if e.prompt != 0 || !matches(d, code) || d.point != 1 || d.mark != d.size { return 7 }
+    ed.key(e, 'x', ui.ALT)
+    mem.append_string(e.input, "quick")
+    if !equal(ed.suggestion(e, 0), "quick-fix") { return 8 }
+    ed.key(e, 13, 0)
+    if !settle(e) || e.prompt != ed.FIX { return 9 }
+    e.window.width = 180
+    ed.key(e, 13, 0)
+    if e.prompt != ed.FIX || !matches(d, code) { return 10 }
+    e.window.width = 980
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || !matches(d, "// example\r\nprintln(\"é😀\"); println(2)\n") ||
+       !settle(e) || e.language.last.error[0] != 0 { return 11 }
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != 0 || e.notice == null { return 12 }
+    ed.key(e, 'z', ui.CTRL)
+    if !matches(d, code) || d.point != 1 || d.mark != d.size || os_file_info(path, false).status != -2 { return 13 }
+    let unknown = "println(unmatched_identifier)"
+    doc.replace(d, 0, d.size, unknown, length(unknown))
+    ed.run(e, "quick-fix")
+    if !settle(e) || e.prompt != 0 || e.notice == null ||
+       !equal(e.notice, "No quick fix for the first error") || !matches(d, unknown) { return 14 }
+    0
+}
+
+fn fix_stale(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let other = w.active
+    if !ed.visit(e, mem.join(w.arena, root, "/score.jhp")) { return 1 }
+    let b = w.active
+    let d = &b.d
+    let code = "let score = 1\nscore = 2"
+    doc.insert(d, code, length(code))
+    ed.run(e, "quick-fix")
+    if ed.poll_language(e, os_millis()) < 0 { return 2 }
+    ed.select_buffer(e, other)
+    ed.select_buffer(e, b)
+    if !settle(e) || e.prompt != 0 { return 3 }
+    ed.run(e, "quick-fix")
+    if ed.poll_language(e, os_millis()) < 0 { return 4 }
+    doc.insert(d, " ", 1)
+    doc.undo(d)
+    if !settle(e) || e.prompt != 0 || !matches(d, code) { return 5 }
+    ed.run(e, "quick-fix")
+    if !settle(e) || e.prompt != ed.FIX { return 6 }
+    doc.insert(&other.d, "// changed", 10)
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || !matches(d, code) { return 7 }
+    ed.run(e, "quick-fix")
+    if !settle(e) || e.prompt != ed.FIX { return 8 }
+    doc.move(d, 0, true)
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || !matches(d, code) { return 9 }
+    ed.run(e, "quick-fix")
+    if !settle(e) || e.prompt != ed.FIX { return 10 }
+    // The offending assignment and its replacement live on different lines.
+    let change = lsp.preview(&e.language, w)
+    if change == null || change.row != 0 || e.language.last.row != 1 ||
+       !equal(change.before, "let") || !equal(change.after, "var") { return 11 }
+    ed.key(e, 13, 0)
+    if !matches(d, "var score = 1\nscore = 2") || d.point != 3 { return 12 }
+    ed.key(e, 'z', ui.CTRL)
+    if !matches(d, code) || d.point != 0 || d.mark != d.size { return 13 }
+    0
+}
+
 fn stale(e: *ed.Editor) -> i64 {
     let d = &e.buffers.active.d
     let source = "let name = 3\nprintln(name)"
@@ -109,6 +212,9 @@ fn stale(e: *ed.Editor) -> i64 {
 
 fn unavailable(e: *ed.Editor) -> i64 {
     e.safe = true
+    ed.key(e, '.', ui.CTRL)
+    if e.notice == null || !equal(e.notice, "Language server disabled in safe mode") ||
+       e.language.enabled || e.language.busy { return 4 }
     ed.key(e, ui.F12, 0)
     if e.notice == null || e.language.enabled || e.language.busy { return 1 }
     e.safe = false
@@ -134,6 +240,8 @@ fn main(argc: i64, argv: **u8) -> i64 {
     if !ed.visit(e, mem.join(a, argv[2], "/한 #%.jhps")) { return 101 }
     let status = if equal(argv[1], "bridge") { bridge(e, argv[2]) }
         else if equal(argv[1], "complete") { complete(e) }
+        else if equal(argv[1], "fix") { fix(e, argv[2]) }
+        else if equal(argv[1], "fix-stale") { fix_stale(e, argv[2]) }
         else if equal(argv[1], "stale") { stale(e) }
         else { unavailable(e) }
     lsp.close(&e.language)

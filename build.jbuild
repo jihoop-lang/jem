@@ -30,6 +30,9 @@ group editor "Buffer and file operations" {
 }
 
 group extensions "Jihoop Script integration" {
+    test quickfix "Refuse commands, other files, multiple edits and malformed quick fixes" {
+        exec "${script}" "run" "--offline" "tests/quickfix.jhps" stdout ""
+    }
     test terminal "Pass literal terminal arguments and reject stale, empty or excessive requests" {
         env "JIHOOP_SCRIPT" "${script}"
         exec "${jihoop}" "run" "tests/extensions.jhp" "--" "terminal" timeout 6

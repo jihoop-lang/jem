@@ -7,6 +7,7 @@ import std.thread
 import std.atomic
 import std.env
 import std.process
+import tui
 import libjihoop.linux *
 import "buffer.jhp" as doc
 import "workspace.jhp" as ws
@@ -16,6 +17,7 @@ pub const SYNC = 83       // S
 pub const DEFINITION = 68 // D
 pub const HOVER = 72      // H
 pub const COMPLETE = 67   // C
+pub const FIX = 70        // F
 
 struct Revision { id: i64, version: i64, saved: i64, name: *u8 }
 struct Action {
@@ -23,12 +25,16 @@ struct Action {
 }
 
 pub struct Choice { label: *u8, detail: *u8 }
+pub struct Fix {
+    row: i64, start: i64, end: i64, after: *u8
+    offset: i64, before: *u8
+}
 
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
     ok: bool, error: *u8, row: i64, start: i64, end: i64
     path: *u8, line: i64, column: i64, hover: *u8
-    choices: [128]Choice, offered: i64
+    choices: [128]Choice, offered: i64, fix: Fix
 }
 
 pub struct Client {
@@ -247,6 +253,16 @@ fn receive(c: *Client) -> bool {
     } else if r.action.kind == HOVER {
         r.hover = string(&reader)
         if r.hover == null { return false }
+    } else if r.action.kind == FIX {
+        if n - reader.at < 14 { return false }
+        let fix = &r.fix
+        fix.row = number(data + reader.at)
+        fix.start = number(data + reader.at + 4)
+        fix.end = number(data + reader.at + 8)
+        reader.at += 12
+        fix.after = string(&reader)
+        if fix.after == null || length(fix.after) > 256 || fix.start >= fix.end ||
+           fix.end - fix.start > 256 { return false }
     } else if r.action.kind == COMPLETE {
         while reader.at < n && r.offered < 128 {
             let choice = &r.choices[r.offered]
@@ -349,27 +365,68 @@ pub fn close(c: *Client) {
     *c = zeroed(Client)
 }
 
-// LSP negotiated UTF-8 columns. A byte position may still split a display
-// cluster, so move to the nearest cluster boundary on its left.
-pub fn jump(d: *doc.Doc, line: i64, column: i64) -> bool {
+fn line_start(d: *doc.Doc, line: i64) -> i64 {
     var row = 0
     var start = 0
     while row < line {
         let last = doc.finish(d, start)
-        if last == d.size { return false }
+        if last == d.size { return -1 }
         start = last + 1
         row += 1
     }
+    start
+}
+
+// LSP negotiated UTF-8 byte columns. Jumps can snap to the previous
+// display cluster, but edits must land on both boundaries exactly.
+fn boundary(d: *doc.Doc, start: i64, target: i64) -> i64 {
     var pos = start
-    let end = doc.finish(d, start)
-    if column > end - start { return false }
-    while pos < start + column {
+    while pos < target {
         let next = doc.next(d, pos)
-        if next > start + column { break }
+        if next > target { break }
         pos = next
     }
-    doc.move(d, pos, false)
+    pos
+}
+
+pub fn jump(d: *doc.Doc, line: i64, column: i64) -> bool {
+    let start = line_start(d, line)
+    if start < 0 || column > doc.finish(d, start) - start { return false }
+    doc.move(d, boundary(d, start, start + column), false)
     true
+}
+
+fn visible_token(s: *u8, n: i64) -> bool {
+    var i = 0
+    while i < n {
+        let g = tui.glyph(s + i, n - i)
+        if !g.safe || g.cells < 1 || s[i] <= 32 { return false }
+        i += g.bytes
+    }
+    n > 0
+}
+
+// Derive the preview from the current buffer instead of trusting a title
+// from the server. Recheck the snapshot again when Enter is pressed.
+pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
+    let r = report(c, w)
+    if r == null || !r.ok || r.action.kind != FIX || !same_cursor(c, w, &r.action) ||
+       !has_suffix(w.active.file.path, ".jhp") || r.error[0] == 0 || r.fix.after == null { return null }
+    let fix = &r.fix
+    if fix.before != null { return fix }
+    let d = &w.active.d
+    let row = line_start(d, fix.row)
+    if row < 0 || fix.end > doc.finish(d, row) - row { return null }
+    let pos = row + fix.start
+    if boundary(d, row, pos) != pos || boundary(d, pos, row + fix.end) != row + fix.end { return null }
+    let size = fix.end - fix.start
+    let n = length(fix.after)
+    let before = doc.at(d, pos)
+    if n > doc.LIMIT - d.size + size || !visible_token(before, size) || !visible_token(fix.after, n) ||
+       (n == size && equal_bytes(before, fix.after, n)) { return null }
+    fix.before = mem.substring(r.storage, before, size)
+    fix.offset = pos
+    fix
 }
 
 fn identifier(c: u8) -> bool {

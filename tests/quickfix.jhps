@@ -1,0 +1,45 @@
+import "../extensions/quickfix.jhps" { replacement }
+
+let uri = "file:///tmp/one%20file.jhp"
+let other = "file:///tmp/another.jhp"
+
+fn offer(file=uri) {
+    let span = {"start": {"line": 3, "character": 9}, "end": {"line": 3, "character": 10}}
+    let files = {}
+    files[file] = [{"range": span, "newText": "=="}]
+    {"kind": "quickfix", "edit": {"changes": files}}
+}
+
+assert(replacement(uri, [offer()]) == [3, 9, 10, "=="])
+for items in [null, [], [null], [offer(), offer()], [offer(other)], [{"command": "run"}]] {
+    assert(replacement(uri, items) == null)
+}
+for file in ["file:///tmp/main.jhps", "https://example.org/one.jhp"] {
+    assert(replacement(file, [offer(file)]) == null)
+}
+for key in ["command", "disabled"] {
+    let action = offer()
+    action[key] = {}
+    assert(replacement(uri, [action]) == null)
+}
+let mixed = offer()
+mixed.edit.documentChanges = []
+assert(replacement(uri, [mixed]) == null)
+let extra = offer()
+extra.edit.changes[other] = []
+assert(replacement(uri, [extra]) == null)
+let many = offer()
+many.edit.changes[uri].push(many.edit.changes[uri][0])
+assert(replacement(uri, [many]) == null)
+for text in [null, "", "a\nb", "a\rb", "a\0b", "😀" * 65] {
+    let action = offer()
+    action.edit.changes[uri][0].newText = text
+    assert(replacement(uri, [action]) == null)
+}
+for end in [null, {}, {"line": 4, "character": 10}, {"line": 3, "character": -1},
+            {"line": 3, "character": 8}, {"line": 3, "character": 10.5},
+            {"line": 3, "character": 4096}, {"line": 3, "character": 4294967306}] {
+    let action = offer()
+    action.edit.changes[uri][0].range.end = end
+    assert(replacement(uri, [action]) == null)
+}

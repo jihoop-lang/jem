@@ -299,12 +299,30 @@ fn image_footer(e: *Editor, p: *picture.Picture, y: i64) -> bool {
     true
 }
 
+fn fix_preview(e: *Editor, y: i64) -> bool {
+    let w = &e.window
+    let fix = lsp.preview(&e.language, &e.buffers)
+    if fix == null { return label(e, 18, y, "Quick fix expired. Esc  Close", GOLD) }
+    if !fix_fits(e, fix) { return label(e, 18, y, "Enlarge window to review. Esc  Cancel", GOLD) }
+    let line = mem.join(e.temp, "Line ", mem.int_string(e.temp, fix.row + 1))
+    ui.fill(w, ui.rect(0, y - 99, w.width, 30), BAR) &&
+        ui.fill(w, ui.rect(0, y - 69, w.width, 30), 0x342530) &&
+        ui.fill(w, ui.rect(0, y - 39, w.width, 30), 0x193532) &&
+        label(e, 18, y - 97, "Why", GOLD) &&
+        clipped(e, 108, y - 97, w.width - 126, e.language.last.error, TEXT) &&
+        label(e, 18, y - 67, "Before", ERROR) && label(e, 108, y - 67, fix.before, TEXT) &&
+        label(e, 18, y - 37, "After", MINT) && label(e, 108, y - 37, fix.after, TEXT) &&
+        label(e, 18, y, "Quick fix", MINT) && label(e, 108, y, line, TEXT) &&
+        label(e, w.width - 225, y, "Enter Apply  Esc Cancel", TEXT)
+}
+
 fn footer(e: *Editor) -> bool {
     let w = &e.window
     let y = w.height - 32
     if !ui.fill(w, ui.rect(0, y - 8, w.width, 40), BAR) ||
        !ui.fill(w, ui.rect(0, y - 9, w.width, 1), RULE) { return false }
     if e.prompt == GIT { return git_footer(e, y) }
+    if e.prompt == FIX { return fix_preview(e, y) }
     if e.prompt != 0 { return menu(e, y) }
     if e.notice != null && !equal(e.notice, "Script ready") {
         return clipped(e, 18, y, w.width - 36, e.notice, if e.confirm != 0 { GOLD } else { TEXT })
@@ -356,6 +374,9 @@ fn footer(e: *Editor) -> bool {
             mem.append_string(b, r.error)
             hint = mem.as_c_string(b)
             color = ERROR
+            if right >= 430 && has_suffix(active.file.path, ".jhp") {
+                return label(e, 94, y, "Ctrl+.  Fix", MINT) && clipped(e, 211, y, right - 219, hint, color)
+            }
         } else if r != null && !e.language.busy {
             hint = "LSP    F1  Info    F12  Definition    Ctrl Space  Complete"
         }
