@@ -198,6 +198,31 @@ fn selected(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
     0
 }
 
+fn selection(h: *ext.Host, d: *doc.Doc, a: *mem.Arena, name: *u8, input: *u8, output: *u8) -> bool {
+    let text = mem.join(a, input, "untouched")
+    doc.load(d, text, length(text))
+    doc.move(d, length(input), true)
+    if !ext.submit(h, d, name, "", false, false) || !equal(wait(h, d), "Applied command") { return false }
+    let expected = mem.join(a, output, "untouched")
+    let bytes = mem.alloc(a, d.size)
+    doc.copy(d, 0, d.size, bytes)
+    if d.size != length(expected) || !equal_bytes(bytes, expected, d.size) { return false }
+    doc.undo(d)
+    d.point == length(input) && d.mark == 0 && d.state == d.saved
+}
+
+fn line_commands(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
+    if !ext.submit(h, d, "", "", true, false) || !equal(wait(h, d), "Extensions ready") { return 1 }
+    if !selection(h, d, a, "sort-lines", "z\r\nc\nb\r\na\n", "a\r\nb\nc\r\nz\n") { return 2 }
+    if !selection(h, d, a, "sort-lines", "b\n\na\n", "\na\nb\n") { return 3 }
+    if !selection(h, d, a, "sort-lines", "z\r\n한\nA", "A\r\nz\n한") { return 4 }
+    if !selection(h, d, a, "duplicate-line", "a\r\n한\r\n", "a\r\n한\r\na\r\n한\r\n") { return 5 }
+    if !selection(h, d, a, "duplicate-line", "a\nb\n", "a\nb\na\nb\n") { return 6 }
+    if !selection(h, d, a, "comment", "a\r\n한\n", "// a\r\n// 한\n") { return 7 }
+    if !selection(h, d, a, "comment", "\n\n", "// \n// \n") { return 8 }
+    0
+}
+
 fn evaluate(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
     h.config = "examples/init.jhp"
     let src = file.read(a, h.config, 65536)
@@ -242,6 +267,9 @@ pub fn test_config(ctx: *Context) { exercise(ctx, config) }
 
 // Report forward and backward CRLF selections to commands using the original context fields.
 pub fn test_selected(ctx: *Context) { exercise(ctx, selected) }
+
+// Keep final line breaks and the next unselected line intact across line commands.
+pub fn test_lines(ctx: *Context) { exercise(ctx, line_commands) }
 
 // Re-evaluate a saved init file with named functions without duplicating declarations.
 pub fn test_evaluate(ctx: *Context) { exercise(ctx, evaluate) }

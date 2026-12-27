@@ -46,6 +46,11 @@ Closing the final buffer leaves a fresh scratch buffer.
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
 
+Select several lines through their last line break. **Ctrl+D** duplicates
+the block without an extra blank line, and **Ctrl+Shift+C** comments only
+the selected lines. **Alt+X** → `sort-lines` sorts their contents while
+keeping each LF or CRLF in place.
+
 Mouse selection and wheel scrolling work in the text area. IME preedit
 stays outside undo history. The editor uses tui's common cluster boundaries
 for Hangul, accents and joined emoji. Font coverage and complex shaping
@@ -68,6 +73,11 @@ program unexecuted. Safe mode disables this integration.
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Space | `complete-symbol` | Filter candidates and confirm one with Enter |
 | Ctrl+. | `quick-fix` | Review a correction for the first underlined error in a `.jhp` file |
+
+On the `x` in `Point { x }`, **F12** offers both the local variable and the
+field declaration. The **Go to** list shows each file, line and UTF-8 byte
+column, starting at 1. Filter by filename or use ↑ and ↓, then press Enter.
+You can also click a row or press Escape to stay where you are.
 
 For example, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
@@ -100,6 +110,17 @@ Try `println([4, 2].length)`. Jem offers to replace `length` with `len`.
 For `.length()`, read the hint and write `.len` yourself. Changing one
 word would leave a pair of unwanted parentheses.
 
+To try a slice annotation, put these two lines in a new `tail.jhp`.
+
+```jihoop
+fn tail(xs) = xs[1..]
+println(tail([1, 2]))
+```
+
+**Ctrl+.** offers `xs: []i64` so the function borrows the caller's array.
+Jihoop checks that every call still works before offering the change.
+In a proof, a matching lemma can also turn `by ?` into `by { exact? }`.
+
 ## Add a missing import
 
 Open `scores.jhp` and enter `println(sum([14, 28]))`. Press **Ctrl+.**.
@@ -117,7 +138,12 @@ library import to the active `.jhp` file. It never saves or runs the program.
 
 ## File size and conflicts
 
-Jem accepts regular UTF-8 files up to 8 MiB without NUL. It inserts LF.
+Jem accepts regular UTF-8 files up to 8 MiB without NUL. Cursor movement,
+selection and deletion treat CRLF as one line break. Enter follows the
+current line's ending, or the previous line's ending on the last line.
+If you remove all line breaks, Jem remembers the first ending from the
+original file. New files start with LF. Pasting keeps the supplied bytes.
+
 Open and save use synchronous local file I/O. Saving compares the original
 bytes with the current disk contents before replacing an owned, writable,
 single-link file with a sibling temporary file. Existing symbolic links

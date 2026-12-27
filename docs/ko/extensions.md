@@ -40,7 +40,9 @@ bind(jem, "M-r", "build")
 `fn my_command(c: *Context) -> Reply { ... }`처럼 함수를 따로 정의하고
 `command(jem, "my-command", my_command)`로 등록할 수 있습니다.
 
-- `c.text`에는 선택 영역 또는 마지막 줄바꿈을 뺀 현재 줄이 들어 있습니다.
+- `c.text`에는 선택 영역 그대로 또는 끝의 LF나 CRLF를 뺀 현재 줄이 들어
+  있습니다. `c.newline`은 Enter를 눌렀을 때 들어가는 줄바꿈입니다.
+  기본 명령 `duplicate-line`은 선택 영역 끝에 줄바꿈이 없을 때 이 값을 씁니다.
   `edit(text)`는 그 범위를 교체합니다. `insert(text)`는 커서 위치에 삽입하거나
   선택 영역을 교체하고 `message(text)`는 안내를 표시합니다.
 - `c.path`, `c.line`, `c.selected`, `c.modified`는 명령을 요청한 시점의 경로,

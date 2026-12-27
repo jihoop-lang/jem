@@ -231,6 +231,11 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
 
+여러 줄을 마지막 줄바꿈까지 선택해 보세요. **Ctrl+D**는 빈 줄을 추가하지
+않고 선택한 줄을 복제합니다. **Ctrl+Shift+C**는 선택한 줄만 주석으로
+바꿉니다. **Alt+X**에서 `sort-lines`를 실행하면 각 줄의 LF와 CRLF는
+그 자리에 두고 내용만 정렬합니다.
+
 마우스 드래그로 선택하고 휠로 스크롤할 수 있습니다. 한글 조합 중인
 글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자, 이어진 이모지의
 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
@@ -294,7 +299,7 @@ bind(jem, "M-r", "build")
 
 - `c.text`에는 선택 영역 그대로 또는 끝의 LF나 CRLF를 뺀 현재 줄이 들어
   있습니다. `c.newline`은 Enter를 눌렀을 때 들어가는 줄바꿈입니다.
-  기본 명령 `duplicate-line`은 이 값을 두 사본 사이에 넣습니다.
+  기본 명령 `duplicate-line`은 선택 영역 끝에 줄바꿈이 없을 때 이 값을 씁니다.
   `edit(text)`는 그 범위를 교체합니다. `insert(text)`는 커서 위치에 삽입하거나
   선택 영역을 교체하고 `message(text)`는 안내를 표시합니다.
 - `c.path`, `c.line`, `c.selected`, `c.modified`는 명령을 요청한 시점의 경로,
@@ -461,7 +466,7 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 검사합니다. `jihoop test workspace/images workspace/inline`으로 전용 화면에서
 투명도, GIF 재생, 이미지 아래 터미널의 출력을 확인하세요.
 
-`jihoop test editor/crlf buffers/crlf extensions/crlf lsp/crlf`로 편집,
+`jihoop test editor/crlf buffers/crlf extensions/crlf extensions/lines lsp/crlf`로 편집,
 확장 명령과 정의 이동에서 줄바꿈 처리를 검사하세요.
 `jihoop test display/crlf`는 비공개 화면에서 클립보드 내용과 저장한
 파일의 바이트까지 확인합니다.

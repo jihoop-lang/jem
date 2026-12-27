@@ -40,7 +40,9 @@ A callback takes a `*Context` and returns a `Reply`. For a longer command,
 write `fn my_command(c: *Context) -> Reply { ... }` and pass its name to
 `command(jem, "my-command", my_command)`.
 
-- `c.text` contains the selection or current line without the final LF.
+- `c.text` contains the exact selection or the current line without its LF
+  or CRLF. `c.newline` is the line break Enter would insert. The default
+  `duplicate-line` command uses it when the selection has no final line break.
   `edit(text)` replaces that range. `insert(text)` inserts at the cursor
   or replaces the selection. `message(text)` displays a notice.
 - `c.path`, `c.line`, `c.selected` and `c.modified` describe the snapshot.

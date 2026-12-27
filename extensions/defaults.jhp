@@ -1,7 +1,8 @@
 pub import "api.jhp" *
 import std.arena as mem
 import std.sort { by }
-import std.text { collect, join, replace, split, upper, lower }
+import std.string { append, view }
+import std.text { collect, ends_with, lines, replace, upper, lower }
 
 fn before(left: str, right: str) -> bool {
     var i = 0
@@ -13,14 +14,32 @@ fn before(left: str, right: str) -> bool {
 }
 
 fn sorted(c: *Context) -> Reply {
-    let lines = collect(c.mem, split(c.text, "\n"))
-    by(lines, before)
-    edit(join(c.mem, lines, "\n"))
+    let rows = collect(c.mem, lines(c.text))
+    by(rows, before)
+    // Reorder just the content. Keep mixed endings in their original
+    // positions, including the final break before an unselected line.
+    let out = mem.buffer(c.mem)
+    var row = 0
+    for i, ch in c.text {
+        if ch != '\n' { continue }
+        append(out, rows[row])
+        let start = if i > 0 && c.text[i - 1] == '\r' { i - 1 } else { i }
+        append(out, c.text[start..i + 1])
+        row += 1
+    }
+    if row < rows.len { append(out, rows[row]) }
+    edit(str(view(out)))
+}
+
+fn duplicate(c: *Context) -> Reply {
+    let between = if ends_with(c.text, "\n") { "" } else { c.newline }
+    edit(format(c.mem, f"{c.text}{between}{c.text}"))
 }
 
 fn comment(c: *Context) -> Reply {
-    let body = replace(c.mem, c.text, "\n", "\n// ")
-    edit(format(c.mem, f"// {body}"))
+    let end = if ends_with(c.text, "\n") { c.text.len - 1 } else { c.text.len }
+    let body = replace(c.mem, c.text[..end], "\n", "\n// ")
+    edit(format(c.mem, f"// {body}{c.text[end..]}"))
 }
 
 pub fn defaults(compiler: str) -> *Editor {
@@ -28,7 +47,7 @@ pub fn defaults(compiler: str) -> *Editor {
     let j = mem.alloc_one(Editor, a)
     j.mem = a
     j.compiler = compiler
-    command(j, "duplicate-line", fn c => edit(format(c.mem, f"{c.text}{c.newline}{c.text}")))
+    command(j, "duplicate-line", duplicate)
     command(j, "uppercase", fn c => edit(upper(c.mem, c.text)))
     command(j, "lowercase", fn c => edit(lower(c.mem, c.text)))
     command(j, "sort-lines", sorted)

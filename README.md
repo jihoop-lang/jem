@@ -224,6 +224,11 @@ and keeps processing output in the background.
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
 
+Select several lines through their last line break. **Ctrl+D** duplicates
+the block without an extra blank line, and **Ctrl+Shift+C** comments only
+the selected lines. **Alt+X** → `sort-lines` sorts their contents while
+keeping each LF or CRLF in place.
+
 Mouse selection and wheel scrolling work in the text area. IME preedit
 stays outside undo history. The editor uses tui's common cluster boundaries
 for Hangul, accents and joined emoji. Font coverage and complex shaping
@@ -288,7 +293,7 @@ write `fn my_command(c: *Context) -> Reply { ... }` and pass its name to
 
 - `c.text` contains the exact selection or the current line without its LF
   or CRLF. `c.newline` is the line break Enter would insert. The default
-  `duplicate-line` command uses it to separate the copies.
+  `duplicate-line` command uses it when the selection has no final line break.
   `edit(text)` replaces that range. `insert(text)` inserts at the cursor
   or replaces the selection. `message(text)` displays a notice.
 - `c.path`, `c.line`, `c.selected` and `c.modified` describe the snapshot.
@@ -454,7 +459,7 @@ Use `jihoop test buffers/images buffers/viewport` for read-only image tabs
 and zoom. Run `jihoop test workspace/images workspace/inline` to check
 transparency, GIF playback and a terminal below a picture on a private display.
 
-Run `jihoop test editor/crlf buffers/crlf extensions/crlf lsp/crlf` to check
+Run `jihoop test editor/crlf buffers/crlf extensions/crlf extensions/lines lsp/crlf` to check
 line endings across edits, commands and navigation. `jihoop test display/crlf`
 also checks clipboard contents and saved bytes on a private display.
 
