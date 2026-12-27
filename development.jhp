@@ -1,0 +1,14 @@
+// Development and test binaries share the installed directory layout.
+// A local compiler link also makes direct launches work with an empty PATH.
+import std.build { Context, executable, run, capture }
+import std.text { trim }
+
+pub fn build(ctx: *Context, dest: str) {
+    let a = ctx.mem
+    executable(ctx, "src/main.jhp", format(a, f"{dest}/bin/jem"))
+    let gui = trim(capture(ctx, [ctx.compiler, "path", "gui"]))
+    run(ctx, ["ln", "-sfnT", format(a, f"{gui}/assets"), format(a, f"{dest}/assets")])
+    run(ctx, ["ln", "-sfnT", format(a, f"{ctx.root}/extensions"), format(a, f"{dest}/extensions")])
+    run(ctx, ["ln", "-sfnT", ctx.compiler, format(a, f"{dest}/bin/jihoop")])
+    run(ctx, ["ln", "-sfnT", "bin/jem", format(a, f"{dest}/jem")])
+}

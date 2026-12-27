@@ -28,7 +28,7 @@ jem/out/jem gui/examples/hello.png gui/examples/hello.jhp gui/examples/light.png
 | Space | GIF 일시정지·재생 또는 정지 이미지의 화면 맞춤·100% 전환 |
 
 하단 상태 표시줄의 버튼을 클릭해도 됩니다. 보이지 않는 애니메이션은 재생을
-멈춥니다. 편집 명령, Script의 텍스트 교체와 저장은 이미지 파일을 변경하지
+멈춥니다. 편집 명령, 확장의 텍스트 교체와 저장은 이미지 파일을 변경하지
 않습니다. [내장 터미널](https://jihoop-lang.github.io/jterm/ko/images/)에서도
 이미지를 볼 수 있습니다. jterm이 PATH에 있으면 셸에서
 `jterm --imgcat hello.png`를 실행하세요.

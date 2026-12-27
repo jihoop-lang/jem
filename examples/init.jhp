@@ -1,0 +1,24 @@
+// Select the whole buffer and press Ctrl+Enter. Ctrl+B wraps the
+// selected text or current line. Alt+R runs the saved Jihoop file.
+import std.text { starts_with, ends_with }
+import std.string { to_c }
+import libjihoop.linux { os_file_info }
+
+command(jem, "bracket", fn c => edit(format(c.mem, f"[{c.text}]")))
+bind(jem, "C-b", "bracket")
+command(jem, "greet", fn c => message(format(c.mem, f"안녕하세요, {c.text}")))
+bind(jem, "C-l", "select-all")
+
+// These shortcuts work in both text and terminal buffers.
+bind(jem, "M-t", "toggle-terminal-panel")
+bind(jem, "M-n", "next-buffer")
+bind(jem, "M-s", "save-all-buffers")
+
+fn run_file(c: *Context) -> Reply {
+    if !ends_with(c.path, ".jhp") { return message("Open a Jihoop file") }
+    if c.modified || os_file_info(to_c(c.mem, c.path), true).status != 0 { return message("Save the file first") }
+    let file = if starts_with(c.path, "-") { format(c.mem, f"./{c.path}") } else { c.path }
+    terminal(c, [c.compiler, "run", "--offline", file])
+}
+command(jem, "run-jihoop", run_file)
+bind(jem, "M-r", "run-jihoop")

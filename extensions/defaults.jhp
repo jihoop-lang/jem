@@ -1,0 +1,41 @@
+pub import "api.jhp" *
+import std.arena as mem
+import std.sort { by }
+import std.text { collect, join, replace, split, upper, lower }
+
+fn before(left: str, right: str) -> bool {
+    var i = 0
+    while i < left.len && i < right.len {
+        if left[i] != right[i] { return left[i] < right[i] }
+        i += 1
+    }
+    left.len < right.len
+}
+
+fn sorted(c: *Context) -> Reply {
+    let lines = collect(c.mem, split(c.text, "\n"))
+    by(lines, before)
+    edit(join(c.mem, lines, "\n"))
+}
+
+fn comment(c: *Context) -> Reply {
+    let body = replace(c.mem, c.text, "\n", "\n// ")
+    edit(format(c.mem, f"// {body}"))
+}
+
+pub fn defaults(compiler: str) -> *Editor {
+    let a = mem.arena()
+    let j = mem.alloc_one(Editor, a)
+    j.mem = a
+    j.compiler = compiler
+    command(j, "duplicate-line", fn c => edit(format(c.mem, f"{c.text}\n{c.text}")))
+    command(j, "uppercase", fn c => edit(upper(c.mem, c.text)))
+    command(j, "lowercase", fn c => edit(lower(c.mem, c.text)))
+    command(j, "sort-lines", sorted)
+    command(j, "where-am-i", fn c => message(format(c.mem, f"{c.path}  line {c.line}")))
+    command(j, "comment", comment)
+    bind(j, "C-d", "duplicate-line")
+    bind(j, "C-u", "uppercase")
+    bind(j, "C-S-c", "comment")
+    j
+}

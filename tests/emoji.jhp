@@ -1,0 +1,34 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { line }
+import "../testing/window.jhp" { shell, ready, toggle, screenshot, finish }
+import std.task { Context, getenv }
+import std.testing { expect }
+
+fn yellow(img: str) -> bool {
+    for y in 58..81 {
+        for x in 14..34 {
+            let i = (y * 980 + x) * 4
+            if img[i + 2] > 180 && img[i + 1] > 120 && img[i] < 100 { return true }
+        }
+    }
+    false
+}
+
+// Display a color emoji from the shell and copy its original bytes.
+pub fn test_terminal(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    let app = way.launch(d, [getenv(ctx, "JEM")])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    toggle(w)
+    line(w, "printf '\\033[2J\\033[H😀👩‍💻❤️🇰🇷👍🏽\\n'")
+    way.wait_pixels(w, yellow)
+    screenshot(d, "emoji")
+    way.drag(w, 16, 68, 105, 68, 1)
+    way.key(w, "Ctrl+Shift+c")
+    way.sync(w)
+    expect(way.clipboard_get(d) == "😀👩‍💻❤️🇰🇷👍🏽")
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}

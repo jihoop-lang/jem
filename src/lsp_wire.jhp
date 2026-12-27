@@ -1,0 +1,267 @@
+// One outstanding request. Its arena is reset after every incoming frame.
+// Only bounded strings and the first diagnostic per revision cross to the UI.
+const MAX_FRAME = 33554432
+
+fn begin(c: *Client, method: *u8, request: bool) -> *mem.Buffer {
+    let a = c.job.wire
+    mem.reset_arena(a)
+    let b = mem.buffer(a)
+    mem.append_string(b, `{"jsonrpc":"2.0","method":`)
+    json.quote(b, method)
+    if request {
+        c.sequence += 1
+        mem.append_string(b, `,"id":`)
+        mem.append_int(b, c.sequence)
+    }
+    mem.append_string(b, `,"params":`)
+    b
+}
+
+fn send(c: *Client, b: *mem.Buffer) -> bool {
+    mem.push(b, 125)
+    if b.len > MAX_FRAME { return false }
+    let header = mem.buffer(b.arena)
+    mem.append_string(header, "Content-Length: ")
+    mem.append_int(header, b.len)
+    mem.append_string(header, "\r\n\r\n")
+    transfer(c, header.data, header.len, true) && transfer(c, b.data, b.len, true)
+}
+
+// Never block the UI while closing. Both frames fit in one pipe write,
+// and stop() still terminates an unresponsive server after a short wait.
+fn shutdown(c: *Client) {
+    let a = mem.arena()
+    let b = mem.buffer(a)
+    for body in [`{"jsonrpc":"2.0","id":0,"method":"shutdown","params":null}`,
+        `{"jsonrpc":"2.0","method":"exit","params":null}`] {
+        mem.append_string(b, "Content-Length: ")
+        mem.append_int(b, body.len)
+        mem.append_string(b, "\r\n\r\n")
+        for ch in body { mem.push(b, ch as i64) }
+    }
+    os_write_pipe(c.input, b.data, b.len)
+    mem.release(a)
+}
+
+fn read(c: *Client) -> *json.Value {
+    let a = c.job.wire
+    mem.reset_arena(a)
+    let p = mem.alloc_one(stream.Parser, a)
+    while p.used < p.header.len {
+        if !transfer(c, &p.header[p.used], 1, false) { return null }
+        p.used += 1
+        if p.used < 4 || !equal_bytes(&p.header[p.used - 4], "\r\n\r\n", 4) { continue }
+        let n = stream.content_size(p, MAX_FRAME)
+        if n <= 0 { return null }
+        let data = mem.alloc(a, n)
+        if !transfer(c, data, n, false) { return null }
+        return json.parse(a, data, n)
+    }
+    null
+}
+
+fn clean(a: *mem.Arena, text: *json.Value, limit: i64) -> *u8 {
+    if text == null || text.kind != json.STRING { return "" }
+    var i = 0
+    var count = 0
+    while i < text.size && count < limit {
+        i += utf8.decode(text.data + i, text.size - i).width
+        count += 1
+    }
+    let out = mem.substring(a, text.data, i)
+    for j in 0..i {
+        if out[j] == 0 || out[j] == 9 || out[j] == 10 || out[j] == 13 { out[j] = 32 }
+    }
+    out
+}
+
+fn coordinate(point: *json.Value, key: *u8) -> i64 { json.integer(json.field(point, key)) }
+
+fn diagnostics(r: *Result, params: *json.Value) -> bool {
+    let uri = json.get(params, "uri")
+    let version = json.integer(json.field(params, "version"))
+    if uri == null || version == json.INVALID { return true }
+    for i in 0..r.count {
+        let file = &r.files[i]
+        if file.generation != version || !equal(file.uri, uri) { continue }
+        let list = json.field(params, "diagnostics")
+        if list == null || list.kind != json.ARRAY { return false }
+        let err = list.first
+        let issue = &file.issue
+        *issue = zeroed(Diagnostic)
+        if err == null { issue.text = ""; return true }
+        let range = json.field(err, "range")
+        let first = json.field(range, "start")
+        let last = json.field(range, "end")
+        issue.row = coordinate(first, "line")
+        issue.start = coordinate(first, "character")
+        issue.last = coordinate(last, "line")
+        issue.end = coordinate(last, "character")
+        issue.text = clean(r.storage, json.field(err, "message"), 400)
+        return issue.row >= 0 && issue.start >= 0 && issue.end >= 0 && issue.last >= issue.row &&
+            (issue.last != issue.row || issue.end >= issue.start)
+    }
+    true
+}
+
+fn call(c: *Client, b: *mem.Buffer) -> *json.Value {
+    if !send(c, b) { return null }
+    while true {
+        let msg = read(c)
+        if msg == null { return null }
+        if json.integer(json.field(msg, "id")) == c.sequence { return json.field(msg, "result") }
+        let method = json.get(msg, "method")
+        if method != null && equal(method, "textDocument/publishDiagnostics") &&
+            !diagnostics(c.next, json.field(msg, "params")) { return null }
+    }
+    null
+}
+
+fn initialize(c: *Client) -> bool {
+    c.sequence = 0
+    let init = begin(c, "initialize", true)
+    mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]}}}`)
+    let caps = json.field(call(c, init), "capabilities")
+    let encoding = json.get(caps, "positionEncoding")
+    if encoding == null || !equal(encoding, "utf-8") { return false }
+    c.can_fix = json.enabled(caps, "codeActionProvider")
+    let ready = begin(c, "initialized", false)
+    mem.append_string(ready, "{}")
+    send(c, ready)
+}
+
+fn document(c: *Client, method: *u8, uri: *u8, request: bool) -> *mem.Buffer {
+    let b = begin(c, method, request)
+    mem.append_string(b, `{"textDocument":{"uri":`)
+    json.quote(b, uri)
+    b
+}
+
+fn position(b: *mem.Buffer, row: i64, col: i64) {
+    mem.append_string(b, `{"line":`)
+    mem.append_int(b, row)
+    mem.append_string(b, `,"character":`)
+    mem.append_int(b, col)
+    mem.push(b, 125)
+}
+
+fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> *json.Value {
+    let method = if kind == DEFINITION { "textDocument/definition" }
+    else if kind == COMPLETE { "textDocument/completion" } else { "textDocument/hover" }
+    let b = document(c, method, uri, true)
+    mem.append_string(b, `},"position":`)
+    position(b, row, col)
+    mem.push(b, 125)
+    call(c, b)
+}
+
+fn changed(c: *Client, i: i64) -> bool {
+    let file = &c.next.files[i]
+    let change = &c.job.files[i]
+    if change.text == null && !change.saved { return true }
+    let opening = file.generation == 1
+    let method = if change.saved { "textDocument/didSave" }
+    else if opening { "textDocument/didOpen" } else { "textDocument/didChange" }
+    let b = document(c, method, file.uri, false)
+    if change.saved { mem.append_string(b, "}}") }
+    else {
+        mem.append_string(b, `,"version":`)
+        mem.append_int(b, file.generation)
+        if opening { mem.append_string(b, `,"languageId":"jihoop","text":`) }
+        else { mem.append_string(b, `},"contentChanges":[{"text":`) }
+        json.quote(b, change.text)
+        mem.append_string(b, if opening { "}}" } else { "}]}" })
+    }
+    if !send(c, b) { return false }
+    // The server checks synchronously. Drain the response before writing
+    // another large snapshot, and before a fix reads the diagnostic range.
+    if c.job.active == i && c.next.action.kind != FIX { return true }
+    query(c, file.uri, SYNC, 0, 0) != null
+}
+
+fn quick_fix(c: *Client, file: *Revision) -> bool {
+    let err = &file.issue
+    if !c.can_fix || err.text == null || err.text[0] == 0 { return true }
+    let b = document(c, "textDocument/codeAction", file.uri, true)
+    mem.append_string(b, `,"version":`)
+    mem.append_int(b, file.generation)
+    mem.append_string(b, `},"range":{"start":`)
+    position(b, err.row, err.start)
+    mem.append_string(b, `,"end":`)
+    position(b, err.last, err.end)
+    mem.append_string(b, `},"context":{"diagnostics":[],"only":["quickfix"]}}`)
+    let actions = call(c, b)
+    if actions == null { return false }
+    let fix = fixes.replacement(c.next.storage, file.uri, actions)
+    if fix != null { c.next.fix = *fix }
+    true
+}
+
+fn answer(r: *Result, result: *json.Value) -> bool {
+    if result == null { return false }
+    if result.kind == json.NIL { return true }
+    let kind = r.action.kind
+    if kind == DEFINITION {
+        let first = json.field(json.field(result, "range"), "start")
+        r.line = coordinate(first, "line")
+        r.column = coordinate(first, "character")
+        r.path = path.file_path(r.storage, json.get(result, "uri"))
+        return r.path != null && length(r.path) < 4096 && r.line >= 0 && r.column >= 0
+    }
+    if kind == HOVER {
+        r.hover = clean(r.storage, json.field(json.field(result, "contents"), "value"), 500)
+    } else if kind == COMPLETE {
+        if result.kind != json.ARRAY { return false }
+        var item = result.first
+        var total = 0
+        while item != null && r.offered < 128 {
+            let label = json.get(item, "label")
+            if label != null && label[0] != 0 && length(label) <= 256 {
+                let detail = clean(r.storage, json.field(item, "detail"), 120)
+                total += length(label) + length(detail) + 2
+                if total > 60000 { break }
+                r.choices[r.offered] = Choice { label: mem.substring(r.storage, label, length(label)), detail }
+                r.offered += 1
+            }
+            item = item.next
+        }
+    }
+    true
+}
+
+fn synchronize(c: *Client) -> bool {
+    let job = c.job
+    let r = c.next
+    let cwd = path.cwd(job.arena)
+    if cwd == null { return false }
+    for i in 0..r.count {
+        let file = &r.files[i]
+        file.uri = path.file_uri(r.storage, path.join(job.arena, cwd, file.name))
+    }
+    if c.last != null && c.last.ok {
+        for i in 0..c.last.count {
+            let old = &c.last.files[i]
+            if previous(r, old.id, old.name) != null { continue }
+            let close = document(c, "textDocument/didClose", old.uri, false)
+            mem.append_string(close, "}}")
+            if !send(c, close) || query(c, old.uri, SYNC, 0, 0) == null { return false }
+        }
+    }
+    // Open unsaved dependencies before their active importer.
+    for i in 0..r.count {
+        if job.active != i && !changed(c, i) { return false }
+    }
+    r.error = ""
+    if job.active < 0 { return true }
+    if !changed(c, job.active) { return false }
+    let file = &r.files[job.active]
+    if r.action.kind == FIX {
+        if !quick_fix(c, file) { return false }
+    } else if !answer(r, query(c, file.uri, r.action.kind, job.row, job.col)) { return false }
+    let err = &file.issue
+    r.error = err.text
+    r.row = err.row
+    r.start = err.start
+    r.end = if err.row == err.last { err.end } else { err.start + 1 }
+    r.error != null
+}

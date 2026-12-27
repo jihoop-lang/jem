@@ -37,43 +37,46 @@ Look for these opportunities even when the request only mentions the app.
 
 ## Examples of where to make a change
 
-- If Backspace in jpm splits a visible character, check `tui/src/unicode.jhp`.
-  Test the character boundary in tui and replay the edit in jpm's search box.
-  Package filtering and install decisions belong in jpm.
+- If Backspace in Jem splits a visible character, check `tui/src/unicode.jhp`.
+  Test the character boundary in tui and replay the edit in Jem. Cursor
+  placement and undo decisions belong in the editor.
 - If a future GUI app must implement Tab navigation in every dialog, check
   whether the framework can handle focus traversal. Add that capability
   there if missing. The app chooses the controls and their order.
 - A manual that needs to repair generated links may expose a Folio bug.
   A repeated proof workaround may point to a missing lemma in libmath.
-- For language semantics, check `jihoop/compiler` or `jihoop-script/compiler`.
-  Check each language's `lib/std` for shared operations, `jihoop/lib/libjihoop`
-  for OS interfaces and `jihoop/compiler/pkg` for dependency resolution.
+- For language semantics, check `jihoop/compiler`. Check `jihoop/lib/std`
+  for shared operations, `jihoop/lib/libjihoop` for OS interfaces,
+  `jihoop/compiler/pkg` for dependency resolution and `jihoop/compiler/tools`
+  for installation.
 
 ## Write tests for people
 
-Keep the project entry and dependencies in `jihoop.jihoop`. Use `build.jbuild`
-for build targets and named test groups. When a group grows, include an
-explicit `tests/topic.jtest` file. Give each case a stable ID, a short
-behavior description and an observable expectation. Prefer `run` or `exec`
-with separate arguments and expected results. Use `each` and `case` for
-tables, `native` for public Jihoop checks and `script` for stateful checks.
-Keep shared helpers in `testing/`. Register every test in the plan, including
-tests that require extra tools. Do not add private test runners.
+Keep the project entry, dependencies and runtime resources in `project.jhp`.
+Use `build.jhp` for build targets and `ci.jhp` for jobs that developers and
+CI can run with the same arguments. Write scripts and helpers in Jihoop.
+Use `std.task` for child processes with separate arguments.
 
-Use `jbuild test --groups` for an overview, `jbuild test --list` for IDs and
-`jbuild test --show GROUP/CASE` to review the actual test. Run each new
+Register default groups in `tests/main.jhp` and groups that need extra
+tools in `tests/optional.jhp`. Import a file per topic with `pub import`.
+Give each `pub fn test_name` a stable ID, a short behavior description and
+an observable expectation. Use `std.testing` and put shared helpers under
+`testing/`. Do not add private test runners.
+
+Use `jihoop test --groups` for an overview, `jihoop test --list` for IDs and
+`jihoop test --show GROUP/CASE` to inspect the actual test. Run each new
 case by ID. Include its group when the surrounding cases are relevant.
-See `../jbuild/README.md` for examples.
+See `jihoop doc testing` and `jihoop doc tasks` for examples.
 
 ## Local verification and CI
 
 - Run the smallest checks that exercise the change. Select cases with
-  `jbuild -C REPO test GROUP/CASE` or choose a focused group. Check a relevant
+  `jihoop -C REPO test GROUP/CASE` or choose a focused group. Check a relevant
   consumer when changing shared behavior. For documentation and CI changes,
   check the affected examples, links or workflow commands.
-- For typing changes, cover accepted and rejected programs. For Script,
-  exercise the affected execution modes and bridge. Keep Jihoop buildable
-  from the bundled seed without Script. Use an ordinary stage 1 build locally.
+- For typing changes, cover accepted and rejected programs. For scripts,
+  exercise the affected execution modes and argument handling. Keep Jihoop
+  buildable from the bundled seed. Use an ordinary stage 1 build locally.
 - Leave full repository and workspace suites, installation sweeps and
   unrelated optional checks to CI. Run them locally only on explicit
   request or when needed to reproduce a specific failure. Reuse valid
@@ -90,8 +93,8 @@ See `../jbuild/README.md` for examples.
 
 ## Workspace setup
 
-- If needed, run `./jbuild/bootstrap` from the workspace root and put
-  `$PWD/jbuild/out` on PATH. See `.github/CONTRIBUTING.md` for full setup.
+- If needed, run `./jihoop/bootstrap/stage1` from the workspace root and put
+  `$PWD/jihoop/out` on PATH. See `.github/CONTRIBUTING.md` for full setup.
 - Edit the source repository. Treat `.jihoop/deps` as a cache. From the
   consumer's manifest directory, `jihoop path NAME` shows the resolved path
   and `jihoop fetch --local NAME DIR` fetches a locked commit. To test a new
@@ -114,14 +117,14 @@ When refreshing them, keep this section with the project.
   Revisit open paths without replacing unsaved edits. Keep tabs and
   terminal panel layout in Jem and PTY, VT and cell handling in jterm.
   Poll hidden sessions and close a session before freeing its arena.
-- In `src/script.jhp`, send bounded snapshots to the worker. Apply an edit
+- In `src/extensions.jhp`, send bounded snapshots to the worker. Apply an edit
   or start a terminal only if the active buffer ID, document version,
   cursor and selection still match. Pass program arguments individually.
-  Keep script execution and pipe waits off the UI thread.
+  Keep extension execution and pipe waits off the UI thread.
 - Keep LSP framing and JSON parsing in the background. Publish bounded
   results for the UI to sample. Avoid queuing a redraw per notification.
   Keep language-specific server integrations and highlighting for languages
-  beyond Jihoop and Jihoop Script in optional extensions.
+  beyond Jihoop in optional extensions.
 - Keep Git processes and comparisons on the worker in `src/git/`. Pass
   raw paths as literal arguments. Keep the reviewed snapshot alive until
   the operation finishes and recheck each worktree before a write.
@@ -130,20 +133,22 @@ When refreshing them, keep this section with the project.
 
 ### Focused checks
 
-From the workspace root, run `jbuild -C jem build` and inspect
-`jbuild -C jem test --list`. Select cases with `jbuild -C jem test GROUP/CASE`.
+From the workspace root, run `jihoop -C jem build` and inspect
+`jihoop -C jem test --list`. Select cases with `jihoop -C jem test GROUP/CASE`.
 
 - Use `editor/unicode`, `editor/search`, `editor/history` and `editor/disk`
   for cluster boundaries, search, undo and file safety.
 - Use `buffers/state`, `buffers/paths`, `buffers/close`, `buffers/picker`
   and `buffers/save` for buffer lifetime and file ownership. Use
   `extensions/buffers` and `extensions/terminal` for worker replies.
+- Use `input/config` and `extensions/evaluate` for trusted init files. Run
+  `jem/out/jem --check-config jem/examples/init.jhp` without opening a window.
 - Use `extensions/live` for stale edits and failed reloads and
   `extensions/limits` for cancellation and size limits.
 - Use `git/discover`, `git/preview`, `git/checkpoint` and `git/index`
   for discovery and diffs. Use `git/literal`, `git/guard`, `git/retry`,
   `git/upstream` and `git/batch` for writes to temporary repositories and
-  local bare remotes. The optional `git-ui` group drives a private jway
+  local bare remotes. The optional `git_ui` group drives a private jway
   display for review, message editing, publishing and background refresh.
 - Use `workers/fragments` and `workers/shutdown` for stream boundaries and
   cancellation. Use `workers/flood` for bursts and `workers/large` for a
@@ -152,7 +157,7 @@ From the workspace root, run `jbuild -C jem build` and inspect
   `display/edit`, `display/scratch`, `display/highlight` and `display/live`
   cases cover IME input, clipboard and saving, syntax highlighting and live
   commands. Use `stress/responsive` to check typing, redraw and saving while
-  both workers are busy. These cases need jway, Jihoop Script and Vulkan.
+  both workers are busy. These cases need jway, jterm and Vulkan.
 - Use `workspace/files`, `workspace/terminal`, `workspace/panel` and
   `workspace/example` for the visible workflows. Use `workspace/program`,
   `workspace/sessions`, `workspace/limit` and `workspace/unavailable` for

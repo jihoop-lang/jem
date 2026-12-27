@@ -1,0 +1,106 @@
+// The registry lives for one successful reload. Each invocation borrows
+// fresh input and an arena that lasts until the reply has been written.
+import std.arena as mem
+import std.io { fatal }
+import std.string { append, view }
+import std.text { contains }
+
+pub struct Context {
+    compiler: str
+    mem: *mem.Arena
+    text: str
+    path: str
+    buffer_id: i64
+    line: i64
+    selected: bool
+    modified: bool
+    private editor: *Editor
+}
+
+pub struct Reply { kind: u8, text: str }
+struct Command { name: str, callback: fn(*Context) -> Reply }
+struct Binding { key: str, name: str }
+
+pub struct Editor {
+    compiler: str
+    mem: *mem.Arena
+    private commands: [128]Command
+    private bindings: [128]Binding
+    private count: i64
+    private keys: i64
+}
+
+fn validate(name: str) {
+    if name.len < 1 || name.len > 80 { fatal("expected a command name of 1 to 80 bytes") }
+    for ch in name {
+        if ch <= 32 || ch >= 127 { fatal("expected a printable ASCII command name without spaces") }
+    }
+}
+
+fn room(j: *Editor) {
+    if j.count + j.keys >= 128 { fatal("too many commands and bindings") }
+}
+
+// A later definition replaces an earlier command with the same name.
+pub fn command(j: *Editor, name: str, callback: fn(*Context) -> Reply) {
+    validate(name)
+    if callback == null { fatal("missing command callback") }
+    for i in 0..j.count {
+        if j.commands[i].name == name { j.commands[i].callback = callback; return }
+    }
+    room(j)
+    j.commands[j.count] = Command { name, callback }
+    j.count += 1
+}
+
+pub fn bind(j: *Editor, key: str, name: str) {
+    validate(name)
+    if key.len == 0 { fatal("expected a key") }
+    let prefix = key[..key.len - 1]
+    let c = key[key.len - 1]
+    if c < 'a' || c > 'z' || (prefix != "C-" && prefix != "C-S-" && prefix != "M-") {
+        fatal("expected C-letter, C-S-letter or M-letter")
+    }
+    if key == "M-x" || key == "C-p" || key == "C-g" { fatal("reserved editor key") }
+    for i in 0..j.keys {
+        if j.bindings[i].key == key { j.bindings[i].name = name; return }
+    }
+    room(j)
+    j.bindings[j.keys] = Binding { key, name }
+    j.keys += 1
+}
+
+pub fn edit(text: str) -> Reply { Reply { kind: 'E', text } }
+pub fn insert(text: str) -> Reply { Reply { kind: 'I', text } }
+pub fn message(text: str) -> Reply { Reply { kind: 'M', text } }
+fn failed() -> Reply { Reply { kind: 'X', text: "" } }
+
+// Copy arguments now so the caller can pass a local array, even an empty
+// string argument. The host starts the program only after a freshness check.
+pub fn terminal(c: *Context, argv: []str) -> Reply {
+    if argv.len == 0 || argv.len > 128 || argv[0].len == 0 { return failed() }
+    let b = mem.buffer(c.mem)
+    for arg in argv {
+        if arg.len >= 65536 - b.len || contains(arg, "\0") { return failed() }
+        append(b, arg)
+        mem.push(b, 0)
+    }
+    Reply { kind: 'T', text: str(view(b)) }
+}
+
+pub fn invoke(c: *Context, name: str, text: str) -> Reply {
+    let j = c.editor
+    for i in 0..j.count {
+        let cmd = j.commands[i]
+        if cmd.name == name {
+            var next = *c
+            next.text = text
+            return cmd.callback(&next)
+        }
+    }
+    failed()
+}
+
+include "dispatch.jhp"
+
+pub fn listen(j: *Editor) { dispatch(j) }

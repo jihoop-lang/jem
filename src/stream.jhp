@@ -19,7 +19,7 @@ pub struct Parser {
     header: [4096]u8, data: *u8, used: i64, length: i64
 }
 
-fn size(p: *Parser) -> i64 {
+pub fn content_size(p: *Parser, limit: i64) -> i64 {
     var result = 0
     var i = 0
     while i < p.used - 2 {
@@ -39,7 +39,7 @@ fn size(p: *Parser) -> i64 {
                 while j < i && (p.header[j] == 32 || p.header[j] == 9) { j += 1 }
                 while j < i && ascii_digit(p.header[j]) {
                     result = result * 10 + p.header[j] as i64 - 48
-                    if result > BODY { return -1 }
+                    if result > limit { return -1 }
                     j += 1
                 }
                 while j < i && (p.header[j] == 32 || p.header[j] == 9) { j += 1 }
@@ -60,7 +60,7 @@ pub fn feed(p: *Parser, m: *Monitor, data: *u8, n: i64) -> bool {
             p.used += 1
             i += 1
             if p.used >= 4 && equal_bytes(&p.header[p.used - 4], "\r\n\r\n", 4) {
-                p.length = size(p)
+                p.length = content_size(p, BODY)
                 if p.length <= 0 { return false }
                 p.used = 0
             }

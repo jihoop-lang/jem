@@ -359,7 +359,7 @@ fn git_view(e: *Editor) -> bool {
 fn git_footer(e: *Editor, y: i64) -> bool {
     let b = &e.git
     let width = e.window.width
-    if e.notice != null && !equal(e.notice, "Script ready") { return label(e, 18, y, e.notice, GOLD) }
+    if e.notice != null && !equal(e.notice, "Extensions ready") { return label(e, 18, y, e.notice, GOLD) }
     if b.error != null { return label(e, 18, y, b.error, RED) }
     if b.warning != null { return label(e, 18, y, b.warning, GOLD) }
     if b.full {

@@ -1,0 +1,5 @@
+import std.build { Context }
+import "development.jhp" as development
+
+// Build out/jem alongside the default extensions, compiler and fonts.
+pub fn build(ctx: *Context) { development.build(ctx, "out") }

@@ -1,40 +1,45 @@
 # Run hello.jhp from the editor
 
-Use a Linux Wayland session with Vulkan 1.1, glibc 2.34+ and libxkbcommon.
+Use a Linux Wayland session on x86-64 or AArch64 with Vulkan 1.1,
+glibc 2.34+ and libxkbcommon.
 
-## Install with jpm
+## Install with Jihoop
 
-On x86-64 or AArch64 Linux, install Jihoop for native programs, Jihoop Script
-for extensions and language tools, and Jem for editing.
+Use a [Jihoop](https://github.com/jihoop-lang/jihoop) build from `main`
+with Git on your PATH. The project commands arrived after the `v0.19.0`
+tag. To install directly from Git, run `jihoop install jem` or
+`jihoop install https://github.com/jihoop-lang/jem.git`.
+To install your checkout, run these commands inside it.
 
 ```sh
-jpm install jihoop --tag v0.19.0
-jpm install jihoop-script --tag v0.5.0
-jpm install jem --tag v0.3.0
+jihoop install .
+export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-The [release](https://github.com/jihoop-lang/jem/releases/tag/v0.3.0)
-includes the default extensions and Nanum Gothic fonts. To edit without a
-Script runtime, run `jem --safe-mode`.
+The installation includes Nanum Gothic fonts and the default extensions.
+Jem uses Jihoop for extensions and its language server. Run `jem --safe-mode`
+to keep both off. Set `JIHOOP` to select a specific compiler executable.
 
 Try a [quick fix](editing.md#try-a-quick-fix) with `jem --lsp first.jhp`.
 The editor explains an error and lets you review the suggested change.
 
 ## Run the example
 
-From the Jem checkout, use jbuild 0.3.0 with the versions above. If you built
-Jihoop Script locally, set `JIHOOP_SCRIPT` to the absolute path of
-`jihoop-script/out/bin/jihoop-script`.
+From the Jem checkout, read [the example settings](@/init.jhp) before
+loading them. Checking the file runs its Jihoop code with your permissions.
 
 ```sh
 jihoop fetch
-jbuild build
-out/jem examples/init.jhps examples/hello.jhp
+jihoop build --offline
+out/jem --check-config examples/init.jhp
+out/jem examples/init.jhp examples/hello.jhp
 ```
 
-Review the example configuration before running it. In `init.jhps` press Ctrl+A and Ctrl+Enter. When the J turns mint, press Ctrl+Tab and then Alt+R. Look for program output below the source. Alt+T hides the panel.
+In `init.jhp` press **Ctrl+A** and **Ctrl+Enter**. When the J turns mint,
+press **Ctrl+Tab** and then **Alt+R**. Look for program output below the
+source. **Alt+T** hides the panel.
 
 ![Output in the terminal below hello.jhp](@/terminal.png)
 
-[Example settings](@/init.jhps) · [Example source](@/hello.jhp) · [Troubleshooting](troubleshooting.md)
+[Write commands](extensions.md) · [Example source](@/hello.jhp) · [Troubleshooting](troubleshooting.md)

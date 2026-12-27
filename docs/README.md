@@ -41,7 +41,7 @@ Use 1 for actual size or F to fit the window. [Image tabs →](images.md)
 
 ## Resources
 
-- [Script commands](extensions.md) Bind your own commands to keys and reload them with F5.
+- [Jihoop commands](extensions.md) Bind your own commands to keys and reload them with F5.
 - [Image tabs](images.md) Zoom, pan and pause a GIF without changing the file.
 - [Troubleshooting](troubleshooting.md) Restore the example shortcuts and find unsaved buffers.
 - [jterm](https://jihoop-lang.github.io/jterm/) The terminal behind the panel.

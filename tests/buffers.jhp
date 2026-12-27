@@ -1,3 +1,5 @@
+import std.task { Context }
+import std.string { to_c }
 import gui as ui
 import "../src/buffer.jhp" as doc
 import "../src/editor.jhp" as ed
@@ -26,7 +28,8 @@ fn finish(e: *ed.Editor) {
 
 fn text(e: *ed.Editor, s: *u8) { ed.event(e, ui.Commit(s, length(s))) }
 
-pub fn images() -> i64 {
+// Keep image buffers read-only across commands, IME, late paste, tab switches and close.
+pub fn test_images(ctx: *Context) -> i64 {
     let a = mem.arena()
     let e = editor(a)
     let w = &e.buffers
@@ -63,7 +66,7 @@ pub fn images() -> i64 {
     if w.active != b || w.count != 2 || b.image.zoom != 100 || !ws.modified(scratch) { return 6 }
     ed.key(e, 'w', ui.CTRL)
     if w.active != scratch || w.count != 1 || scratch.d.size != 4 || e.confirm != 0 { return 7 }
-    let fresh = mem.join(a, mem.join(a, "out/new-", mem.int_string(a, os_id())), ".png")
+    let fresh = mem.join(a, to_c(a, ctx.tmp), "/new.png")
     if !ed.visit(e, fresh) || !ws.editable(w.active) { return 8 }
     text(e, "hello")
     ed.run(e, "save-all-buffers")
@@ -73,7 +76,8 @@ pub fn images() -> i64 {
     0
 }
 
-pub fn viewport() -> i64 {
+// Fit, zoom around the pointer, pan to an edge and suspend hidden or paused animations.
+pub fn test_viewport() -> i64 {
     let e = editor(mem.arena())
     let scratch = e.buffers.active
     if !ed.visit(e, "tests/data/first.gif") { return 1 }
@@ -115,7 +119,8 @@ pub fn viewport() -> i64 {
     0
 }
 
-pub fn state() -> i64 {
+// Keep cursor, selection, viewport and undo history on the right buffer.
+pub fn test_state() -> i64 {
     let e = editor(mem.arena())
     let w = &e.buffers
     let first = w.active
@@ -151,13 +156,14 @@ pub fn state() -> i64 {
     0
 }
 
-pub fn paths() -> i64 {
+// Revisit paths without reloading and refuse a save into another new file.
+pub fn test_paths(ctx: *Context) -> i64 {
     let a = mem.arena()
     let e = editor(a)
     let w = &e.buffers
     let scratch = w.active
-    let path = mem.join(a, "out/buffer-", mem.int_string(a, os_id()))
-    let alias = mem.join(a, "./", path)
+    let path = mem.join(a, to_c(a, ctx.tmp), "/buffer")
+    let alias = mem.join(a, to_c(a, ctx.tmp), "/./buffer")
     if !ed.visit(e, path) { return 1 }
     let file = w.active
     text(e, "kept")
@@ -178,7 +184,8 @@ pub fn paths() -> i64 {
     0
 }
 
-pub fn close() -> i64 {
+// Protect hidden edits, cancel a close and keep a scratch buffer after the last close.
+pub fn test_close() -> i64 {
     let e = editor(mem.arena())
     let w = &e.buffers
     let id = w.active.d.id
@@ -205,7 +212,8 @@ pub fn close() -> i64 {
     0
 }
 
-pub fn picker() -> i64 {
+// Filter and cycle past the visible tabs and drop a paste after switching.
+pub fn test_picker() -> i64 {
     let e = editor(mem.arena())
     if !equal(tabs.shorten(e.temp, "*terminal*<12>", 10, false), "*ter…*<12>") ||
        !equal(tabs.shorten(e.temp, "/long/이름/한글", 6, true), "…/한글") ||
@@ -241,13 +249,14 @@ pub fn picker() -> i64 {
     0
 }
 
-pub fn save() -> i64 {
+// Keep display names independent of file paths and stop saving on a conflict.
+pub fn test_save(ctx: *Context) -> i64 {
     let a = mem.arena()
     let e = editor(a)
     let w = &e.buffers
     let scratch = w.active
     text(e, "do not write")
-    let path = mem.join(a, "out/save-group-", mem.int_string(a, os_id()))
+    let path = mem.join(a, to_c(a, ctx.tmp), "/save-group")
     let other = mem.join(a, path, "-second")
     if !ed.visit(e, path) { return 1 }
     let first = w.active

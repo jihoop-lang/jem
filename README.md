@@ -1,11 +1,11 @@
 # Jem 0.3.0
 
-[Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhps) · [Test plan](build.jbuild)
+[Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
 Jem is a Linux editor written in Jihoop. Keep text, [images](#images), scratch buffers and
 interactive terminals in one window. [Review Git changes across worktrees](#git-workspace)
 while a build or an agent runs. Change commands and key bindings
-with Jihoop Script while you work. The editor uses gui for Wayland,
+with Jihoop code while you work. The editor uses gui for Wayland,
 Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
 Learning Jihoop? [Try a quick fix](#try-a-quick-fix) to see why a line
@@ -13,57 +13,59 @@ failed and review the compiler's suggestion before changing it.
 
 ![Two files and a terminal running hello.jhp in Jem](examples/terminal.png)
 
-## Install with jpm
+## Install with Jihoop
 
-On x86-64 or AArch64 Linux with Wayland, install Jihoop for native programs,
-Jihoop Script for extensions and language tools, and Jem for editing.
+Use a [Jihoop](https://github.com/jihoop-lang/jihoop) build from `main`
+with Git on your PATH. The project commands arrived after the `v0.19.0`
+tag. To install directly from Git, run `jihoop install jem` or
+`jihoop install https://github.com/jihoop-lang/jem.git`.
+To install your checkout, run these commands inside it.
 
 ```sh
-jpm install jihoop --tag v0.19.0
-jpm install jihoop-script --tag v0.5.0
-jpm install jem --tag v0.3.0
+jihoop install .
+export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-The [release](https://github.com/jihoop-lang/jem/releases/tag/v0.3.0)
-includes the default extensions and Nanum Gothic fonts. To edit without a
-Script runtime, run `jem --safe-mode`.
+The installation includes Nanum Gothic fonts and the default extensions.
+Jem uses Jihoop for extensions and its language server. Run `jem --safe-mode`
+to keep both off. Set `JIHOOP` to select a specific compiler executable.
 
 ## Run from source
 
 From the Jihoop Project workspace with the sibling builds available, run
 
 ```sh
-export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out/bin:$PWD/jihoop/out:$PATH"
+export PATH="$PWD/jihoop/out:$PATH"
 (cd jem && jihoop fetch --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
-jbuild -C jem build
-jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
+jihoop -C jem build --offline
+jem/out/jem --check-config jem/examples/init.jhp
+jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
 ```
 
-In [init.jhps](examples/init.jhps), press **Ctrl+A** then **Ctrl+Enter**.
+In [init.jhp](examples/init.jhp), press **Ctrl+A** then **Ctrl+Enter**.
 When the J turns mint, press **Ctrl+Tab** to visit [hello.jhp](examples/hello.jhp).
 Press **Alt+R** to run it in a panel below the source. This binding comes
 from the example. **Alt+T** hides the panel and **F5** drops the temporary
 configuration.
 
-Use Jihoop 0.19.0, Jihoop Script 0.5.0 and jbuild 0.3.0 on Linux x86-64
-or AArch64 with glibc 2.34+, libxkbcommon, Vulkan 1.1 and a Wayland session. The fetch
-command above resolves the release tags in [jihoop.jihoop](jihoop.jihoop)
-from sibling repositories using the exact commits in [jihoop.lock](jihoop.lock).
-The first build can fetch published releases directly.
-Set `JIHOOP_SCRIPT` to override the Script executable. Development builds
-link the VM selected by jbuild next to the binary. Otherwise Jem uses `PATH`.
+Use Linux x86-64 or AArch64 with glibc 2.34+, libxkbcommon, Vulkan 1.1
+and a Wayland session. The fetch command reads [project.jhp](project.jhp)
+and uses the exact commits in [jihoop.lock](jihoop.lock) from sibling
+repositories. To fetch from the published repositories, run `jihoop fetch`
+from Jem. Development builds link the compiler next to Jem. An explicit
+`JIHOOP` takes precedence. If neither is available, Jem searches `PATH`.
 Set `JEM_FONT` to a monospaced TrueType font. Nanum Gothic ships with gui.
 The editor and its terminals share emoji fonts. Install Noto Color Emoji
 and a compatible PangoCairo (`libpangocairo-1.0.so.0`) for color. Jem can
 also use Noto Emoji or Symbola for monochrome fallback. Run
-`jbuild test emoji/terminal` on a private jway display to check color and copying.
+`jihoop test emoji/terminal` on a private jway display to check color and copying.
 
 ## Buffers
 
 `jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
-`*scratch*`. Safe mode disables Script and keeps native buffers and terminals
+`*scratch*`. Safe mode disables extensions and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
 position and undo/redo history. Reopening a path returns to that buffer.
 
@@ -115,7 +117,7 @@ text remain editable even with an image extension.
 | Space | Pause or resume a GIF, or switch a still image between fit and 100% |
 
 You can also click the controls in the status bar. Hidden animations
-stop advancing. Editing commands, Script replacements and saves leave
+stop advancing. Editing commands, extension replacements and saves leave
 image files untouched. The [embedded terminal](https://github.com/jihoop-lang/jterm#inline-images)
 shows inline images too. Run `jterm --imgcat hello.png` in the shell with
 jterm on PATH.
@@ -220,12 +222,12 @@ and keeps processing output in the background.
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | F12, F1, Ctrl+Space | [Go to definition, inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
-| Ctrl+G, Escape | Stop a busy script, dismiss a prompt or selection |
+| Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
 
 Mouse selection and wheel scrolling work in the text area. IME preedit
 stays outside undo history. The editor uses tui's common cluster boundaries
 for Hangul, accents and joined emoji. Font coverage and complex shaping
-follow gui. Only Jihoop (`.jhp`) and Jihoop Script (`.jhps`) files receive
+follow gui. Only Jihoop (`.jhp`) files receive
 syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
@@ -241,71 +243,91 @@ batch after 32,768 changes or 16 MiB of change data.
 
 ## Write commands
 
-![Editing the live extension example in Jem](examples/jem.png)
+Save trusted Jihoop code in `$XDG_CONFIG_HOME/jem/init.jhp` (default
+`~/.config/jem/init.jhp`) and press **F5**. To try a temporary change,
+select the code and press **Ctrl+Enter**. With no selection, Jem evaluates
+the current line. It never looks for a project-local init file.
 
-Save trusted Script in `$XDG_CONFIG_HOME/jem/init.jhps` (default
-`~/.config/jem/init.jhps`). Press F5 to load it. Configuration and
-explicit evaluation execute with your user permissions. Jem never looks
-for a project-local init file.
+Jem imports its [extension API](extensions/api.jhp) and supplies `jem`,
+the registry of commands and key bindings. Try this configuration.
 
-```jhps
-command("shout", text => invoke("uppercase", text) + "!")
-command("line-number", text => insert(str(context.line)))
-command("location", text => message(context.path))
-bind("C-b", "shout")
-bind("M-t", "toggle-terminal-panel")
-bind("M-s", "save-all-buffers")
-command("build", text => terminal(["jihoop", "build", "--offline"]))
-bind("M-r", "build")
+```jihoop
+command(jem, "shout", fn c => invoke(c, "uppercase", format(c.mem, f"{c.text}!")))
+command(jem, "line-number", fn c => insert(format(c.mem, c.line)))
+command(jem, "location", fn c => message(c.path))
+bind(jem, "C-b", "shout")
+bind(jem, "M-t", "toggle-terminal-panel")
+bind(jem, "M-s", "save-all-buffers")
+command(jem, "build", fn c => terminal(c, [c.compiler, "build", "--offline"]))
+bind(jem, "M-r", "build")
 ```
 
-A callback receives the selected text or current line without its LF.
-Return a string to replace that range, `insert(text)` to insert at the
-cursor or replace the selection, or `message(text)` to display a notice.
-`terminal(argv)` runs a program in a new terminal, opening a panel when
-space permits. Pass the executable and its arguments as up to 128 separate
-strings without NUL. No shell expansion occurs. Only run trusted commands.
+Select `hello` in a scratch buffer and press **Ctrl+B**. Expect `HELLO!`.
+Undo with **Ctrl+Z**. Press **F5** to discard a temporary configuration.
 
-`context` contains `path`, the one-based cursor `line`, `selected` and
-`modified` flags and a unique `buffer_id` that survives a rename or Save As.
-Use `invoke(name, text)` to compose Script commands. Bind a
-native or Script name to C-letter, C-S-letter or M-letter using lowercase
-ASCII letters. M-x, C-p and C-g are reserved. See [defaults](extensions/defaults.jhps).
+To check [the full example](examples/init.jhp) from a checkout without opening a
+window, run `out/jem --check-config examples/init.jhp`. This command executes
+the file's top-level code to validate the registrations. It skips your
+usual init file and does not call the registered commands. Only load code
+you trust. It runs with your user permissions.
 
-A reload starts a candidate VM with the API, defaults, user configuration
-and optionally the current evaluation. A successful evaluation replaces
-the previous temporary definitions and resets VM state. Failed loads
-preserve the prior keymap. F5 drops the temporary definitions. The J is
-gold during a job, mint when ready and gray without a VM. One command runs
-at a time. The current limits are 128 registrations including bindings,
-80 printable non-space ASCII bytes per name and 64 KiB each for the init
-file, input and response. A timeout (3 seconds) or cancellation stops the
-busy VM. Reload with F5.
+### Arguments and context
+
+A callback takes a `*Context` and returns a `Reply`. For a longer command,
+write `fn my_command(c: *Context) -> Reply { ... }` and pass its name to
+`command(jem, "my-command", my_command)`.
+
+- `c.text` contains the selection or current line without the final LF.
+  `edit(text)` replaces that range. `insert(text)` inserts at the cursor
+  or replaces the selection. `message(text)` displays a notice.
+- `c.path`, `c.line`, `c.selected` and `c.modified` describe the snapshot.
+  Lines start at 1. `c.buffer_id` survives a rename or Save As. Format text
+  with `format(c.mem, ...)`. Its storage lasts through the command reply.
+- `invoke(c, name, text)` runs another registered command with new input.
+  `terminal(c, argv)` requests a new terminal and opens a panel when space
+  permits. Pass up to 128 separate strings including the executable. NUL
+  bytes are rejected. The arguments are literal, with no shell expansion.
+  `c.compiler` is the Jihoop executable used to load the extension.
+
+Bind built-in or extension commands to `C-`, `C-S-` or `M-` followed by
+a lowercase ASCII letter. `M-x`, `C-p` and `C-g` are reserved. Later
+bindings to the same key take precedence. See the [defaults](extensions/defaults.jhp).
+
+### Reload the keymap
+
+Jem starts a fresh `jihoop run --offline -` child with the defaults,
+user settings and any selected code. A successful load replaces the prior
+state. A failed load leaves the old keymap available. The J turns gold
+during a job, mint when ready and gray without a worker.
+
+Jem runs one command at a time. It accepts up to 128 registrations including
+bindings. Names contain 1 to 80 printable non-space ASCII bytes. The init
+file, command input and reply are each limited to 64 KiB. **Ctrl+G** cancels
+a busy command. After cancellation or a three-second timeout, reload with
+**F5**.
 
 ## Jihoop language server
 
-Use Jihoop 0.19.0 and Jihoop Script 0.5.0. From the workspace root,
-try the example with the local builds.
+Open the import example from the workspace root.
 
 ```sh
-export JIHOOP_SCRIPT="$PWD/jihoop-script/out/bin/jihoop-script"
-jem/out/jem --lsp jihoop-script/examples/script/native.jhps
+jem/out/jem --lsp jem/examples/square.jhp
 ```
 
-Put the cursor on `square` in the pipeline. Press **F1** (`show-hover`)
-to read its signature or **F12** (`goto-definition`) to visit its declaration
-in `math.jhp`. **Ctrl+Tab** cycles back to the script. Type `pri` on a new
-line and press **Ctrl+Space** (`complete-symbol`). Filter by typing or use
-the arrow keys, then press Enter to accept or Escape to cancel. **Ctrl+Z**
-undoes the completion. The commands are also available through Alt+X.
+Put the cursor on `square`. Press **F1** (`show-hover`) to read its signature
+or **F12** (`goto-definition`) to visit its declaration in
+[math.jhp](examples/math.jhp). **Ctrl+Tab** cycles back to the caller.
+Type `pri` on a new line and press **Ctrl+Space** (`complete-symbol`).
+Filter by typing or use the arrow keys. Press Enter to accept or Escape to
+cancel. **Ctrl+Z** undoes the completion. Alt+X also lists these commands.
 
 `--lsp` enables live diagnostics on startup. The first language command
 also enables them. Jem underlines the first error and displays its message
-in the footer. The [client](extensions/lsp.jhps) sends open `.jhp` and
-`.jhps` buffers to one local `jihoop-script lsp` process, including unsaved
-imports. Checks run in the background after a short pause in typing. The
-server checks scripts without executing them. Safe mode disables this
-integration. If the runtime fails, check `JIHOOP_SCRIPT` and press F1 to retry.
+in the footer. The [client](src/lsp.jhp) sends open `.jhp` buffers to one
+local `jihoop lsp` process. Background checks include unsaved imports and
+run after a short pause in typing. Checking leaves the program unexecuted.
+Safe mode disables this integration. If the compiler fails, check
+`JIHOOP` and press F1 to retry.
 
 The worker synchronizes up to 128 files and 32 MiB in total. It sends only
 changed text after the first check. A job times out after 20 seconds. Jem
@@ -362,46 +384,52 @@ method and field names.
 - A native reader frames and parses the stream. It publishes atomic
   counters sampled at most ten times per second. No per-message UI queue
   grows during a burst.
-- An independent native worker talks to a persistent Script process over
-  pipes. Source goes through an anonymous file on stdin. Each command
-  receives a bounded snapshot. Jem discards a late edit or terminal request
-  if the active buffer, version, cursor or selection changed. Parsing failures and slow commands
-  cannot block keyboard dispatch. The Script compiler can terminate on
-  malformed input, so process isolation also protects unsaved text.
+- An independent worker talks to a persistent extension process over pipes.
+  Jihoop receives source through an anonymous file on standard input.
+  Each command receives a bounded snapshot. Jem discards a late edit or
+  terminal request if the active buffer, version, cursor or selection
+  changed. Compiler errors and slow callbacks leave keyboard input available.
 
 ## Focused verification
 
-Run `jbuild test lsp extensions/quickfix` for cross-language navigation,
+See [tests/main.jhp](tests/main.jhp) for the default cases and
+[tests/optional.jhp](tests/optional.jhp) for opt-in groups.
+`jihoop test --groups` lists them. `jihoop test --show input/config`
+shows the configuration check. [ci.jhp](ci.jhp) runs the default tests,
+buffer and worker tests at both optimization levels, language server tests
+and checks for both Linux targets with `jihoop ci`. Select display groups separately.
+
+Run `jihoop test lsp extensions/quickfix` for cross-module navigation,
 stale replies, completion and safe quick fixes. With jway and Vulkan,
-`jbuild test lsp-ui/edit lsp-ui/fix lsp-ui/import` checks the underline,
+`jihoop test lsp_ui/edit lsp_ui/fix lsp_ui/import` checks the underline,
 F12, completion and both quick fix previews in a private display.
 
-`jbuild test input/version compile/linux` checks the version without opening
+`jihoop test input/version compile/linux` checks the version without opening
 a window and verifies the CPU and code segment for both Linux builds.
 
-Use `jbuild test git` for temporary worktrees, checkpoint diffs, stale writes
-and local bare remotes. The optional `jbuild test git-ui` uses the same private
+Use `jihoop test git` for temporary worktrees, checkpoint diffs, stale writes
+and local bare remotes. The optional `jihoop test git_ui` uses the same private
 jway display as the workspace tests. It covers the keyboard and mouse,
 Hangul commit messages, automatic refresh and a slow Git process.
 
-From this directory, run `jbuild test --list` or inspect one case with
-`jbuild test --show workers/large`. Use `jbuild test editor/search extensions/live`
-for editing and live configuration. Use `jbuild test workers/flood workers/large`
+From this directory, run `jihoop test --list` or inspect one case with
+`jihoop test --show workers/large`. Use `jihoop test editor/search extensions/live`
+for editing and live configuration. Use `jihoop test workers/flood workers/large`
 for 25,001 frames and a single 50,000-diagnostic payload. The optional
-`jbuild test display/highlight display/edit display/scratch display/live stress/responsive` cases require
-the sibling jway checkout, Script and Vulkan. They drive a private
+`jihoop test display/highlight display/edit display/scratch display/live stress/responsive` cases require
+the sibling jway and jterm checkouts and Vulkan. They drive a private
 Wayland display, check saved bytes and verify the caret position while
 a callback waits and a producer streams notifications.
 
-Use `jbuild test buffers/images buffers/viewport` for read-only image tabs
-and zoom. Run `jbuild test workspace/images workspace/inline` to check
+Use `jihoop test buffers/images buffers/viewport` for read-only image tabs
+and zoom. Run `jihoop test workspace/images workspace/inline` to check
 transparency, GIF playback and a terminal below a picture on a private display.
-Use `jbuild test buffers extensions/buffers extensions/terminal` for buffer
-lifetime and Script responses. The optional `workspace` group uses the
+Use `jihoop test buffers extensions/buffers extensions/terminal` for buffer
+lifetime and extension replies. The optional `workspace` group uses the
 sibling jterm test helpers and a private jway display. Try
-`jbuild test workspace/files workspace/panel workspace/example workspace/program` for the
-example and `jbuild test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`
+`jihoop test workspace/files workspace/panel workspace/example workspace/program` for the
+example and `jihoop test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`
 for PTY input, concurrent output, shutdown and shell errors.
-`jbuild test workspace/composition` checks that switching between the editor,
+`jihoop test workspace/composition` checks that switching between the editor,
 a shell and the buffer picker commits Hangul once and discards unfinished
 composition.

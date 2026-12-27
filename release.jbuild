@@ -1,3 +1,0 @@
-tree "@gui/assets" "assets"
-tree "extensions" "extensions"
-copy "LICENSE" "LICENSE"

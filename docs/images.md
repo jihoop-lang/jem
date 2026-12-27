@@ -28,7 +28,7 @@ text remain editable even with an image extension.
 | Space | Pause or resume a GIF, or switch a still image between fit and 100% |
 
 You can also click the controls in the status bar. Hidden animations
-stop advancing. Editing commands, Script replacements and saves leave
+stop advancing. Editing commands, extension replacements and saves leave
 image files untouched. The [embedded terminal](https://jihoop-lang.github.io/jterm/images/)
 shows inline images too. Run `jterm --imgcat hello.png` in the shell with
 jterm on PATH.

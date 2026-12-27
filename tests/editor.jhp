@@ -1,3 +1,5 @@
+import std.task { Context }
+import std.string { to_c }
 import "../src/buffer.jhp" as doc
 import "../src/files.jhp" as files
 import std.arena as mem
@@ -9,7 +11,8 @@ fn same(d: *doc.Doc, s: *u8) -> bool {
     d.size == n && equal_bytes(d.data, s, d.gap) && equal_bytes(doc.at(d, d.gap), s + d.gap, n - d.gap)
 }
 
-pub fn unicode() -> i64 {
+// Delete Hangul, accented text and joined emoji by cluster.
+pub fn test_unicode() -> i64 {
     let a = mem.arena()
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
@@ -29,7 +32,8 @@ pub fn unicode() -> i64 {
     0
 }
 
-pub fn history() -> i64 {
+// Restore multi-line selections and discard redo after a new edit.
+pub fn test_history() -> i64 {
     let a = mem.arena()
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
@@ -51,13 +55,14 @@ pub fn history() -> i64 {
     0
 }
 
-pub fn disk() -> i64 {
+// Round trip UTF-8 and refuse to overwrite external changes.
+pub fn test_disk(ctx: *Context) -> i64 {
     let a = mem.arena()
     var d = zeroed(doc.Doc)
     var f = zeroed(files.File)
     doc.init(&d, a)
     files.init(&f, a)
-    let path = mem.join(a, "out/file-", mem.int_string(a, os_id()))
+    let path = mem.join(a, to_c(a, ctx.tmp), "/file")
     if !files.open(&f, path, &d, files.read(path, a, doc.LIMIT)) || f.exists { return 1 }
     doc.insert(&d, "abc", 3)
     if files.save(&f, f.path, &d, a) != null { return 2 }
@@ -75,7 +80,8 @@ pub fn disk() -> i64 {
     0
 }
 
-pub fn search() -> i64 {
+// Search across the gap, wrap and skip matches inside clusters.
+pub fn test_search() -> i64 {
     let a = mem.arena()
     var d = zeroed(doc.Doc)
     doc.init(&d, a)

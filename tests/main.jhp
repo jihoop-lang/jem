@@ -1,0 +1,12 @@
+// Jihoop extensions and worker isolation.
+pub import "extensions.jhp" as extensions
+// Command line and file validation without a Wayland window.
+pub import "input.jhp" as input
+// Editing, Unicode clusters, search, undo and file safety.
+pub import "editor.jhp" as editor
+// Background diagnostic streams and cancellation.
+pub import "workers.jhp" as workers
+// Text, image buffers and document lifetime.
+pub import "buffers.jhp" as buffers
+// Git state and operations across independent worktrees.
+pub import "git.jhp" as git

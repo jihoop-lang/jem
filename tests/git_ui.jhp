@@ -1,0 +1,232 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { line, wait_file, wait_nonempty }
+import "../testing/window.jhp" { desktop, compose_hangul, reaped, toggle, screenshot, finish }
+import "../testing/identity.jhp" { identity }
+import std.build { Context, mkdir, write, replace_file, read, getenv, set_env, run, command, capture }
+import std.testing { expect, expect_equal }
+import std.text { contains, ends_with }
+import libjihoop.linux { os_remove }
+
+const MINT: str = "\xc0\xe1\x73\xff"
+const GOLD: str = "\x85\xce\xff\xff"
+const GREEN: str = "\x2f\x33\x17\xff"
+const RED: str = "\x2e\x23\x38\xff"
+
+// Browse a diff, resize, open the file and return to unsaved text with the toolbar.
+pub fn test_review(ctx: *Context) {
+    let d = desktop(ctx, 980, 720)
+    identity(ctx)
+    mkdir(ctx, "jihoop-project")
+    for name in ["jem", "gui", "jterm", "tui", "compress", "folio", "jsh", "jihoop", ".github",
+        "libmath", "image", "jihoop-lang.github.io", "examples", "jway"] {
+        run(ctx, ["git", "init", "-q", "-b", "main", format(ctx.mem, f"jihoop-project/{name}")])
+    }
+    let root = "jihoop-project/jem"
+    mkdir(ctx, "jihoop-project/jem/src")
+    let file = "jihoop-project/jem/src/main.jhp"
+    write(ctx, file, "import std.io\n\nfn main() {\n    io.println(\"Hello\")\n}\n")
+    run(ctx, ["git", "-C", root, "add", "."])
+    run(ctx, ["git", "-C", root, "commit", "-qm", "First version"])
+    replace_file(ctx, file, "fn main() {\n    let name = \"Jem\"\n    println(\"안녕하세요,\", name)\n}\n")
+    write(ctx, "jihoop-project/jem/src/workspace.jhp", "// More buffers\n")
+    run(ctx, ["git", "-C", root, "add", "src/workspace.jhp"])
+    write(ctx, "jihoop-project/jem/README.ko.md", "새 문서")
+    write(ctx, "jihoop-project/gui/window.jhp", "// Window")
+    run(ctx, ["git", "init", "-q", "--bare", "upstream"])
+    let term = "jihoop-project/jterm"
+    run(ctx, ["git", "-C", term, "commit", "--allow-empty", "-qm", "Base"])
+    run(ctx, ["git", "-C", term, "remote", "add", "origin", "../../upstream"])
+    run(ctx, ["git", "-C", term, "push", "-qu", "origin", "main"])
+    run(ctx, ["git", "-C", term, "commit", "--allow-empty", "-qm", "Keep hidden terminals running"])
+    write(ctx, "jihoop-project/jterm/terminal.jhp", "// Terminal")
+    run(ctx, ["git", "-C", term, "add", "."])
+    var cmd = command(ctx, [getenv(ctx, "JEM"), "--safe-mode", "--git", "draft"])
+    cmd.cwd = "jihoop-project"
+    let app = way.start(d, &cmd)
+    let w = way.window(d, "Jem", app)
+    let row = 150 * 980 * 4
+    way.wait_pixels(w, fn img => img[row..row + 4] == MINT)
+    way.key(w, "a")
+    way.key(w, "Down")
+    way.key(w, "Return")
+    way.key(w, "Down")
+    way.wait_pixels(w, fn img => contains(img, GREEN) && contains(img, RED))
+    way.resize(w, 980, 720)
+    screenshot(d, "git")
+    way.key(w, "Return")
+    way.resize(w, 360, 180)
+    way.key(w, "PageDown")
+    way.key(w, "Escape")
+    way.resize(w, 980, 660)
+    // A file that disappeared during review must not open as a new buffer.
+    run(ctx, ["mv", file, "moved"])
+    way.key(w, "o")
+    way.sync(w)
+    let active = (20 * 980 + 692) * 4
+    expect(way.pixels(w)[active..active + 4] == MINT)
+    run(ctx, ["mv", "moved", file])
+    way.key(w, "o")
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "// unsaved")
+    way.motion(w, 710, 23)
+    way.click(w)
+    way.wait_pixels(w, fn img => img[active..active + 4] == MINT)
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+s")
+    way.sync(w)
+    expect(ends_with(read(ctx, file), "// unsaved"))
+    way.key(w, "Alt+x")
+    line(w, "workspace-git")
+    way.wait_pixels(w, fn img => img[active..active + 4] == MINT)
+    way.key(w, "Alt+g")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+fn color(img: str, x: i64, y: i64) -> str {
+    let p = (y * 980 + x) * 4
+    img[p..p + 4]
+}
+
+fn dashboard(w: *way.Window) {
+    way.wait_pixels(w, fn img => color(img, 0, 150) == MINT && color(img, 844, 120) != MINT);
+}
+
+fn review(w: *way.Window, button: str) {
+    way.wait_pixels(w, fn img => color(img, 845, 120) == button && color(img, 0, 150) == MINT);
+}
+
+fn confirm(w: *way.Window) {
+    // Wait until the results page appears.
+    let frame = way.info(w).frame
+    way.key(w, "y")
+    way.wait_pixels_after(w, frame, 4000, fn img => color(img, 845, 120) == MINT &&
+        color(img, 0, 150) == MINT && contains(img[630 * 980 * 4..], MINT))
+    way.key(w, "Return")
+    dashboard(w)
+}
+
+fn staged(img: str) -> bool {
+    for y in 147..170 {
+        if contains(img[(y * 980 + 347) * 4..(y * 980 + 378) * 4], MINT) { return true }
+    }
+    false
+}
+
+// Cancel staging, approve two commits with Hangul, edit one message and push to local remotes.
+pub fn test_publish(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    identity(ctx)
+    for name in ["a", "b"] {
+        run(ctx, ["git", "init", "-q", "--bare", format(ctx.mem, f"remotes/{name}")])
+        run(ctx, ["git", "init", "-q", "-b", "main", name])
+        run(ctx, ["git", "-C", name, "commit", "--allow-empty", "-qm", "start"])
+        run(ctx, ["git", "-C", name, "remote", "add", "origin", format(ctx.mem, f"../remotes/{name}")])
+        run(ctx, ["git", "-C", name, "push", "-qu", "origin", "main"])
+        write(ctx, format(ctx.mem, f"{name}/note"), "review this")
+    }
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Alt+g")
+    dashboard(w)
+    way.key(w, "a")
+    way.key(w, "s")
+    review(w, MINT)
+    way.key(w, "Escape")
+    dashboard(w)
+    for name in ["a", "b"] { run(ctx, ["git", "-C", name, "diff", "--cached", "--quiet"]) }
+    way.key(w, "s")
+    review(w, MINT)
+    confirm(w)
+    way.wait_pixels(w, staged)
+    way.key(w, "c")
+    compose_hangul(w)
+    way.key(w, "Return")
+    review(w, MINT)
+    way.key(w, "Down")
+    way.key(w, "m")
+    way.key(w, "Ctrl+u")
+    line(w, "Only b")
+    way.key(w, "Up")
+    review(w, MINT)
+    screenshot(d, "commit")
+    confirm(w)
+    way.wait_pixels(w, fn img => contains(img[144 * 980 * 4..202 * 980 * 4], "\xff\xba\x94\xff"))
+    way.key(w, "p")
+    review(w, GOLD)
+    confirm(w)
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(capture(ctx, ["git", "-C", "remotes/a", "log", "-1", "--format=%s", "main"]), "한글\n")
+    expect_equal(capture(ctx, ["git", "-C", "remotes/b", "log", "-1", "--format=%s", "main"]), "Only b\n")
+}
+
+// Detect another writer automatically, keep the comparison read-only and forget a checkpoint.
+pub fn test_watch(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    identity(ctx)
+    run(ctx, ["git", "init", "-q", "-b", "main", "work"])
+    write(ctx, "work/note", "original\n")
+    let cell = 150 * 980 * 4
+    let button = (120 * 980 + 20) * 4
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--git"])
+    let w = way.window(d, "Jem", app)
+    way.wait_pixels(w, fn img => img[cell..cell + 4] == MINT)
+    way.key(w, "b")
+    // This dirty worktree has no changes relative to the new checkpoint.
+    way.wait_pixels(w, fn img => img[button..button + 4] == "\x44\x31\x29\xff" && img[cell..cell + 4] != MINT)
+    replace_file(ctx, "work/note", "later\n")
+    way.wait_pixels_after(w, 0, 6000, fn img => img[cell..cell + 4] == MINT)
+    way.key(w, "Return")
+    way.key(w, "Down")
+    way.wait_pixels(w, fn img => contains(img, GREEN) && contains(img, RED))
+    screenshot(d, "checkpoint")
+    way.key(w, "s")
+    way.key(w, "y")
+    way.key(w, "v")
+    way.wait_pixels(w, fn img => contains(img, GREEN) && !contains(img, RED))
+    way.key(w, "v")
+    way.wait_pixels(w, fn img => contains(img, GREEN) && contains(img, RED))
+    way.key(w, "Shift+b")
+    way.wait_pixels(w, fn img => img[button..button + 4] == "\x78\x4f\x34\xff" && contains(img, GREEN) && !contains(img, RED))
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(capture(ctx, ["git", "-C", "work", "ls-files"]), "")
+    expect_equal(read(ctx, "work/note"), "later\n")
+}
+
+// Stop a blocked Git process and keep editing and using a shell.
+pub fn test_slow(ctx: *Context) {
+    let d = desktop(ctx, 1280, 960)
+    identity(ctx)
+    run(ctx, ["git", "init", "-q", "-b", "main", "repo"])
+    write(ctx, "git", "#!/bin/sh\necho $$ >pid\nexec sleep 30\n")
+    run(ctx, ["chmod", "+x", "git"])
+    set_env(ctx, "JEM_SHELL", "/bin/sh")
+    let path = getenv(ctx, "PATH")
+    set_env(ctx, "PATH", format(ctx.mem, f"{ctx.tmp}:{path}"))
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "draft"])
+    let w = way.window(d, "Jem", app)
+    way.type_text(w, "kept")
+    way.key(w, "Alt+g")
+    wait_nonempty("pid")
+    way.key(w, "Escape")
+    way.type_text(w, " typing")
+    way.key(w, "Ctrl+s")
+    wait_file("draft", "kept typing")
+    reaped(ctx, "pid")
+    expect_equal(os_remove("pid"), 0)
+    toggle(w)
+    line(w, "greeting=continued; echo ready >ready")
+    wait_nonempty("ready")
+    way.key(w, "Alt+g")
+    wait_nonempty("pid")
+    way.key(w, "Alt+g")
+    line(w, "echo $greeting >result; exit")
+    wait_file("result", "continued\n")
+    reaped(ctx, "pid")
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}

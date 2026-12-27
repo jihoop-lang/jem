@@ -1,0 +1,22 @@
+// Keep feeding the editor until the Wayland client has saved its edits.
+import std.task { context, write }
+import std.arena { buffer }
+import std.string { append }
+import std.io { write_all }
+import libjihoop.linux { os_file_info }
+
+fn main(argc: i64, argv: **u8) -> i64 {
+    let ctx = context(argc, argv)
+    let body: str = `{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///app.jhp","diagnostics":[{"message":"한글 type mismatch"}]}}`
+    let packet = format(ctx.mem, f"Content-Length: {body.len}\r\n\r\n{body}")
+    let block = buffer(ctx.mem)
+    for i in 0..256 { append(block, packet) }
+    var n = 0
+    while os_file_info("done", true).status != 0 {
+        if !write_all(1, block.data, block.len) { return 1 }
+        n += 256
+        if n == 4096 { write(ctx, "started", "ready") }
+    }
+    write(ctx, "sent", format(ctx.mem, n))
+    0
+}

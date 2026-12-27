@@ -1,8 +1,9 @@
 import gui as ui
+import "buffer.jhp" as doc
 import "editor.jhp" as ed
 import "workspace.jhp" as ws
 import "view.jhp" as view
-import "script.jhp" as script
+import "extensions.jhp" as ext
 import "stream.jhp" as stream
 import "lsp.jhp" as lsp
 import "git/board.jhp" as board
@@ -13,17 +14,17 @@ import std.io { put, println }
 import libjihoop.linux *
 
 fn usage() -> *u8 {
-    "Usage: jem [--git] [--safe-mode] [--lsp] [--lsp-stream FILE|-] [--] [FILE ...]\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--lsp checks Jihoop and Script. F12 definition   F1 hover   Ctrl+Space completion\nCtrl+. quick-fix for the first .jhp error   Enter apply   Esc cancel\n--safe-mode disables Script and the live language server. --lsp-stream reads framed JSON-RPC notifications.\n"
+    "Usage: jem [--git] [--safe-mode] [--lsp] [--lsp-stream FILE|-] [--] [FILE ...]\n       jem --check-config FILE  (load trusted Jihoop configuration without a display)\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--lsp checks Jihoop. F12 definition   F1 hover   Ctrl+Space completion\nCtrl+. quick-fix for the first .jhp error   Enter apply   Esc cancel\n--safe-mode disables extensions and the live language server. --lsp-stream reads framed JSON-RPC notifications.\n"
 }
 
 fn error(s: *u8) -> i64 { put(2, "jem: "); put(2, s); put(2, "\n"); 1 }
 
 fn config(a: *mem.Arena, entries: **u8) -> *u8 {
     let root = env.get(entries, "XDG_CONFIG_HOME")
-    if root != null && root[0] == '/' { return mem.join(a, root, "/jem/init.jhps") }
+    if root != null && root[0] == '/' { return mem.join(a, root, "/jem/init.jhp") }
     let home = env.get(entries, "HOME")
     if home == null || home[0] != '/' { return null }
-    mem.join(a, home, "/.config/jem/init.jhps")
+    mem.join(a, home, "/.config/jem/init.jhp")
 }
 
 fn bin_dir(a: *mem.Arena) -> *u8 {
@@ -33,6 +34,37 @@ fn bin_dir(a: *mem.Arena) -> *u8 {
     while n > 0 && path[n - 1] != '/' { n -= 1 }
     path[n] = 0
     path
+}
+
+fn setup(h: *ext.Host, a: *mem.Arena, entries: **u8, path: *u8) -> bool {
+    let root = bin_dir(a)
+    if root == null { return false }
+    ext.init(h, a, entries, mem.join(a, root, "../extensions"), path)
+    let local = mem.join(a, root, "jihoop")
+    let info = os_file_info(local, true)
+    if info.status == 0 && info.kind == OS_REGULAR { h.runtime = local }
+    true
+}
+
+// Compile and load one trusted configuration without a display. Do not
+// consult the user's usual init file or invoke any registered commands.
+fn check_config(a: *mem.Arena, entries: **u8, path: *u8) -> i64 {
+    if os_file_info(path, true).status != 0 { return error("Configuration file not found") }
+    let h = mem.alloc_one(ext.Host, a)
+    if !setup(h, a, entries, path) { return error("Cannot locate extensions") }
+    var empty = zeroed(doc.Doc)
+    doc.init(&empty, a)
+    if !ext.submit(h, &empty, "", "", true, false) { return error("Cannot start extension worker") }
+    var notice = ext.poll(h, &empty)
+    while notice == null {
+        os_poll(null, 0, 1)
+        notice = ext.poll(h, &empty)
+    }
+    let ok = h.child.pid > 0
+    ext.close(h)
+    if !ok { return error(notice) }
+    println(notice)
+    0
 }
 
 fn loop(e: *ed.Editor) -> i64 {
@@ -45,7 +77,7 @@ fn loop(e: *ed.Editor) -> i64 {
         let language_wait = ed.poll_language(e, now)
         let b = e.buffers.active
         let version = b.d.version
-        let notice = ed.poll_script(e)
+        let notice = ed.poll_extension(e)
         if notice != null {
             if b.d.version != version { b.follow = true; e.confirm = 0 }
             if e.confirm == 0 { e.notice = notice; dismiss = 0 }
@@ -106,13 +138,8 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
     }
     ui.enable_text_input(w, ui.PlainText)
     if !e.safe {
-        let root = bin_dir(a)
-        if root == null { return error("Cannot locate extensions") }
-        script.init(&e.host, a, entries, mem.join(a, root, "../extensions"), config(a, entries))
-        let local = mem.join(a, root, "jihoop-script")
-        let info = os_file_info(local, true)
-        if info.status == 0 && info.kind == OS_REGULAR { e.host.runtime = local }
-        lsp.init(&e.language, a, entries, e.host.root, e.host.runtime)
+        if !setup(&e.host, a, entries, config(a, entries)) { return error("Cannot locate extensions") }
+        lsp.init(&e.language, entries, e.host.runtime)
         ed.run(e, "reload-config")
     }
     if input != null {
@@ -134,6 +161,11 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
 
 fn main(argc: i64, argv: **u8) -> i64 {
     let a = mem.arena()
+    if argc == 3 && equal(argv[1], "--check-config") {
+        let rc = check_config(a, argv + argc + 1, argv[2])
+        mem.release(a)
+        return rc
+    }
     let paths = mem.alloc_array(*u8, a, argc)
     var count = 0
     var input: *u8 = null
@@ -166,7 +198,7 @@ fn main(argc: i64, argv: **u8) -> i64 {
         stream.close(&e.monitor)
         if e.monitor.fd > 0 { os_close(e.monitor.fd) }
     }
-    script.close(&e.host)
+    ext.close(&e.host)
     ws.close(&e.buffers)
     ui.close(&e.window)
     mem.release(e.temp)

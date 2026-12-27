@@ -6,7 +6,7 @@ Open `examples/hello.jhp` with Ctrl+O. Create a note with Ctrl+N and paste a lin
 
 `jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
-`*scratch*`. Safe mode disables Script and keeps native buffers and terminals
+`*scratch*`. Safe mode disables extensions and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
 position and undo/redo history. Reopening a path returns to that buffer.
 
@@ -44,33 +44,32 @@ Closing the final buffer leaves a fresh scratch buffer.
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
-| Ctrl+G, Escape | Stop a busy script, dismiss a prompt or selection |
+| Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
 
 Mouse selection and wheel scrolling work in the text area. IME preedit
 stays outside undo history. The editor uses tui's common cluster boundaries
 for Hangul, accents and joined emoji. Font coverage and complex shaping
-follow gui. Only Jihoop (`.jhp`) and Jihoop Script (`.jhps`) files receive
+follow gui. Only Jihoop (`.jhp`) files receive
 syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
 
-## Jihoop and Script language tools
+## Jihoop language tools
 
-Use Jihoop 0.19.0 and Jihoop Script 0.5.0. Start `jem --lsp example.jhps`.
-Set `JIHOOP_SCRIPT` to its path if necessary.
-The first language command can also start the server. Safe mode disables it.
+Run `jem --lsp example.jhp` or use a language command to start
+`jihoop lsp`. Set `JIHOOP` to the compiler path if needed.
 Jem underlines the first compiler error and shows the reason in the footer.
-The background check includes unsaved changes to open `.jhp` and `.jhps`
-files. It leaves the script's top-level code unexecuted.
+Checks include unsaved changes to imported `.jhp` files and leave your
+program unexecuted. Safe mode disables this integration.
 
 | Keys | Alt+X command | Action |
 | --- | --- | --- |
-| F12 | `goto-definition` | Open a declaration, including a native Jihoop function imported into Script |
+| F12 | `goto-definition` | Open a declaration, including a function from another open module |
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Space | `complete-symbol` | Filter candidates and confirm one with Enter |
 | Ctrl+. | `quick-fix` | Review a correction for the first underlined error in a `.jhp` file |
 
-For example, type `pri` in a script, press Ctrl+Space and select `println`.
+For example, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
 
 ## Try a quick fix

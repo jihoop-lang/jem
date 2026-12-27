@@ -1,0 +1,75 @@
+// Every test has its own compositor and private home. Reuse only the
+// compiled programs within a single test invocation.
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { wait_for }
+import "binary.jhp" { binary }
+import std.build { Context, cd, getenv, set_env, unset_env, read, jihoop, mkdir }
+import std.string { to_c }
+import std.testing { expect_equal }
+import std.text { trim }
+import libjihoop.linux { os_file_info }
+
+pub fn exists(ctx: *Context, name: str) -> bool {
+    os_file_info(to_c(ctx.mem, name), true).status == 0
+}
+
+pub fn desktop(ctx: *Context, width: i64, height: i64) -> *way.Display {
+    let jway = format(ctx.mem, f"{ctx.work}/jway")
+    if !exists(ctx, jway) {
+        jihoop(ctx, ["-C", "../jway", "build", "--project", "--offline", "-o", jway])
+    }
+    set_env(ctx, "JEM", binary(ctx))
+    set_env(ctx, "JWAY", jway)
+    set_env(ctx, "JIHOOP_GUI_SHM", "1")
+    set_env(ctx, "HOME", ctx.tmp)
+    set_env(ctx, "XDG_CONFIG_HOME", format(ctx.mem, f"{ctx.tmp}/config"))
+    unset_env(ctx, "JEM_FONT")
+    mkdir(ctx, "out")
+    cd(ctx, ctx.tmp)
+    way.session(ctx, width, height)
+}
+
+pub fn shell(ctx: *Context, width: i64, height: i64) -> *way.Display {
+    let d = desktop(ctx, width, height)
+    set_env(ctx, "JEM_SHELL", "/bin/sh")
+    set_env(ctx, "PS1", "$ ")
+    set_env(ctx, "HISTFILE", "/dev/null")
+    unset_env(ctx, "ENV")
+    unset_env(ctx, "BASH_ENV")
+    d
+}
+
+pub fn toolchain(ctx: *Context) {
+    let path = getenv(ctx, "PATH")
+    set_env(ctx, "PATH", format(ctx.mem, f"{ctx.work}/bin:{path}"))
+}
+
+pub fn screenshot(d: *way.Display, name: str) {
+    let ctx = d.ctx
+    way.screenshot(d, format(ctx.mem, f"{ctx.root}/out/{name}.bmp"))
+}
+
+// The logo turns mint once the extension process installs the command table.
+pub fn ready(w: *way.Window) {
+    let offset = (20 * way.info(w).width + 23) * 4
+    way.wait_pixels(w, fn img => img[offset..offset + 4] == "\xc0\xe1\x73\xff");
+}
+
+pub fn reaped(ctx: *Context, path: str) {
+    let pid = trim(read(ctx, path))
+    let proc = format(ctx.mem, f"/proc/{pid}")
+    wait_for(format(ctx.mem, f"shell {pid} to be reaped"), fn() => !exists(ctx, proc))
+}
+
+pub fn toggle(w: *way.Window) { way.key(w, "Ctrl+\x60") }
+
+pub fn compose_hangul(w: *way.Window) {
+    way.text(w, "", "하", 3, 3)
+    way.text(w, "한", "그", 3, 3)
+    way.text(w, "글", "", -1, -1)
+}
+
+pub fn finish(w: *way.Window) {
+    expect_equal(way.wait(w.app), 0)
+    way.close(w.display)
+}

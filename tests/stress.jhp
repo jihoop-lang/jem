@@ -1,0 +1,59 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { wait_file }
+import "../testing/window.jhp" { desktop, ready, exists, finish }
+import std.build { Context, mkdir, command, getenv, read, write }
+import std.testing { expect, expect_equal }
+import std.time { millis }
+import libjihoop.linux { Pipe, os_pipe, os_close_pipe }
+
+// Type, redraw and save while both the extension and LSP workers are busy.
+pub fn test_responsive(ctx: *Context) {
+    let d = desktop(ctx, 1280, 960)
+    mkdir(ctx, "config/jem")
+    write(ctx, "config/jem/init.jhp", `import std.file { write_new }
+import std.time { sleep_ms }
+import libjihoop.linux { os_file_info }
+fn pause(c: *Context) -> Reply {
+    write_new("busy", "yes", 3)
+    while os_file_info("done", true).status != 0 { sleep_ms(10) }
+    write_new("returned", "yes", 3)
+    edit("obsolete")
+}
+command(jem, "pause", pause)
+bind(jem, "C-b", "pause")
+`)
+    var channel = zeroed(Pipe)
+    expect_equal(os_pipe(&channel), 0)
+    var viewer = command(ctx, [getenv(ctx, "JEM"), "--lsp-stream", "-", "app.jhp"])
+    viewer.stdin = channel.read_fd
+    let app = way.start(d, &viewer)
+    let w = way.window(d, "Jem", app)
+    var stream = command(ctx, [ctx.compiler, "run", "--offline", format(ctx.mem, f"{ctx.root}/testing/flood.jhp")])
+    stream.stdout = channel.write_fd
+    let producer = way.start(d, &stream)
+    os_close_pipe(&channel)
+    wait_file("started", "ready")
+    ready(w)
+    way.key(w, "Ctrl+b")
+    wait_file("busy", "yes")
+    let first = way.info(w)
+    let start = millis()
+    way.type_text(w, "let n=10")
+    way.key(w, "Ctrl+s")
+    way.sync_for(w, 1500)
+    // Verify the actual caret after eight characters.
+    let caret = (70 * first.width + 160) * 4
+    way.wait_pixels_after(w, first.frame, 1500, fn img => img[caret..caret + 4] == "\xc0\xe1\x73\xff")
+    let elapsed = millis() - start
+    expect_equal(read(ctx, "app.jhp"), "let n=10")
+    expect(!exists(ctx, "returned") && !way.poll(producer, 0))
+    write(ctx, "done", "ok")
+    expect_equal(way.wait_for(producer, 2000), 0)
+    println("Saved and redrew during extension and LSP traffic in", elapsed, "ms. Sent", read(ctx, "sent"), "messages.")
+    wait_file("returned", "yes")
+    ready(w)
+    way.key(w, "Ctrl+s")
+    way.request_close(w)
+    finish(w)
+    expect_equal(read(ctx, "app.jhp"), "let n=10")
+}

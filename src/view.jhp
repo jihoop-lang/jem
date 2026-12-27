@@ -142,7 +142,7 @@ fn cursor(e: *Editor, x: i64, y: i64) -> bool {
 }
 
 fn syntax(path: *u8) -> bool {
-    has_suffix(path, ".jhp") || has_suffix(path, ".jhps")
+    has_suffix(path, ".jhp")
 }
 
 fn word(c: u8) -> bool {
@@ -329,7 +329,7 @@ fn footer(e: *Editor) -> bool {
     if e.prompt == GIT { return git_footer(e, y) }
     if e.prompt == FIX { return fix_preview(e, y) }
     if e.prompt != 0 { return menu(e, y) }
-    if e.notice != null && !equal(e.notice, "Script ready") {
+    if e.notice != null && !equal(e.notice, "Extensions ready") {
         return clipped(e, 18, y, w.width - 36, e.notice, if e.confirm != 0 { GOLD } else { TEXT })
     }
     let active = e.buffers.active
@@ -369,7 +369,7 @@ fn footer(e: *Editor) -> bool {
         var color = MUTED
         if e.language.issue != null { hint = e.language.issue; color = GOLD }
         else if r != null && !r.ok {
-            hint = "LSP unavailable. Check JIHOOP_SCRIPT and retry with F1."
+            hint = "LSP unavailable. Check JIHOOP and retry with F1."
             color = GOLD
         } else if r != null && r.error[0] != 0 {
             b.len = 0

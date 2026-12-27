@@ -1,0 +1,11 @@
+import "../development.jhp" as development
+import std.task { Context }
+import std.string { to_c }
+import libjihoop.linux { os_file_info }
+
+// The test driver owns this directory and removes it after the last case.
+pub fn binary(ctx: *Context) -> str {
+    let name = format(ctx.mem, f"{ctx.work}/jem")
+    if os_file_info(to_c(ctx.mem, name), true).status != 0 { development.build(ctx, ctx.work) }
+    name
+}

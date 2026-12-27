@@ -1,0 +1,90 @@
+import "../src/quickfix.jhp" { Fix, replacement }
+import std.task { Context }
+import std.json { decode, encode_string }
+import std.string { to_c }
+import std.text { replace }
+import std.testing { expect, expect_equal }
+
+const URI = "file:///tmp/one%20file.jhp"
+const OFFER: str = `[{"kind":"quickfix","edit":{"changes":{"file:///tmp/one%20file.jhp":[{"range":{"start":{"line":3,"character":9},"end":{"line":3,"character":10}},"newText":"=="}]}}}]`
+
+fn check(ctx: *Context, body: str) -> *Fix {
+    let actions = decode(ctx.mem, body)
+    expect(actions != null)
+    replacement(ctx.mem, URI, actions)
+}
+
+fn altered(ctx: *Context, old: str, fresh: str) -> str {
+    let result = replace(ctx.mem, OFFER, old, fresh)
+    expect(result != OFFER)
+    result
+}
+
+fn insertion(ctx: *Context, text: str) -> str {
+    let one = altered(ctx, `"character":9`, `"character":0`)
+    let both = replace(ctx.mem, one, `"character":10`, `"character":0`)
+    replace(ctx.mem, both, `"=="`, encode_string(ctx.mem, text))
+}
+
+fn imports(ctx: *Context) {
+    let line: str = "import std.option { Some, map, value_or }"
+    for ending in ["\n", "\r\n"] {
+        let text = format(ctx.mem, f"{line}{ending}")
+        let fix = check(ctx, insertion(ctx, text))
+        expect(fix != null)
+        expect_equal(fix.row, 3)
+        expect_equal(fix.start, 0)
+        expect_equal(fix.end, 0)
+        expect_equal(str(fix.text), text)
+        expect_equal(str(fix.after), line)
+    }
+    let valid = insertion(ctx, format(ctx.mem, f"{line}\n"))
+    expect(check(ctx, replace(ctx.mem, valid, `"character":0`, `"character":1`)) == null)
+    expect(check(ctx, replace(ctx.mem, valid, `"changes":{`, `"changes":{"file:///tmp/another.jhp":[],`)) == null)
+    expect(check(ctx, replace(ctx.mem, valid, `"end":{"line":3`, `"end":{"line":4`)) == null)
+    let large = replace(ctx.mem, line, "Some", str([for i in 0..256 => 'x']))
+    expect(check(ctx, insertion(ctx, format(ctx.mem, f"{large}\n"))) == null)
+    for suffix in ["", "\r", "\n\n", "\r\nimport std.option { Some, map, value_or }\n", "\nprintln(1)\n"] {
+        expect(check(ctx, insertion(ctx, format(ctx.mem, f"{line}{suffix}"))) == null)
+    }
+    for text in ["println(1)", "import std.option *", `import "local.jhp" { Some }`, "import std.other.option { Some }",
+        "import std.option { Some as item }", "import std.option { * }", "import std.option { Some, Some }",
+        "import std.option { 0name }", "import std.option {  }", "import std.option { Some }; run()",
+        "import std.option { Some, }", "import std.option { Some\n }"] {
+        expect(check(ctx, insertion(ctx, format(ctx.mem, f"{text}\n"))) == null)
+    }
+}
+
+pub fn safety(ctx: *Context) {
+    let fix = check(ctx, OFFER)
+    expect(fix != null)
+    expect_equal(fix.row, 3)
+    expect_equal(fix.start, 9)
+    expect_equal(fix.end, 10)
+    expect_equal(str(fix.text), "==")
+    imports(ctx)
+    for body in ["null", "[]", "[null]", `[{"command":"run"}]`] { expect(check(ctx, body) == null) }
+    let action = OFFER[1..OFFER.len - 1]
+    expect(check(ctx, format(ctx.mem, f"[{action},{action}]")) == null)
+    expect(check(ctx, altered(ctx, URI, "file:///tmp/another.jhp")) == null)
+    for file in ["file:///tmp/main.txt", "https://example.org/one.jhp"] {
+        let actions = decode(ctx.mem, altered(ctx, URI, file))
+        expect(replacement(ctx.mem, to_c(ctx.mem, file), actions) == null)
+    }
+    for extra in [`"command":{},"edit"`, `"disabled":{},"edit"`] {
+        expect(check(ctx, altered(ctx, `"edit"`, extra)) == null)
+    }
+    expect(check(ctx, altered(ctx, `"changes"`, `"documentChanges":[],"changes"`)) == null)
+    expect(check(ctx, altered(ctx, `"changes":{`, `"changes":{"file:///tmp/another.jhp":[],`)) == null)
+    expect(check(ctx, altered(ctx, `"=="}]`, `"=="},{}]`)) == null)
+    for text in ["null", `""`, `"a\nb"`, `"a\rb"`, `"a\u0000b"`] {
+        expect(check(ctx, altered(ctx, `"=="`, text)) == null)
+    }
+    let many = replace(ctx.mem, str([for i in 0..65 => 'x']), "x", "😀")
+    expect(check(ctx, altered(ctx, `"=="`, encode_string(ctx.mem, many))) == null)
+    for end in ["null", "{}", `{"line":4,"character":10}`, `{"line":3,"character":-1}`,
+        `{"line":3,"character":8}`, `{"line":3,"character":10.5}`, `{"line":3,"character":4096}`,
+        `{"line":3,"character":4294967306}`] {
+        expect(check(ctx, altered(ctx, `{"line":3,"character":10}`, end)) == null)
+    }
+}

@@ -1,5 +1,5 @@
 // The editor snapshots changed documents on the UI thread. A single job
-// owns the child process until join. The bundled Script client keeps one
+// owns the child process until join. The native client keeps one
 // stdio language server alive across edits and buffer switches.
 import std.arena as mem
 import std.bytes *
@@ -11,25 +11,37 @@ import tui
 import libjihoop.linux *
 import "buffer.jhp" as doc
 import "workspace.jhp" as ws
-import "packet.jhp" { field, number }
+import "stream.jhp" as stream
+import "quickfix.jhp" as fixes
+pub import "quickfix.jhp" { Fix }
+import std.json
+import std.utf8
+import std.path
 
-pub const SYNC = 83       // S
+pub const SYNC = 83 // S
 pub const DEFINITION = 68 // D
-pub const HOVER = 72      // H
-pub const COMPLETE = 67   // C
-pub const FIX = 70        // F
+pub const HOVER = 72 // H
+pub const COMPLETE = 67 // C
+pub const FIX = 70 // F
 
-struct Revision { id: i64, version: i64, saved: i64, name: *u8 }
+struct Diagnostic { row: i64, start: i64, last: i64, end: i64, text: *u8 }
+struct Revision {
+    id: i64, version: i64, saved: i64, name: *u8
+    uri: *u8, generation: i64, issue: Diagnostic
+}
+
+// The worker borrows only immutable snapshots and a separate scratch
+// arena for framing. Unchanged document text stays in the language server.
+struct Change { text: *u8, saved: bool }
+struct Job {
+    arena: *mem.Arena, wire: *mem.Arena
+    active: i64, row: i64, col: i64, files: [128]Change
+}
 struct Action {
     kind: i64, serial: i64, visits: i64, id: i64, version: i64, point: i64, mark: i64
 }
 
 pub struct Choice { label: *u8, detail: *u8 }
-pub struct Fix {
-    row: i64, start: i64, end: i64, text: *u8
-    offset: i64, before: *u8, after: *u8
-}
-
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
     ok: bool, error: *u8, row: i64, start: i64, end: i64
@@ -38,23 +50,22 @@ pub struct Result {
 }
 
 pub struct Client {
-    enabled: bool, runtime: *u8, extension: *u8, entries: **u8
+    enabled: bool, runtime: *u8, entries: **u8, sequence: i64, can_fix: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
-    child: process.Child, input: i64, output: i64, job: *mem.Buffer
+    child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result
     due: i64, observed: i64, version: i64, count: i64, issue: *u8
 }
 
-pub fn init(c: *Client, a: *mem.Arena, entries: **u8, root: *u8, runtime: *u8) {
-    c.runtime = env.nonempty(entries, "JIHOOP_SCRIPT")
+pub fn init(c: *Client, entries: **u8, runtime: *u8) {
+    c.runtime = env.nonempty(entries, "JIHOOP")
     if c.runtime == null { c.runtime = runtime }
-    if c.runtime == null { c.runtime = "jihoop-script" }
+    if c.runtime == null { c.runtime = "jihoop" }
     c.entries = entries
-    c.extension = mem.join(a, root, "/lsp.jhps")
 }
 
 pub fn supported(b: *ws.Buffer) -> bool {
-    ws.editable(b) && (has_suffix(b.file.path, ".jhp") || has_suffix(b.file.path, ".jhps"))
+    ws.editable(b) && has_suffix(b.file.path, ".jhp")
 }
 
 fn action(c: *Client, w: *ws.Workspace, kind: i64) -> Action {
@@ -105,29 +116,13 @@ pub fn report(c: *Client, w: *ws.Workspace) -> *Result {
     c.last
 }
 
-fn previous(r: *Result, b: *ws.Buffer) -> *Revision {
-    if r == null || !r.ok { return null }
-    var i = 0
-    while i < r.count {
+fn previous(r: *Result, id: i64, name: *u8) -> *Revision {
+    if r == null { return null }
+    for i in 0..r.count {
         let file = &r.files[i]
-        if file.id == b.d.id && equal(file.name, b.file.path) { return file }
-        i += 1
+        if file.id == id && equal(file.name, name) { return file }
     }
     null
-}
-
-fn snapshot(job: *mem.Buffer, last: *Result, b: *ws.Buffer) {
-    let file = previous(last, b)
-    let n = length(b.file.path)
-    field(job, n)
-    mem.append(job, b.file.path, n)
-    if file == null || file.version != b.d.version {
-        mem.push(job, 'T')
-        field(job, b.d.size)
-        mem.reserve(job, b.d.size)
-        doc.copy(&b.d, 0, b.d.size, job.data + job.len)
-        job.len += b.d.size
-    } else { mem.push(job, if file.saved != b.d.saved { 'V' } else { 'K' }) }
 }
 
 fn prepare(c: *Client, w: *ws.Workspace) -> bool {
@@ -136,37 +131,45 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     r.storage = a
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
     c.pending.kind = 0
-    var i = 0
+    let storage = mem.arena()
+    let job = mem.alloc_one(Job, storage)
+    job.arena = storage
+    job.active = -1
     var total = 0
-    while i < w.count {
+    for i in 0..w.count {
         let b = w.items[i]
-        i += 1
         if !supported(b) { continue }
         total += b.d.size
         let n = length(b.file.path)
-        if r.count == 128 || total > 33554432 || !doc.valid(b.file.path, n) { mem.release(a); return false }
+        if r.count == 128 || total > 33554432 || !doc.valid(b.file.path, n) {
+            mem.release(storage)
+            mem.release(a)
+            return false
+        }
+        if b == w.active {
+            job.active = r.count
+            job.row = b.d.row
+            job.col = b.d.point - doc.start(&b.d, b.d.point)
+        }
         let file = &r.files[r.count]
         file.id = b.d.id
         file.version = b.d.version
         file.saved = b.d.saved
         file.name = mem.substring(a, b.file.path, n)
+        let change = &job.files[r.count]
+        let old = previous(c.last, file.id, file.name)
+        if old != null && c.last.ok { file.generation = old.generation }
+        if file.generation == 0 || old.version != file.version {
+            file.generation += 1
+            change.text = mem.alloc(storage, b.d.size + 1)
+            doc.copy(&b.d, 0, b.d.size, change.text)
+        } else {
+            file.issue = old.issue
+            if old.issue.text != null { file.issue.text = mem.substring(a, old.issue.text, length(old.issue.text)) }
+            change.saved = old.saved != file.saved
+        }
         r.count += 1
     }
-    let d = &w.active.d
-    let job = mem.buffer(mem.arena())
-    mem.push(job, r.action.kind)
-    let active = supported(w.active)
-    field(job, if active { d.row } else { 0 })
-    field(job, if active { d.point - doc.start(d, d.point) } else { 0 })
-    field(job, r.count)
-    i = 0
-    while i < w.count {
-        let b = w.items[i]
-        if b != w.active && supported(b) { snapshot(job, c.last, b) }
-        i += 1
-    }
-    // Open unsaved dependencies before their active importer.
-    if active { snapshot(job, c.last, w.active) }
     c.job = job
     c.next = r
     true
@@ -177,7 +180,7 @@ fn start(c: *Client, a: *mem.Arena) -> bool {
     var res = zeroed(Pipe)
     if os_pipe(&req) != 0 { return false }
     if os_pipe(&res) != 0 { os_close_pipe(&req); return false }
-    var args = [c.runtime, "run", "--offline", c.extension, "--", c.runtime, null]
+    var args = [c.runtime, "lsp", "--stdio", null]
     var cmd = process.command(&args[0], c.entries)
     cmd.stdin = req.read_fd
     cmd.stdout = res.write_fd
@@ -196,14 +199,14 @@ fn start(c: *Client, a: *mem.Arena) -> bool {
 
 fn stop(c: *Client, graceful: bool) {
     if c.child.pid <= 0 { return }
-    if graceful { os_write_pipe(c.input, "Q", 1); }
+    if graceful { shutdown(c) }
     os_close(c.input)
-    os_close(c.output)
     var status = zeroed(process.Exit)
     if !graceful || process.wait(&c.child, 400, &status) != 1 {
         process.terminate(&c.child, true)
         process.wait(&c.child, -1, &status)
     }
+    os_close(c.output);
 }
 
 fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
@@ -218,80 +221,7 @@ fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
     i == size
 }
 
-struct Reader { data: *u8, at: i64, size: i64 }
-
-fn string(reader: *Reader) -> *u8 {
-    let i = reader.at
-    while reader.at < reader.size && reader.data[reader.at] != 0 { reader.at += 1 }
-    if reader.at == reader.size || !doc.valid(reader.data + i, reader.at - i) { return null }
-    reader.at += 1
-    reader.data + i
-}
-
-fn read_fix(reader: *Reader, a: *mem.Arena, fix: *Fix) -> bool {
-    if reader.size - reader.at < 14 { return false }
-    let data = reader.data + reader.at
-    fix.row = number(data)
-    fix.start = number(data + 4)
-    fix.end = number(data + 8)
-    reader.at += 12
-    fix.text = string(reader)
-    if fix.text == null || length(fix.text) > 256 { return false }
-    if fix.end > fix.start {
-        fix.after = fix.text
-        return fix.end - fix.start <= 256
-    }
-    // Only a selective import can insert a line. Script validates the
-    // grammar. Verify the framing here and show the line ending separately.
-    if fix.start != 0 || fix.end != 0 || !has_prefix(fix.text, "import std.") { return false }
-    let crlf = has_suffix(fix.text, " }\r\n")
-    if !crlf && !has_suffix(fix.text, " }\n") { return false }
-    let n = length(fix.text) - (if crlf { 2 } else { 1 })
-    for i in 0..n {
-        if fix.text[i] < 32 || fix.text[i] > 126 { return false }
-    }
-    fix.after = mem.substring(a, fix.text, n)
-    true
-}
-
-fn receive(c: *Client) -> bool {
-    let r = c.next
-    var header = zeroed([4]u8)
-    if !transfer(c, &header[0], 4, false) { return false }
-    let n = number(&header[0])
-    if n < 13 || n > 65536 { return false }
-    let data = mem.alloc(r.storage, n)
-    if !transfer(c, data, n, false) { return false }
-    r.row = number(data)
-    r.start = number(data + 4)
-    r.end = number(data + 8)
-    var reader = Reader { data: data, at: 12, size: n }
-    r.error = string(&reader)
-    if r.error == null || r.end < r.start { return false }
-    if reader.at == n { return true }
-    if r.action.kind == DEFINITION {
-        if n - reader.at < 9 { return false }
-        r.line = number(data + reader.at)
-        r.column = number(data + reader.at + 4)
-        reader.at += 8
-        r.path = string(&reader)
-        if r.path == null || r.path[0] != '/' || length(r.path) > 4095 { return false }
-    } else if r.action.kind == HOVER {
-        r.hover = string(&reader)
-        if r.hover == null { return false }
-    } else if r.action.kind == FIX {
-        if !read_fix(&reader, r.storage, &r.fix) { return false }
-    } else if r.action.kind == COMPLETE {
-        while reader.at < n && r.offered < 128 {
-            let choice = &r.choices[r.offered]
-            choice.label = string(&reader)
-            choice.detail = string(&reader)
-            if choice.label == null || choice.detail == null || choice.label[0] == 0 { return false }
-            r.offered += 1
-        }
-    }
-    reader.at == n
-}
+include "lsp_wire.jhp"
 
 fn worker(c: *Client) {
     let job = c.job
@@ -301,12 +231,14 @@ fn worker(c: *Client) {
         stop(c, true)
         c.next.ok = true
     } else {
-        let ok = (c.child.pid > 0 || start(c, job.arena)) &&
-            transfer(c, job.data, job.len, true) && receive(c)
+        job.wire = mem.arena()
+        let ok = (c.child.pid > 0 || (start(c, job.arena) && initialize(c))) && synchronize(c)
+        mem.release(job.wire)
         if !ok { stop(c, false) }
         c.next.ok = ok
     }
     mem.release(job.arena)
+    c.job = null
 }
 
 // Return a user action only if the buffer, cursor, selection and all
@@ -429,7 +361,7 @@ fn visible_token(s: *u8, n: i64) -> bool {
 pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
     let r = report(c, w)
     if r == null || !r.ok || r.action.kind != FIX || !same_cursor(c, w, &r.action) ||
-       !has_suffix(w.active.file.path, ".jhp") || r.error[0] == 0 || r.fix.after == null { return null }
+        !has_suffix(w.active.file.path, ".jhp") || r.error[0] == 0 || r.fix.after == null { return null }
     let fix = &r.fix
     if fix.before != null { return fix }
     let d = &w.active.d
@@ -447,7 +379,7 @@ pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
     if boundary(d, row, pos) != pos || boundary(d, pos, row + fix.end) != row + fix.end { return null }
     let before = doc.at(d, pos)
     if !visible_token(before, size) || !visible_token(fix.after, n) ||
-       (n == size && equal_bytes(before, fix.after, n)) { return null }
+        (n == size && equal_bytes(before, fix.after, n)) { return null }
     fix.before = mem.substring(r.storage, before, size)
     fix.offset = pos
     fix

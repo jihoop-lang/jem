@@ -12,7 +12,8 @@ fn frame(b: *mem.Buffer, body: *u8) {
     mem.append_string(b, body)
 }
 
-pub fn fragments() -> i64 {
+// Split UTF-8 and headers, skip bad JSON and reject oversized frames.
+pub fn test_fragments() -> i64 {
     let a = mem.arena()
     let p = mem.alloc_one(stream.Parser, a)
     p.data = mem.alloc(a, 8192)
@@ -33,7 +34,8 @@ pub fn fragments() -> i64 {
     0
 }
 
-pub fn flood() -> i64 {
+// Keep editing during 25001 notifications and observe the last empty list.
+pub fn test_flood() -> i64 {
     let a = mem.arena()
     let b = mem.buffer(a)
     var d = zeroed(doc.Doc)
@@ -70,7 +72,8 @@ pub fn flood() -> i64 {
     0
 }
 
-pub fn shutdown() -> i64 {
+// Distinguish truncated input from cancellation without a writer wakeup.
+pub fn test_shutdown() -> i64 {
     var pipe = zeroed(Pipe)
     var m = zeroed(stream.Monitor)
     if os_pipe(&pipe) != 0 || !stream.start(&m, pipe.read_fd) { return 1 }
@@ -95,7 +98,8 @@ pub fn shutdown() -> i64 {
 
 // One large publishDiagnostics notification stresses the JSON walk as well
 // as framing. Keep the main thread active until the atomic publication.
-pub fn large() -> i64 {
+// Edit during a single multi-megabyte response with 50000 diagnostics.
+pub fn test_large() -> i64 {
     let a = mem.arena()
     let body = mem.buffer(a)
     mem.append_string(body, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///app.jhp\",\"diagnostics\":[")

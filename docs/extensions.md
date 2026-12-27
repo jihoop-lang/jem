@@ -1,52 +1,66 @@
-# Extend Jem with Jihoop Script
-
-![Editing the live extension example in Jem](@/jem.png)
+# Extend Jem with Jihoop
 
 ## Set up the commands
 
-Save trusted Script in `$XDG_CONFIG_HOME/jem/init.jhps` (default
-`~/.config/jem/init.jhps`). Press F5 to load it. Configuration and
-explicit evaluation execute with your user permissions. Jem never looks
-for a project-local init file.
+Save trusted Jihoop code in `$XDG_CONFIG_HOME/jem/init.jhp` (default
+`~/.config/jem/init.jhp`) and press **F5**. To try a temporary change,
+select the code and press **Ctrl+Enter**. With no selection, Jem evaluates
+the current line. It never looks for a project-local init file.
 
-```jhps
-command("shout", text => invoke("uppercase", text) + "!")
-command("line-number", text => insert(str(context.line)))
-command("location", text => message(context.path))
-bind("C-b", "shout")
-bind("M-t", "toggle-terminal-panel")
-bind("M-s", "save-all-buffers")
-command("build", text => terminal(["jihoop", "build", "--offline"]))
-bind("M-r", "build")
+Jem imports its [extension API](../extensions/api.jhp) and supplies `jem`,
+the registry of commands and key bindings. Try this configuration.
+
+```jihoop
+command(jem, "shout", fn c => invoke(c, "uppercase", format(c.mem, f"{c.text}!")))
+command(jem, "line-number", fn c => insert(format(c.mem, c.line)))
+command(jem, "location", fn c => message(c.path))
+bind(jem, "C-b", "shout")
+bind(jem, "M-t", "toggle-terminal-panel")
+bind(jem, "M-s", "save-all-buffers")
+command(jem, "build", fn c => terminal(c, [c.compiler, "build", "--offline"]))
+bind(jem, "M-r", "build")
 ```
+
+Select `hello` in a scratch buffer and press **Ctrl+B**. Expect `HELLO!`.
+Undo with **Ctrl+Z**. Press **F5** to discard a temporary configuration.
+
+To check [the full example](@/init.jhp) from a checkout without opening a
+window, run `out/jem --check-config examples/init.jhp`. This command executes
+the file's top-level code to validate the registrations. It skips your
+usual init file and does not call the registered commands. Only load code
+you trust. It runs with your user permissions.
 
 ## Arguments and context
 
-A callback receives the selected text or current line without its LF.
-Return a string to replace that range, `insert(text)` to insert at the
-cursor or replace the selection, or `message(text)` to display a notice.
-`terminal(argv)` runs a program in a new terminal, opening a panel when
-space permits. Pass the executable and its arguments as up to 128 separate
-strings without NUL. No shell expansion occurs. Only run trusted commands.
+A callback takes a `*Context` and returns a `Reply`. For a longer command,
+write `fn my_command(c: *Context) -> Reply { ... }` and pass its name to
+`command(jem, "my-command", my_command)`.
 
-`context` contains `path`, the one-based cursor `line`, `selected` and
-`modified` flags and a unique `buffer_id` that survives a rename or Save As.
-Use `invoke(name, text)` to compose Script commands. Bind a
-native or Script name to C-letter, C-S-letter or M-letter using lowercase
-ASCII letters. M-x, C-p and C-g are reserved. See [defaults](../extensions/defaults.jhps).
+- `c.text` contains the selection or current line without the final LF.
+  `edit(text)` replaces that range. `insert(text)` inserts at the cursor
+  or replaces the selection. `message(text)` displays a notice.
+- `c.path`, `c.line`, `c.selected` and `c.modified` describe the snapshot.
+  Lines start at 1. `c.buffer_id` survives a rename or Save As. Format text
+  with `format(c.mem, ...)`. Its storage lasts through the command reply.
+- `invoke(c, name, text)` runs another registered command with new input.
+  `terminal(c, argv)` requests a new terminal and opens a panel when space
+  permits. Pass up to 128 separate strings including the executable. NUL
+  bytes are rejected. The arguments are literal, with no shell expansion.
+  `c.compiler` is the Jihoop executable used to load the extension.
+
+Bind built-in or extension commands to `C-`, `C-S-` or `M-` followed by
+a lowercase ASCII letter. `M-x`, `C-p` and `C-g` are reserved. Later
+bindings to the same key take precedence. See the [defaults](../extensions/defaults.jhp).
 
 ## Reload the keymap
 
-A reload starts a candidate VM with the API, defaults, user configuration
-and optionally the current evaluation. A successful evaluation replaces
-the previous temporary definitions and resets VM state. Failed loads
-preserve the prior keymap. F5 drops the temporary definitions. The J is
-gold during a job, mint when ready and gray without a VM. One command runs
-at a time. The current limits are 128 registrations including bindings,
-80 printable non-space ASCII bytes per name and 64 KiB each for the init
-file, input and response. A timeout (3 seconds) or cancellation stops the
-busy VM. Reload with F5.
+Jem starts a fresh `jihoop run --offline -` child with the defaults,
+user settings and any selected code. A successful load replaces the prior
+state. A failed load leaves the old keymap available. The J turns gold
+during a job, mint when ready and gray without a worker.
 
-## Try the binding
-
-Select `hello` in a scratch buffer and press Ctrl+B. Expect `HELLO!`. Undo with Ctrl+Z. If you evaluated the example in a buffer, press F5 to discard it.
+Jem runs one command at a time. It accepts up to 128 registrations including
+bindings. Names contain 1 to 80 printable non-space ASCII bytes. The init
+file, command input and reply are each limited to 64 KiB. **Ctrl+G** cancels
+a busy command. After cancellation or a three-second timeout, reload with
+**F5**.

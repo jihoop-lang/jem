@@ -2,7 +2,7 @@
 
 ## Alt+R has no effect
 
-The example defines this binding. F5 clears the temporary configuration. Check `JIHOOP_SCRIPT` and evaluate the trusted example again. Safe mode disables Script.
+The example defines this binding. F5 clears the temporary configuration. Check `JIHOOP` and evaluate the trusted example again. Safe mode disables extensions.
 
 ## The editor warns when quitting
 

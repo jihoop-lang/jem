@@ -4,6 +4,8 @@ import "../src/buffer.jhp" as doc
 import "../src/workspace.jhp" as ws
 import "../src/lsp.jhp" as lsp
 import std.arena as mem
+import std.task { Context, environment }
+import std.string { to_c }
 import std.bytes *
 import libjihoop.linux *
 
@@ -34,7 +36,7 @@ fn bridge(e: *ed.Editor, root: *u8) -> i64 {
     ed.key(e, ui.F12, 0)
     if !settle(e) || w.active != math || math.d.point != 7 || w.count != 2 { return 3 }
     if pid <= 0 || pid != e.language.child.pid { return 4 }
-    // Change the unsaved dependency, leaving the Script version unchanged.
+    // Change the unsaved dependency, leaving the importing document unchanged.
     doc.replace(&math.d, 7, 13, "other", 5)
     ed.select_buffer(e, src)
     if !settle(e) { return 5 }
@@ -54,7 +56,7 @@ fn bridge(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
-fn complete(e: *ed.Editor) -> i64 {
+fn complete(e: *ed.Editor, root: *u8) -> i64 {
     let d = &e.buffers.active.d
     let code = "let 이름 = \"😀\"\npri"
     doc.insert(d, code, length(code))
@@ -75,8 +77,17 @@ fn complete(e: *ed.Editor) -> i64 {
     doc.move(d, d.size, false)
     ed.key(e, 32, ui.CTRL)
     if !settle(e) || e.prompt != ed.COMPLETE { return 8 }
-    ed.event(e, ui.Click(110, 595))
-    if e.prompt != 0 || d.size != length(code) + 4 { return 9 }
+    // Native completion can put "print" before "println". Click the
+    // actual println row and verify the same replacement as Enter.
+    var row = 0
+    while row < 5 {
+        let label = ed.suggestion(e, row)
+        if label != null && equal(label, "println") { break }
+        row += 1
+    }
+    if row == 5 { return 9 }
+    ed.event(e, ui.Click(110, 595 - 30 * row))
+    if e.prompt != 0 || d.size != length(code) + 4 || !equal_bytes(doc.at(d, d.size - 7), "println", 7) { return 10 }
     0
 }
 
@@ -102,7 +113,7 @@ fn fix(e: *ed.Editor, root: *u8) -> i64 {
     if !settle(e) || e.prompt != ed.FIX || !matches(d, code) { return 3 }
     let change = lsp.preview(&e.language, w)
     if change == null || change.row != 1 || change.start != 20 ||
-       !equal(change.before, "pritnln") || !equal(change.after, "println") { return 4 }
+        !equal(change.before, "pritnln") || !equal(change.after, "println") { return 4 }
     // Refuse a split accent, an interior UTF-8 byte and a range past EOL.
     let original = *change
     change.before = null
@@ -129,7 +140,7 @@ fn fix(e: *ed.Editor, root: *u8) -> i64 {
     e.window.width = 980
     ed.key(e, 13, 0)
     if e.prompt != 0 || !matches(d, "// example\r\nprintln(\"é😀\"); println(2)\n") ||
-       !settle(e) || e.language.last.error[0] != 0 { return 11 }
+        !settle(e) || e.language.last.error[0] != 0 { return 11 }
     ed.key(e, '.', ui.CTRL)
     if !settle(e) || e.prompt != 0 || e.notice == null { return 12 }
     ed.key(e, 'z', ui.CTRL)
@@ -138,7 +149,7 @@ fn fix(e: *ed.Editor, root: *u8) -> i64 {
     doc.replace(d, 0, d.size, unknown, length(unknown))
     ed.run(e, "quick-fix")
     if !settle(e) || e.prompt != 0 || e.notice == null ||
-       !equal(e.notice, "No quick fix for the first error") || !matches(d, unknown) { return 14 }
+        !equal(e.notice, "No quick fix for the first error") || !matches(d, unknown) { return 14 }
     0
 }
 
@@ -175,7 +186,7 @@ fn fix_stale(e: *ed.Editor, root: *u8) -> i64 {
     // The offending assignment and its replacement live on different lines.
     let change = lsp.preview(&e.language, w)
     if change == null || change.row != 0 || e.language.last.row != 1 ||
-       !equal(change.before, "let") || !equal(change.after, "var") { return 11 }
+        !equal(change.before, "let") || !equal(change.after, "var") { return 11 }
     ed.key(e, 13, 0)
     if !matches(d, "var score = 1\nscore = 2") || d.point != 3 { return 12 }
     ed.key(e, 'z', ui.CTRL)
@@ -205,7 +216,7 @@ fn fix_import(e: *ed.Editor, root: *u8) -> i64 {
     if !settle(e) || e.prompt != ed.FIX { return 5 }
     ed.key(e, 13, 0)
     if !matches(d, mem.join(w.arena, addition, code)) || d.point != length(addition) ||
-       !settle(e) || e.language.last.error[0] != 0 { return 6 }
+        !settle(e) || e.language.last.error[0] != 0 { return 6 }
     ed.key(e, 'z', ui.CTRL)
     if !matches(d, code) || d.point != d.size || os_file_info(path, false).status != -2 { return 7 }
     // A hint that would not type-check must not become an edit.
@@ -241,7 +252,7 @@ fn fix_length(e: *ed.Editor, root: *u8) -> i64 {
     doc.replace(d, 0, d.size, call, length(call))
     ed.key(e, '.', ui.CTRL)
     if !settle(e) || e.prompt != 0 || !matches(d, call) ||
-       e.notice == null || !equal(e.notice, "No quick fix for the first error") { return 6 }
+        e.notice == null || !equal(e.notice, "No quick fix for the first error") { return 6 }
     0
 }
 
@@ -255,13 +266,13 @@ fn fix_proof(e: *ed.Editor, root: *u8) -> i64 {
     if !settle(e) || e.prompt != ed.FIX { return 2 }
     ed.key(e, 13, 0)
     if !matches(d, "theorem identity(value: Bool) -> Bool { value }") ||
-       !settle(e) || e.language.last.error[0] != 0 { return 3 }
+        !settle(e) || e.language.last.error[0] != 0 { return 3 }
     ed.key(e, 'z', ui.CTRL)
     if !matches(d, code) { return 4 }
     0
 }
 
-fn stale(e: *ed.Editor) -> i64 {
+fn stale(e: *ed.Editor, root: *u8) -> i64 {
     let d = &e.buffers.active.d
     let source = "let name = 3\nprintln(name)"
     doc.insert(d, source, length(source))
@@ -288,11 +299,11 @@ fn stale(e: *ed.Editor) -> i64 {
     0
 }
 
-fn unavailable(e: *ed.Editor) -> i64 {
+fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
     e.safe = true
     ed.key(e, '.', ui.CTRL)
     if e.notice == null || !equal(e.notice, "Language server disabled in safe mode") ||
-       e.language.enabled || e.language.busy { return 4 }
+        e.language.enabled || e.language.busy { return 4 }
     ed.key(e, ui.F12, 0)
     if e.notice == null || e.language.enabled || e.language.busy { return 1 }
     e.safe = false
@@ -306,28 +317,46 @@ fn unavailable(e: *ed.Editor) -> i64 {
     0
 }
 
-fn main(argc: i64, argv: **u8) -> i64 {
-    if argc != 3 { return 100 }
-    let a = mem.arena()
+fn exercise(ctx: *Context, input: *u8, run: fn(*ed.Editor, *u8) -> i64) -> i64 {
+    let a = ctx.mem
     let e = mem.alloc_one(ed.Editor, a)
     ed.init(e, a)
-    e.entries = argv + argc + 1
+    e.entries = environment(ctx)
     e.window.width = 980
     e.window.height = 660
-    lsp.init(&e.language, a, e.entries, "extensions", null)
-    if !ed.visit(e, mem.join(a, argv[2], "/한 #%.jhps")) { return 101 }
-    let status = if equal(argv[1], "bridge") { bridge(e, argv[2]) }
-        else if equal(argv[1], "complete") { complete(e) }
-        else if equal(argv[1], "fix") { fix(e, argv[2]) }
-        else if equal(argv[1], "fix-stale") { fix_stale(e, argv[2]) }
-        else if equal(argv[1], "fix-import") { fix_import(e, argv[2]) }
-        else if equal(argv[1], "fix-length") { fix_length(e, argv[2]) }
-        else if equal(argv[1], "fix-proof") { fix_proof(e, argv[2]) }
-        else if equal(argv[1], "stale") { stale(e) }
-        else { unavailable(e) }
+    lsp.init(&e.language, e.entries, null)
+    let root = to_c(a, ctx.tmp)
+    if !ed.visit(e, mem.join(a, root, input)) { return 101 }
+    let status = run(e, root)
     lsp.close(&e.language)
     ws.close(&e.buffers)
     mem.release(e.temp)
-    mem.release(a)
     status
 }
+
+// Follow an unsaved native function and refresh import errors across edits and close.
+pub fn test_bridge(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", bridge) }
+
+// Pick and undo a completion next to Unicode text and respect grapheme boundaries.
+pub fn test_complete(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", complete) }
+
+// Preview the first native error after emoji, cancel, accept via Alt+X and undo without saving.
+pub fn test_fix(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.txt", fix) }
+
+// Reject stale edits and fix a declaration on a different line from the error.
+pub fn test_fix_stale(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_stale) }
+
+// Preview a selective import, preserve CRLF, undo and refuse an incompatible call.
+pub fn test_fix_import(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_import) }
+
+// Fix an array length but refuse an edit that would leave trailing parentheses.
+pub fn test_fix_length(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_length) }
+
+// Apply and undo a name correction in a checked cubical theorem.
+pub fn test_fix_proof(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_proof) }
+
+// Ignore stale requests after movement, typing, Escape and switching away and back.
+pub fn test_stale(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", stale) }
+
+// Keep safe mode offline and retry an unavailable runtime on demand.
+pub fn test_unavailable(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", unavailable) }

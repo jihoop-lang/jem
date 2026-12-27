@@ -122,7 +122,7 @@ pub fn attach(w: *Workspace, a: *mem.Arena, t: *jterm.Terminal, args: **u8) -> *
     b.storage = a
     b.file.path = ""
     b.terminal = t
-    // A restart must still work after the Script worker reuses its reply.
+    // A restart must still work after the extension worker reuses its reply.
     if args != null {
         var count = 0
         while args[count] != null { count += 1 }

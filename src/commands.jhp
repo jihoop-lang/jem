@@ -1,7 +1,7 @@
 // Commands available from both the editor and a live shell. Text-only
 // bindings must leave terminal input such as Ctrl+D and Ctrl+U alone.
 import gui as ui
-import "script.jhp" as script
+import "extensions.jhp" as ext
 import std.bytes { equal, has_prefix }
 
 fn common(i: i64) -> *u8 {
@@ -22,7 +22,7 @@ fn buffer_command(name: *u8) -> bool {
     false
 }
 
-pub fn suggestion(m: *script.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
+pub fn suggestion(m: *ext.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
     var i = 0
     var n = 0
     var editing: [14]*u8 = ["save-buffer", "save-as", "find", "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region",
@@ -45,7 +45,7 @@ pub fn suggestion(m: *script.Map, read_only: bool, prefix: *u8, index: i64) -> *
     null
 }
 
-pub fn shortcut(m: *script.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
+pub fn shortcut(m: *ext.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
     if code == 9 && mods == ui.CTRL { return "next-buffer" }
     if code == 9 && mods == (ui.CTRL | ui.SHIFT) { return "previous-buffer" }
     if code == 96 && mods == ui.CTRL { return "terminal" }
@@ -56,7 +56,7 @@ pub fn shortcut(m: *script.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 
         key[2] = c
         key[3] = 0
     } else if mods != (ui.CTRL | ui.SHIFT) { return null }
-    let bound = script.lookup(m, &key[0])
+    let bound = ext.lookup(m, &key[0])
     if bound != null && (!term || buffer_command(bound)) { return bound }
     if mods == ui.ALT && c == 'b' { return "switch-buffer" }
     if mods == ui.ALT && c == 'g' { return "workspace-git" }

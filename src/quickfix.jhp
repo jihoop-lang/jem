@@ -1,0 +1,93 @@
+// Keep commands, workspace edits and multiline code out of the editor.
+// The only insertion supported here is a selective standard import.
+import std.arena as mem
+import std.bytes { ascii_digit, ascii_lower, equal, has_prefix, has_suffix, length }
+import std.json
+import std.text { contains, split, starts_with, ends_with }
+
+pub struct Fix {
+    row: i64, start: i64, end: i64, text: *u8
+    offset: i64, before: *u8, after: *u8
+}
+
+fn identifier(name: str, module_name: bool) -> bool {
+    if name.len == 0 { return false }
+    for i, c in name {
+        let low = ascii_lower(c)
+        if module_name && low != c { return false }
+        if low >= 'a' && low <= 'z' { continue }
+        if i == 0 || (c != '_' && !ascii_digit(c)) { return false }
+    }
+    true
+}
+
+fn standard_import(line: str) -> bool {
+    let prefix = "import std."
+    if !starts_with(line, prefix) || !ends_with(line, " }") { return false }
+    var parts = 0
+    for i, part in split(line[prefix.len..line.len - 2], " { ") {
+        parts += 1
+        if i == 0 {
+            if !identifier(part, true) { return false }
+        } else {
+            // At most 256 bytes, with two bytes between identifiers.
+            var seen = zeroed([86]str)
+            for j, name in split(part, ", ") {
+                if !identifier(name, false) || j >= seen.len { return false }
+                for k in 0..j {
+                    if seen[k] == name { return false }
+                }
+                seen[j] = name
+            }
+        }
+    }
+    parts == 2
+}
+
+fn only(value: *json.Value, kind: i64) -> *json.Value {
+    if value == null || value.kind != kind || value.first == null || value.first.next != null { return null }
+    value.first
+}
+
+fn coordinate(point: *json.Value, key: *u8) -> i64 {
+    let value = json.integer(json.field(point, key))
+    if value < 0 || value > 8388608 { return -1 }
+    value
+}
+
+pub fn replacement(a: *mem.Arena, uri: *u8, actions: *json.Value) -> *Fix {
+    if !has_prefix(uri, "file:///") || !has_suffix(uri, ".jhp") { return null }
+    let action = only(actions, json.ARRAY)
+    let kind = json.get(action, "kind")
+    if kind == null || !equal(kind, "quickfix") ||
+        json.field(action, "disabled") != null || json.field(action, "command") != null { return null }
+    let files = only(json.field(action, "edit"), json.OBJECT)
+    if files == null || !equal(files.key, "changes") { return null }
+    let edits = only(files, json.OBJECT)
+    if edits == null || !equal(edits.key, uri) { return null }
+    let change = only(edits, json.ARRAY)
+    let span = json.field(change, "range")
+    let text = json.get(change, "newText")
+    if span == null || text == null || change.first.next.next != null { return null }
+    let n = length(text)
+    if n == 0 || n > 256 { return null }
+    let first = json.field(span, "start")
+    let last = json.field(span, "end")
+    let row = coordinate(first, "line")
+    let start = coordinate(first, "character")
+    let end = coordinate(last, "character")
+    if row < 0 || row != coordinate(last, "line") || start < 0 || end < start || end - start > 256 { return null }
+    var display = n
+    if start == 0 && end == 0 {
+        if !has_suffix(text, "\n") { return null }
+        display -= if has_suffix(text, "\r\n") { 2 } else { 1 }
+        if !standard_import(str(text)[..display]) { return null }
+    } else if end == start || contains(str(text), "\n") || contains(str(text), "\r") { return null }
+    let fix = mem.alloc_one(Fix, a)
+    fix.row = row
+    fix.start = start
+    fix.end = end
+    fix.text = mem.substring(a, text, n)
+    fix.after = if display == n { fix.text } else { mem.substring(a, text, display) }
+    fix
+}

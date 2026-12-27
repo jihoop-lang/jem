@@ -1,0 +1,60 @@
+// The editor gives the worker its own descriptors, leaving stdout free
+// for extensions. Partial reads are normal for large text or filenames.
+import "packet.jhp" { field, number }
+import std.io { write_all }
+import libjihoop.linux { os_read }
+
+fn receive(a: *mem.Arena, n: i64) -> *u8 {
+    let data = mem.alloc(a, n + 1)
+    var i = 0
+    while i < n {
+        let got = os_read(3, data + i, n - i)
+        if got == -4 { continue }
+        if got <= 0 { return null }
+        i += got
+    }
+    data
+}
+
+fn respond(j: *Editor, a: *mem.Arena) -> bool {
+    let h = receive(a, 23)
+    if h == null { return false }
+    let path_len = number(h + 6)
+    let text_len = number(h + 10)
+    if h[0] > 80 || path_len >= 4096 || text_len > 65536 { return false }
+    let name = receive(a, h[0] as i64)
+    let path = receive(a, path_len)
+    let text = receive(a, text_len)
+    if name == null || path == null || text == null { return false }
+    var c = Context {
+        mem: a, editor: j, compiler: j.compiler, text: str(text), path: str(path),
+        buffer_id: number(h + 14) | (number(h + 18) << 32),
+        line: number(h + 2), selected: h[1] == 1, modified: h[22] == 1,
+    }
+    var result = invoke(&c, str(name), c.text)
+    if result.text.len > 65536 || (result.kind != 'T' && contains(result.text, "\0")) {
+        result = failed()
+    }
+    let reply = mem.buffer(a)
+    mem.push(reply, result.kind as i64)
+    field(reply, result.text.len)
+    append(reply, result.text)
+    write_all(4, reply.data, reply.len)
+}
+
+fn dispatch(j: *Editor) {
+    let a = mem.arena()
+    let ready = mem.buffer(a)
+    for i in 0..j.keys {
+        let binding = j.bindings[i]
+        append(ready, format(a, f"@key {binding.key} {binding.name}\n"))
+    }
+    for i in 0..j.count { append(ready, format(a, f"@command {j.commands[i].name}\n")) }
+    append(ready, "@ready\n")
+    if write_all(4, ready.data, ready.len) {
+        mem.reset_arena(a)
+        while respond(j, a) { mem.reset_arena(a) }
+    }
+    mem.release(a)
+    mem.release(j.mem)
+}

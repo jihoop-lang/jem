@@ -1,0 +1,529 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { line, wait_file, wait_nonempty }
+import "../testing/window.jhp" { shell, ready, toggle, compose_hangul, reaped, exists, finish, toolchain, screenshot }
+import std.build { Context, getenv, set_env, read, write, mkdir }
+import std.time { millis, sleep_ms }
+import std.testing { expect, expect_equal }
+import std.text { contains, replace }
+
+fn example(ctx: *Context, name: str) -> str { format(ctx.mem, f"{ctx.root}/examples/{name}") }
+
+fn image(ctx: *Context, name: str) -> str { read(ctx, format(ctx.mem, f"{ctx.root}/tests/data/{name}")) }
+
+fn pixel(w: *way.Window, x: i64, y: i64, color: str) -> str {
+    let i = (way.info(w).width * y + x) * 4
+    way.wait_pixels(w, fn img => img[i..i + 4] == color)
+}
+
+// Open multiple paths, switch by tab and search, protect hidden edits and save independently.
+pub fn test_files(ctx: *Context) {
+    let d = shell(ctx, 1280, 960)
+    mkdir(ctx, "left")
+    mkdir(ctx, "right")
+    write(ctx, "left/note.txt", "left")
+    write(ctx, "right/note.txt", "right")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "left/note.txt", "right/note.txt", "--", "-third"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "End")
+    way.type_text(w, " 한")
+    way.key(w, "Ctrl+Tab")
+    way.key(w, "End")
+    way.type_text(w, " two")
+    way.key(w, "Ctrl+o")
+    line(w, "./left/note.txt")
+    way.type_text(w, "글")
+    way.key(w, "Ctrl+s")
+    wait_file("left/note.txt", "left 한글")
+    expect(read(ctx, "right/note.txt") == "right")
+
+    // Click the third tab and try quitting while a different file is dirty.
+    way.motion(w, 490, 23)
+    way.click(w)
+    way.type_text(w, "third")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+q")
+    wait_file("-third", "third")
+    way.key(w, "Alt+b")
+    line(w, "right/")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    wait_file("right/note.txt", "right tw")
+
+    way.key(w, "Ctrl+Shift+Tab")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    wait_file("left/note.txt", "left 한")
+    // + opens a new scratch buffer. The active tab stays visible when narrow.
+    way.motion(w, 619, 23)
+    way.click(w)
+    way.resize(w, 360, 180)
+    way.type_text(w, "new")
+    way.key(w, "Ctrl+w")
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+s")
+    line(w, "saved")
+    wait_file("saved", "new")
+    way.key(w, "Ctrl+w")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Open a PNG by content, zoom, pause a GIF and return to editable text.
+pub fn test_images(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    write(ctx, "picture", image(ctx, "rgba.png"))
+    write(ctx, "motion.gif", image(ctx, "first.gif"))
+    write(ctx, "notes.png", "text")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "picture", "notes.png"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let red: str = "\x00\x00\xff\xff"
+    let white: str = "\xff\xff\xff\xff"
+    let bg: str = "\x1e\x14\x10\xff"
+    pixel(w, 230, 70, red)
+    // The transparent bottom-left corner reveals alternating tiles.
+    let tile = pixel(w, 230, 580, "\x46\x34\x2b\xff")
+    let next = (580 * 980 + 244) * 4
+    expect(tile[next..next + 4] == "\x37\x27\x20\xff")
+    way.motion(w, 490, 332)
+    way.scroll(w, -10, 0)
+    pixel(w, 180, 70, red)
+    way.drag(w, 490, 330, 490, 290, 4)
+    way.key(w, "1")
+    pixel(w, 230, 70, bg)
+    pixel(w, 489, 331, red)
+    way.motion(w, 830, 640)
+    way.click(w)
+    pixel(w, 230, 70, red)
+    way.resize(w, 360, 180)
+    pixel(w, 143, 55, red)
+    way.resize(w, 980, 660)
+    way.text(w, "한글", "", -1, -1)
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+Tab")
+    way.key(w, "End")
+    way.type_text(w, " saved")
+    way.key(w, "Ctrl+o")
+    line(w, "motion.gif")
+    pixel(w, 230, 70, red)
+    pixel(w, 230, 70, white)
+    way.key(w, "Space")
+    let stopped = pixel(w, 895, 640, "\x3e\x3e\x20\xff")
+    // Force a repaint while paused past both frame deadlines.
+    let i = (70 * 980 + 230) * 4
+    sleep_ms(90)
+    let before = way.info(w).frame
+    way.key(w, "Right")
+    way.after(w, before)
+    expect(way.pixels(w)[i..i + 4] == stopped[i..i + 4])
+    way.key(w, "Space")
+    pixel(w, 230, 70, red)
+    pixel(w, 230, 70, white)
+    way.key(w, "Ctrl+w")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(read(ctx, "picture"), image(ctx, "rgba.png"))
+    expect_equal(read(ctx, "notes.png"), "text saved")
+}
+
+// Clear Kitty pixels below the viewer and keep an inline GIF playing after shell exit.
+pub fn test_inline(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    write(ctx, "picture.png", image(ctx, "rgba.png"))
+    write(ctx, "motion.gif", image(ctx, "first.gif"))
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "picture.png"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Ctrl+Shift+\x60")
+    line(w, "printf '\\033[2J\\033[H\\033_Ga=T,f=24,s=1,v=1,c=6,q=2;AP8A\\033\\\\\\r\\n'")
+    let top = (70 * 980 + 360) * 4
+    let bottom = (410 * 980 + 16) * 4
+    let red: str = "\x00\x00\xff\xff"
+    let green: str = "\x00\xff\x00\xff"
+    way.wait_pixels(w, fn img => img[top..top + 4] == red && img[bottom..bottom + 4] == green)
+    toggle(w)
+    way.key(w, "1")
+    way.wait_pixels(w, fn img => img[top..top + 4] != red && img[bottom..bottom + 4] == green)
+    way.key(w, "0")
+    toggle(w)
+    line(w, "printf '\\033[2J\\033[H'")
+    way.wait_pixels(w, fn img => img[top..top + 4] == red && img[bottom..bottom + 4] != green)
+    line(w, "printf '\\033[2J\\033[H\\033]1337;File=inline=1;width=8:'; base64 -w0 motion.gif; printf '\\007'; exit")
+    // The gold exit status confirms the PTY has already been reaped.
+    way.wait_pixels(w, fn img => contains(img[620 * 980 * 4..], "\x85\xce\xff\xff"))
+    way.wait_pixels(w, fn img => img[bottom..bottom + 4] == red)
+    way.wait_pixels(w, fn img => img[bottom..bottom + 4] == "\xff\xff\xff\xff")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Deliver every keystroke and run a Jihoop lesson while scaling an image.
+pub fn test_lesson(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    write(ctx, "picture.png", image(ctx, "rgba.png"))
+    toolchain(ctx)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "picture.png"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Ctrl+Shift+\x60")
+    // Send individual strokes while the image is scaled to fit the pane.
+    // Repainting between every pair can starve the PTY's writable event.
+    let command = "jihoop run -e 'fn square(n) = n * n; println([for n in 1..=4 => square(n)])'"
+    line(w, format(ctx.mem, f"{command} >squares"))
+    let extended = replace(ctx.mem, command, "4 =>", "5 =>")
+    line(w, format(ctx.mem, f"{extended} >>squares; exit"))
+    wait_file("squares", "[1, 4, 9, 16]\n[1, 4, 9, 16, 25]\n")
+    way.wait_pixels(w, fn img => contains(img[620 * 980 * 4..], "\x85\xce\xff\xff"))
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Run an interactive shell, commit Korean once, copy, paste, resize and interrupt.
+pub fn test_terminal(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "editor.jhp"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.type_text(w, "let x = 1")
+    toggle(w)
+    line(w, `test -t 0 && test -t 1 && echo "$TERM" >kind`)
+    wait_file("kind", "xterm-256color\n")
+    way.type_text(w, "echo ")
+    compose_hangul(w)
+    line(w, " >ime")
+    wait_file("ime", "한글\n")
+
+    // Cover the VT screen, colors and pointer offsets inside the editor.
+    line(w, "printf '\\033[2J\\033[H\\033[48;2;35;102;164mhello 한글\\033[0m\\n'")
+    let cell = (58 * 980 + 14) * 4
+    way.wait_pixels(w, fn img => img[cell..cell + 4] == "\xa4\x66\x23\xff")
+    screenshot(d, "terminal")
+    way.drag(w, 16, 68, 105, 68, 1)
+    way.key(w, "Ctrl+Shift+c")
+    way.sync(w)
+    expect(way.clipboard_get(d) == "hello 한글")
+    way.clipboard_set(d, "echo pasted >paste")
+    let before = way.info(w)
+    way.key(w, "Ctrl+Shift+v")
+    way.after(w, before.frame)
+    way.sync(w)
+    way.key(w, "Return")
+    wait_file("paste", "pasted\n")
+
+    // Built-in editing keys and extension bindings both reach a raw PTY.
+    line(w, "stty raw -echo; echo ready >raw; dd bs=1 count=9 of=keys 2>/dev/null; stty sane; echo done >cooked")
+    wait_nonempty("raw")
+    // Cancelling a close must leave the terminal program untouched.
+    way.key(w, "Ctrl+Shift+w")
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+q")
+    way.key(w, "Escape")
+    for key in ["Ctrl+d", "Ctrl+u", "Ctrl+w", "Ctrl+g", "Ctrl+p", "Ctrl+o", "Ctrl+n", "Ctrl+c", "Escape"] {
+        way.key(w, key)
+    }
+    wait_nonempty("cooked")
+    expect(read(ctx, "keys") == "\x04\x15\x17\x07\x10\x0f\x0e\x03\x1b")
+
+    way.resize(w, 780, 480)
+    line(w, "stty size >size")
+    wait_file("size", "16 75\n")
+    line(w, "trap 'echo resumed >resumed' INT; echo ready >waiting; read ignored")
+    wait_nonempty("waiting")
+    way.key(w, "Ctrl+c")
+    wait_file("resumed", "resumed\n")
+    way.key(w, "Ctrl+d")
+    // A gray status dot marks a reaped shell. Keep its scrollback readable.
+    let dot = (23 * 780 + 260) * 4
+    way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+    toggle(w)
+    way.type_text(w, "0")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect(read(ctx, "editor.jhp") == "let x = 10")
+}
+
+// Commit Hangul once across the editor, a shell and the buffer picker.
+pub fn test_composition(ctx: *Context) {
+    let d = shell(ctx, 1280, 960)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "edit"])
+    let w = way.window(d, "Jem", app)
+    compose_hangul(w)
+    way.key(w, "Return")
+    way.key(w, "Ctrl+s")
+    wait_file("edit", "한글\n")
+
+    // Uncommitted text belongs to the buffer where composition started.
+    way.text(w, "", "가", 3, 3)
+    toggle(w)
+    way.type_text(w, "echo ")
+    compose_hangul(w)
+    line(w, " >from-pty")
+    wait_file("from-pty", "한글\n")
+    way.text(w, "", "나", 3, 3)
+    way.key(w, "Alt+b")
+    line(w, "edit")
+    compose_hangul(w)
+    way.key(w, "Return")
+    way.key(w, "Ctrl+s")
+    wait_file("edit", "한글\n한글\n")
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(read(ctx, "from-pty"), "한글\n")
+    expect_equal(read(ctx, "edit"), "한글\n한글\n")
+}
+
+// Evaluate init.jhp, run hello.jhp with Alt+R and copy its output from the exited PTY.
+pub fn test_example(ctx: *Context) {
+    let d = shell(ctx, 1280, 960)
+    toolchain(ctx)
+    let app = way.launch(d, [getenv(ctx, "JEM"), example(ctx, "init.jhp"), example(ctx, "hello.jhp")])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+a")
+    way.key(w, "Ctrl+Return")
+    way.key(w, "Ctrl+Tab")
+    let tab = (44 * 980 + 350) * 4
+    way.wait_pixels(w, fn img => img[tab..tab + 4] == "\xc0\xe1\x73\xff")
+    ready(w)
+    way.key(w, "Alt+r")
+    let dot = (23 * 980 + 441) * 4
+    way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+    way.drag(w, 16, 417, 215, 417, 1)
+    way.key(w, "Ctrl+Shift+c")
+    way.sync(w)
+    expect(way.clipboard_get(d) == "안녕하세요, Jem!")
+    way.key(w, "Alt+t")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Run the edited program alongside its source, drag the divider and switch with a custom binding.
+pub fn test_panel(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    mkdir(ctx, "config/jem")
+    write(ctx, "config/jem/init.jhp", read(ctx, example(ctx, "init.jhp")))
+    toolchain(ctx)
+    write(ctx, "init.jhp", read(ctx, example(ctx, "init.jhp")))
+    write(ctx, "hello.jhp", read(ctx, example(ctx, "hello.jhp")))
+    let hello = read(ctx, "hello.jhp")
+    let init = read(ctx, "init.jhp")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "hello.jhp", "init.jhp"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+Shift+\x60")
+    line(w, "stty size >initial")
+    wait_file("initial", "8 95\n")
+    line(w, "printf '\\033[2J\\033[H'")
+    line(w, "jihoop run hello.jhp | tee output")
+    wait_file("output", "안녕하세요, Jem!\n")
+    // Both the shell's output and the source must remain on screen.
+    toggle(w)
+    way.key(w, "Down")
+    way.key(w, "Down")
+    let caret = (120 * 980 + 80) * 4
+    let preview = way.wait_pixels(w, fn img => img[caret..caret + 4] == "\xc0\xe1\x73\xff")
+    expect(contains(preview[407 * 980 * 4..], "\xc7\xe3\x8c\xff"))
+    screenshot(d, "panel")
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "// saved")
+    way.key(w, "Ctrl+s")
+    wait_file("hello.jhp", format(ctx.mem, f"{hello}// saved"))
+    way.drag(w, 490, 379, 490, 309, 4)
+    way.motion(w, 156, 426)
+    way.click(w)
+    line(w, "stty size >dragged")
+    wait_file("dragged", "11 95\n")
+
+    // A narrow window temporarily shows just the focused buffer.
+    way.resize(w, 360, 180)
+    line(w, "stty size >tiny")
+    wait_file("tiny", "3 33\n")
+    way.resize(w, 980, 660)
+    line(w, "stty size >restored")
+    wait_file("restored", "11 95\n")
+    way.key(w, "Alt+t")
+    way.key(w, "Alt+n")
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "// second")
+    way.key(w, "Ctrl+s")
+    wait_file("init.jhp", format(ctx.mem, f"{init}// second"))
+    toggle(w)
+    line(w, "stty size >full")
+    wait_file("full", "23 95\n")
+    way.key(w, "Ctrl+Shift+w")
+    way.key(w, "Ctrl+Shift+w")
+    // Exercise the distributed example against the other saved buffer.
+    way.key(w, "Alt+b")
+    line(w, "hello.jhp")
+    way.key(w, "Ctrl+End")
+    way.type_text(w, " again")
+    way.key(w, "Alt+s")
+    wait_file("hello.jhp", format(ctx.mem, f"{hello}// saved again"))
+    way.key(w, "Alt+r")
+    let dot = (23 * 980 + 441) * 4
+    let output = way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+    expect(contains(output[330 * 980 * 4..610 * 980 * 4], "\xee\xe5\xdc\xff"))
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Keep two PTYs responsive while editing and reap the right shell on close or exit.
+pub fn test_sessions(ctx: *Context) {
+    let d = shell(ctx, 1280, 960)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "edit.txt"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Alt+x")
+    line(w, "terminal")
+    line(w, "mark=one; echo $$ >one")
+    wait_nonempty("one")
+    way.key(w, "Alt+x")
+    line(w, "rename-buffer")
+    line(w, "Build shell")
+    way.key(w, "Ctrl+Shift+t")
+    line(w, "mark=two; echo $$ >two")
+    wait_nonempty("two")
+    expect(read(ctx, "one") != read(ctx, "two"))
+    way.key(w, "Alt+b")
+    line(w, "build")
+    line(w, "seq 1 50000; echo $mark >first")
+    way.key(w, "Ctrl+Tab")
+    line(w, "echo $mark >second")
+    toggle(w)
+    way.type_text(w, "saved")
+    way.key(w, "Ctrl+s")
+    wait_file("edit.txt", "saved")
+    wait_file("second", "two\n")
+    wait_file("first", "one\n")
+
+    // A clean editor still asks before killing live background shells.
+    way.request_close(w)
+    way.sync(w)
+    toggle(w)
+    way.key(w, "Ctrl+Shift+w")
+    line(w, "echo $mark >still")
+    wait_file("still", "two\n")
+    way.key(w, "Ctrl+Shift+w")
+    way.key(w, "Ctrl+Shift+w")
+    reaped(ctx, "two")
+    toggle(w)
+    line(w, "exit 23")
+    reaped(ctx, "one")
+    way.key(w, "Return")
+    line(w, "echo $$ >again")
+    wait_nonempty("again")
+    toggle(w)
+    way.key(w, "Alt+b")
+    line(w, "Build shell")
+    line(w, "echo $$ >restarted")
+    wait_file("restarted", read(ctx, "again"))
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    reaped(ctx, "again")
+}
+
+// Preserve input on the sixteenth live shell, reuse a closed slot and reap all children.
+pub fn test_limit(ctx: *Context) {
+    let d = shell(ctx, 1280, 960)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode"])
+    let w = way.window(d, "Jem", app)
+    for i in 0..16 {
+        way.key(w, "Ctrl+Shift+t")
+        line(w, format(ctx.mem, f"echo $$ >pid-{i}"))
+        wait_nonempty(format(ctx.mem, f"pid-{i}"))
+    }
+    // A failed request preserves both the selected PTY and its input.
+    way.type_text(w, "echo $$")
+    way.key(w, "Ctrl+Shift+t")
+    line(w, " >same")
+    wait_file("same", read(ctx, "pid-15"))
+    way.key(w, "Ctrl+Shift+w")
+    way.key(w, "Ctrl+Shift+w")
+    reaped(ctx, "pid-15")
+    way.key(w, "Ctrl+Shift+t")
+    line(w, "echo $$ >new")
+    wait_nonempty("new")
+    expect(read(ctx, "new") != read(ctx, "pid-14"))
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    for i in 0..15 { reaped(ctx, format(ctx.mem, f"pid-{i}")) }
+    reaped(ctx, "new")
+}
+
+// Run and restart an extension-defined program with literal arguments and skip a late request.
+pub fn test_program(ctx: *Context) {
+    let d = shell(ctx, 1280, 960)
+    mkdir(ctx, "config/jem")
+    write(ctx, "config/jem/init.jhp", `import std.file { write_new }
+import std.time { sleep_ms }
+import libjihoop.linux { os_file_info }
+command(jem, "probe", fn c => terminal(c, ["/bin/sh", "probe", c.path, c.text, "", "$HOME;*?"]))
+bind(jem, "M-r", "probe")
+fn late(c: *Context) -> Reply {
+    write_new("started", "ready", 5)
+    while os_file_info("release", true).status != 0 { sleep_ms(5) }
+    terminal(c, ["touch", "unexpected"])
+}
+command(jem, "late", late)
+bind(jem, "M-d", "late")
+`)
+    write(ctx, "probe", `test "$#" -eq 4 || exit 1
+stty size >>ran
+printf '%s\n' "$@" >>ran
+exit 29
+`)
+    write(ctx, "한 글 $USER.jhp", "Abc 한글")
+    write(ctx, "other", "Abc 한글")
+    let path = "한 글 $USER.jhp"
+    let app = way.launch(d, [getenv(ctx, "JEM"), path, "other"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Alt+d")
+    wait_nonempty("started")
+    let badge = (20 * 980 + 23) * 4
+    way.wait_pixels(w, fn img => img[badge..badge + 4] == "\x85\xce\xff\xff")
+    way.key(w, "Ctrl+Tab")
+    way.sync(w)
+    write(ctx, "release", "ok")
+    ready(w)
+    way.key(w, "Ctrl+Shift+Tab")
+    way.key(w, "Alt+r")
+    let expected = format(ctx.mem, f"8 95\n{path}\nAbc 한글\n\n$HOME;*?\n")
+    wait_file("ran", expected)
+    let dot = (23 * 980 + 441) * 4
+    way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+
+    // Overwrite the extension reply before restarting the original program.
+    toggle(w)
+    way.key(w, "Ctrl+u")
+    let deadline = millis() + 2000
+    while read(ctx, path) != "ABC 한글" {
+        expect(millis() < deadline)
+        way.key(w, "Ctrl+s")
+        way.sync(w)
+    }
+    toggle(w)
+    way.key(w, "Return")
+    wait_file("ran", format(ctx.mem, f"{expected}{expected}"))
+    way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect(!exists(ctx, "unexpected") && read(ctx, "other") == "Abc 한글")
+}
+
+// Keep the active file and its undo history if the configured shell cannot start.
+pub fn test_unavailable(ctx: *Context) {
+    let d = shell(ctx, 1280, 960)
+    set_env(ctx, "JEM_SHELL", format(ctx.mem, f"{ctx.tmp}/no-such-shell"))
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "safe.txt"])
+    let w = way.window(d, "Jem", app)
+    way.type_text(w, "kept!")
+    toggle(w)
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect(read(ctx, "safe.txt") == "kept")
+}

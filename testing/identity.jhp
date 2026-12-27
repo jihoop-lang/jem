@@ -1,0 +1,18 @@
+import std.task { Context, cd, unset_env, set_env }
+
+// Keep test commits and pushes inside temporary repositories and bare remotes.
+pub fn identity(ctx: *Context) {
+    cd(ctx, ctx.tmp)
+    set_env(ctx, "HOME", ctx.tmp)
+    for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES"] {
+        unset_env(ctx, key)
+    }
+    set_env(ctx, "GIT_ALLOW_PROTOCOL", "file")
+    set_env(ctx, "GIT_CONFIG_NOSYSTEM", "1")
+    set_env(ctx, "GIT_CONFIG_GLOBAL", "/dev/null")
+    set_env(ctx, "GIT_AUTHOR_NAME", "Jem")
+    set_env(ctx, "GIT_AUTHOR_EMAIL", "jem@example.invalid")
+    set_env(ctx, "GIT_COMMITTER_NAME", "Jem")
+    set_env(ctx, "GIT_COMMITTER_EMAIL", "jem@example.invalid")
+}

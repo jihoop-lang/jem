@@ -1,0 +1,166 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { wait_file }
+import "../testing/window.jhp" { desktop, finish, ready, screenshot }
+import std.arena as mem
+import std.string { append, view }
+import std.task { Context, getenv, unset_env, read, write }
+import std.testing { expect_equal, expect, fail }
+import std.time { millis, sleep_ms }
+import std.text { ends_with }
+import std.result { Ok, Err }
+
+// Compare the first row, excluding the title bar and cursor.
+fn row(d: *way.Display, path: str, code: str) -> str {
+    let ctx = d.ctx
+    write(ctx, path, code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", path])
+    let w = way.window(d, "Jem", app)
+    let width = way.info(w).width
+    let pixels = way.pixels(w)
+    way.request_close(w)
+    expect_equal(way.wait(app), 0)
+    let b = mem.buffer(ctx.mem)
+    for y in 58..83 { append(b, pixels[(y * width + 84) * 4..(y * width + 430) * 4]) }
+    str(view(b))
+}
+
+// Highlight Jihoop source and proof keywords while leaving other extensions plain.
+pub fn test_highlight(ctx: *Context) {
+    let d = desktop(ctx, 1280, 960)
+    let code = `let greeting = "hello" // example`
+    let plain = row(d, "note.txt", code)
+    expect(row(d, "note.hs", code) == plain)
+    let source = row(d, "note.jhp", code)
+    expect(source != plain)
+    expect(row(d, "init.jhp", code) == source)
+    let proof = "theorem cancel by decide"
+    expect(row(d, "proof.jhp", proof) != row(d, "proof.txt", proof))
+    way.close(d)
+}
+
+// Paste a multiline selection, find across wrap and save a separate copy.
+pub fn test_scratch(ctx: *Context) {
+    let d = desktop(ctx, 1280, 960)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode"])
+    let w = way.window(d, "Jem", app)
+    way.clipboard_set(d, "first\n한글 끝")
+    way.key(w, "Ctrl+v")
+    let caret = (95 * way.info(w).width + 150) * 4
+    way.wait_pixels(w, fn img => img[caret..caret + 4] == "\xc0\xe1\x73\xff")
+    way.key(w, "Ctrl+f")
+    way.type_text(w, "first")
+    way.key(w, "Return")
+    way.type_text(w, "one")
+    way.key(w, "Ctrl+s")
+    way.type_text(w, "one file.txt")
+    way.key(w, "Return")
+    wait_file("one file.txt", "one\n한글 끝")
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "!")
+    way.key(w, "Ctrl+Shift+s")
+    way.type_text(w, "copy.txt")
+    way.key(w, "Return")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(read(ctx, "one file.txt"), "one\n한글 끝")
+    expect_equal(read(ctx, "copy.txt"), "one\n한글 끝!")
+}
+
+// Compose Korean text, undo, save and guard an unsaved close.
+pub fn test_edit(ctx: *Context) {
+    let d = desktop(ctx, 1280, 960)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "app.jhp"])
+    let w = way.window(d, "Jem", app)
+    let first = way.info(w)
+    way.type_text(w, "import std.io\n\nconst greeting = \"")
+    way.text(w, "", "하", 3, 3)
+    way.after(w, first.frame)
+    way.text(w, "한", "", -1, -1)
+    way.type_text(w, "글\"")
+    way.key(w, "Ctrl+a")
+    way.key(w, "Ctrl+c")
+    let expected = "import std.io\n\nconst greeting = \"한글\""
+    expect_equal(way.clipboard_get(d), expected)
+    way.key(w, "BackSpace")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Right")
+    way.key(w, "Ctrl+s")
+    wait_file("app.jhp", expected)
+    way.resize(w, 760, 480)
+    way.key(w, "Ctrl+o")
+    way.type_text(w, "notes.txt")
+    way.key(w, "Return")
+    way.type_text(w, "fresh")
+    way.request_close(w)
+    way.sync(w)
+    way.key(w, "Ctrl+s")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(read(ctx, "notes.txt"), "fresh")
+}
+
+// Evaluate bindings, undo an extension and invoke a command from the palette.
+pub fn test_live(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    unset_env(ctx, "JIHOOP")
+    let source = read(ctx, format(ctx.mem, f"{ctx.root}/examples/init.jhp"))
+    write(ctx, "init.jhp", source)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "init.jhp"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let initial = way.info(w)
+    way.key(w, "Alt+x")
+    way.after(w, initial.frame)
+    way.key(w, "Escape")
+    way.key(w, "Ctrl+a")
+    way.key(w, "Ctrl+Return")
+    let deadline = millis() + 3000
+    // C-l becomes select-all only after a successful live reload.
+    way.key(w, "Right")
+    while true {
+        if millis() >= deadline { fail("extension keymap was not installed") }
+        way.key(w, "Ctrl+l")
+        way.key(w, "Ctrl+c")
+        way.sync(w)
+        let selection = match way.try_clipboard_get(d, 50) { Ok(text) => text, Err(_) => "" }
+        if selection == source { break }
+        sleep_ms(10)
+    }
+    way.key(w, "Right")
+    way.type_text(w, "Jem")
+    way.key(w, "Ctrl+b")
+    while true {
+        if millis() >= deadline { fail("extension edit did not arrive") }
+        way.key(w, "Ctrl+s")
+        way.sync(w)
+        if ends_with(read(ctx, "init.jhp"), "[Jem]") { break }
+        sleep_ms(10)
+    }
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    way.key(w, "Alt+x")
+    way.type_text(w, "up")
+    way.key(w, "Tab")
+    way.key(w, "Return")
+    while true {
+        if millis() >= deadline { fail("uppercase edit did not arrive") }
+        way.key(w, "Ctrl+s")
+        way.sync(w)
+        if ends_with(read(ctx, "init.jhp"), "JEM") { break }
+        sleep_ms(10)
+    }
+    for i in 0..4 { way.key(w, "Ctrl+z") }
+    way.key(w, "Ctrl+Home")
+    let before = way.info(w)
+    way.key(w, "Ctrl+s")
+    way.key(w, "Down")
+    way.key(w, "Down")
+    let caret = (120 * before.width + 80) * 4
+    let dot = (23 * before.width + 115) * 4
+    way.wait_pixels_after(w, before.frame, 4000, fn img =>
+        img[caret..caret + 4] == "\xc0\xe1\x73\xff" && img[dot..dot + 4] == "\x2b\x1e\x18\xff")
+    screenshot(d, "live")
+    way.request_close(w)
+    finish(w)
+    expect_equal(read(ctx, "init.jhp"), source)
+}

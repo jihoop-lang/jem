@@ -6,7 +6,7 @@ import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
 import "commands.jhp" as commands
-import "script.jhp" as script
+import "extensions.jhp" as ext
 import "stream.jhp" as stream
 import "lsp.jhp" as lsp
 import "git/board.jhp" as board
@@ -45,7 +45,7 @@ pub struct Editor {
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
-    host: script.Host, safe: bool, monitor: stream.Monitor
+    host: ext.Host, safe: bool, monitor: stream.Monitor
     language: lsp.Client, hover: [2049]u8
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
@@ -350,7 +350,7 @@ pub fn run(e: *Editor, name: *u8) {
     if fix || equal(name, "goto-definition") || equal(name, "show-hover") || equal(name, "complete-symbol") {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
         if fix && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
-        if !lsp.supported(b) { e.notice = "Open a .jhp or .jhps file first"; return }
+        if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
         let action = if fix { lsp.FIX } else if equal(name, "goto-definition") { lsp.DEFINITION }
             else if equal(name, "show-hover") { lsp.HOVER } else { lsp.COMPLETE }
         if action == lsp.COMPLETE && d.point != d.mark { e.notice = "Clear the selection first"; return }
@@ -358,11 +358,11 @@ pub fn run(e: *Editor, name: *u8) {
         return
     }
     let reload = config || equal(name, "eval-region")
-    if reload || script.has(&e.host.active, name) {
-        if e.safe { e.notice = "Scripts disabled in safe mode" }
-        else if e.host.busy { e.notice = "Script busy" }
-        else if !script.submit(&e.host, d, name, b.file.path, reload, equal(name, "eval-region")) {
-            e.notice = "Script unavailable or region over 64 KiB"
+    if reload || ext.has(&e.host.active, name) {
+        if e.safe { e.notice = "Extensions disabled in safe mode" }
+        else if e.host.busy { e.notice = "Extension busy" }
+        else if !ext.submit(&e.host, d, name, b.file.path, reload, equal(name, "eval-region")) {
+            e.notice = "Extension unavailable or region over 64 KiB"
         }
     } else if equal(name, "save-as") { prompt(e, SAVE) }
     else if equal(name, "save-buffer") {
@@ -537,7 +537,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         terminal_event(e, ui.Stroke(code, mods))
         return
     }
-    if mods == ui.CTRL && c == 'g' { lsp.dismiss(&e.language); script.cancel(&e.host); prompt(e, 0); return }
+    if mods == ui.CTRL && c == 'g' { lsp.dismiss(&e.language); ext.cancel(&e.host); prompt(e, 0); return }
     if code == 27 {
         lsp.dismiss(&e.language)
         if e.prompt == 0 { d.mark = d.point }
@@ -627,7 +627,7 @@ fn click(e: *Editor, x: i64, y: i64) {
     if y < tabs.HEIGHT { header_click(e, x); return }
     let p = e.buffers.active.image
     if p != null && y >= e.window.height - tabs.FOOTER && e.confirm == 0 &&
-       (e.notice == null || equal(e.notice, "Script ready")) {
+       (e.notice == null || equal(e.notice, "Extensions ready")) {
         var i = picture.SMALLER
         while i <= picture.PLAY {
             if ui.contains(picture.control(p, e.window.width, e.window.height, i), x, y) {
@@ -794,10 +794,10 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
     lsp.tick(c, &e.buffers, now)
 }
 
-pub fn poll_script(e: *Editor) -> *u8 {
+pub fn poll_extension(e: *Editor) -> *u8 {
     let h = &e.host
     let b = e.buffers.active
-    let result = script.poll(h, &b.d)
+    let result = ext.poll(h, &b.d)
     if result == null || h.argc == 0 { return result }
     if e.prompt != 0 || e.confirm != 0 || !equal(h.path, b.file.path) {
         return "Skipped outdated terminal request"

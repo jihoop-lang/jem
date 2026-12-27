@@ -1,11 +1,11 @@
 # Jem 0.3.0
 
-[사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhps) · [테스트 계획](build.jbuild)
+[사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhp) · [테스트 계획](tests/main.jhp)
 
 Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 텍스트와 [이미지](#이미지),
 메모용 버퍼, 대화형 터미널을 오가며 작업할 수 있습니다. 빌드나 에이전트가
 실행되는 동안 [여러 저장소의 Git 변경 사항](#git-작업공간)을 검토할 수 있습니다. 실행 중에도
-Jihoop Script로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
+Jihoop 코드로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
 Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당합니다.
 
 Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 써 보세요.
@@ -13,58 +13,60 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 
 ![Jem에서 두 파일을 열고 아래 터미널에서 hello.jhp를 실행한 화면](examples/terminal.png)
 
-## jpm으로 설치하기
+## Jihoop으로 설치하기
 
-Wayland를 사용하는 Linux x86-64 또는 AArch64에서 네이티브 프로그램용
-Jihoop, 확장 기능과 언어 도구용 Jihoop Script, 편집기 Jem을 설치합니다.
+최신 `main`에서 빌드한 [Jihoop](https://github.com/jihoop-lang/jihoop)과 Git을
+PATH에 추가하세요. 프로젝트 명령은 `v0.19.0` 태그 이후에 추가됐습니다.
+Git에서 바로 설치하려면 `jihoop install jem` 또는
+`jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
+로컬에서 작업한 버전을 설치하려면 Jem 저장소에서 다음 명령을 실행합니다.
 
 ```sh
-jpm install jihoop --tag v0.19.0
-jpm install jihoop-script --tag v0.5.0
-jpm install jem --tag v0.3.0
+jihoop install .
+export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-[배포본](https://github.com/jihoop-lang/jem/releases/tag/v0.3.0)에는 기본 확장과
-나눔고딕 글꼴이 들어 있습니다. Script 없이 편집하려면 `jem --safe-mode`로
-실행하세요.
+나눔고딕 글꼴과 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
+실행합니다. 둘 다 끄려면 `jem --safe-mode`를 사용하세요. 특정 컴파일러를
+사용하려면 `JIHOOP`에 실행 파일 경로를 지정하세요.
 
 ## 소스에서 실행하기
 
 형제 프로젝트가 빌드된 Jihoop Project 루트에서 실행합니다.
 
 ```sh
-export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out/bin:$PWD/jihoop/out:$PATH"
+export PATH="$PWD/jihoop/out:$PATH"
 (cd jem && jihoop fetch --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
-jbuild -C jem build
-jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
+jihoop -C jem build --offline
+jem/out/jem --check-config jem/examples/init.jhp
+jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
 ```
 
-[init.jhps](examples/init.jhps)에서 **Ctrl+A**와 **Ctrl+Enter**를 차례로
+[init.jhp](examples/init.jhp)에서 **Ctrl+A**와 **Ctrl+Enter**를 차례로
 누르세요. J가 민트색이 되면 **Ctrl+Tab**으로 [hello.jhp](examples/hello.jhp)에
 이동하세요. **Alt+R**을 누르면 소스 아래에 터미널이 열리고 예제가 실행됩니다.
 이 단축키는 예제 설정에 들어 있습니다. **Alt+T**로 패널을 숨길 수 있고
 **F5**로 임시 설정을 해제할 수 있습니다.
 
-Jihoop 0.19.0, Jihoop Script 0.5.0, jbuild 0.3.0, Linux x86-64 또는 AArch64, glibc
-2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 세션이 필요합니다.
-위의 fetch 명령은 [jihoop.jihoop](jihoop.jihoop)에 지정한 릴리스 태그에 해당하는
-커밋을 [jihoop.lock](jihoop.lock)에서 읽어 이웃한 Git 저장소에서 가져옵니다.
-공개된 릴리스는 첫 빌드에서 직접 받을 수도 있습니다.
-`JIHOOP_SCRIPT`로 Script 실행 파일을 지정할 수 있습니다.
-개발 빌드는 jbuild가 선택한 VM을 바이너리 옆에 연결합니다. 연결이 없으면
-`PATH`를 사용합니다. `JEM_FONT`로 고정폭 TrueType 글꼴을 지정할 수 있습니다.
+Linux x86-64 또는 AArch64에서 glibc 2.34 이상, libxkbcommon, Vulkan 1.1과
+Wayland 세션을 사용합니다. 위의 fetch 명령은 [project.jhp](project.jhp)의
+의존성을 이웃한 저장소에서 가져오며 [jihoop.lock](jihoop.lock)의 커밋을
+그대로 씁니다. 공개 저장소에서 받으려면 Jem 디렉터리에서 `jihoop fetch`를
+사용하세요. 개발 빌드는 빌드에 사용한 Jihoop을 실행 파일 옆에 연결합니다.
+`JIHOOP`이 우선하며 둘 다 없으면 `PATH`에서 찾습니다.
+`JEM_FONT`로 고정폭 TrueType 글꼴을 지정할 수 있습니다.
 gui에 나눔고딕이 포함됩니다.
 편집기와 내장 터미널은 이모지 글꼴을 공유합니다. 컬러로 표시하려면 Noto Color Emoji와
 호환되는 PangoCairo(`libpangocairo-1.0.so.0`)를 설치하세요. 흑백 대체 글꼴로는
-Noto Emoji와 Symbola를 지원합니다. `jbuild test emoji/terminal`로 전용 jway 화면에서
+Noto Emoji와 Symbola를 지원합니다. `jihoop test emoji/terminal`로 전용 jway 화면에서
 이모지 색상과 복사를 확인할 수 있습니다.
 
 ## 버퍼
 
 `jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
 이름이 하이픈으로 시작하는 파일 앞에는 `--`를 붙이세요. 파일을 지정하지
-않으면 `*scratch*`가 열립니다. 안전 모드에서는 Script가 꺼지고 기본 버퍼와
+않으면 `*scratch*`가 열립니다. 안전 모드에서는 확장이 꺼지고 기본 버퍼와
 터미널은 계속 쓸 수 있습니다. 텍스트 버퍼마다 편집 내용, 커서와 선택 영역,
 스크롤 위치, 실행 취소와 다시 실행 기록이 유지됩니다. 같은 경로를 다시 열면
 작업 중인 버퍼로 돌아갑니다.
@@ -117,7 +119,7 @@ jem/out/jem gui/examples/hello.png gui/examples/hello.jhp gui/examples/light.png
 | Space | GIF 일시정지·재생 또는 정지 이미지의 화면 맞춤·100% 전환 |
 
 하단 상태 표시줄의 버튼을 클릭해도 됩니다. 보이지 않는 애니메이션은 재생을
-멈춥니다. 편집 명령, Script의 텍스트 교체와 저장은 이미지 파일을 변경하지
+멈춥니다. 편집 명령, 확장의 텍스트 교체와 저장은 이미지 파일을 변경하지
 않습니다. [내장 터미널](https://github.com/jihoop-lang/jterm#inline-images)에서도
 이미지를 볼 수 있습니다. jterm이 PATH에 있으면 셸에서
 `jterm --imgcat hello.png`를 실행하세요.
@@ -227,12 +229,12 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
 | F12, F1, Ctrl+Space | [정의로 이동, 이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
-| Ctrl+G, Escape | 실행 중인 스크립트 중단, 입력창 닫기 또는 선택 해제 |
+| Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
 
 마우스 드래그로 선택하고 휠로 스크롤할 수 있습니다. 한글 조합 중인
 글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자, 이어진 이모지의
 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
-따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)과 Jihoop Script(`.jhps`)에만
+따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)에만
 적용합니다. 반복문의 `for`와 `in`, 증명에 쓰이는 `def`, `theorem`, `by`,
 계약을 나타내는 `requires`와 `ensures`도 강조합니다. 그 밖의 텍스트 파일은
 일반 텍스트로 엽니다.
@@ -247,69 +249,91 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 열며 새 줄에는 LF를 
 
 ## 명령 만들기
 
-![Jem에서 실행 중인 확장 예제](examples/jem.png)
+`$XDG_CONFIG_HOME/jem/init.jhp`에 신뢰하는 Jihoop 코드를 저장하고 **F5**를
+누르세요. 기본 경로는 `~/.config/jem/init.jhp`입니다. 잠깐 써 볼 코드는
+선택한 뒤 **Ctrl+Enter**를 누르세요. 선택 영역이 없으면 현재 줄을 실행합니다.
+Jem은 프로젝트 디렉터리의 설정을 자동으로 읽지 않습니다.
 
-`$XDG_CONFIG_HOME/jem/init.jhps`에 신뢰하는 코드를 저장하고 F5를 누르세요.
-기본 경로는 `~/.config/jem/init.jhps`입니다. 설정과 직접 실행한 코드는
-사용자 권한으로 동작합니다. 프로젝트 디렉터리의 설정은 자동으로 읽지 않습니다.
+Jem이 [확장 API](extensions/api.jhp)를 가져오고 명령과 단축키를 등록할
+`jem`을 제공합니다. 아래 설정을 넣어 보세요.
 
-```jhps
-command("shout", text => invoke("uppercase", text) + "!")
-command("line-number", text => insert(str(context.line)))
-command("location", text => message(context.path))
-bind("C-b", "shout")
-bind("M-t", "toggle-terminal-panel")
-bind("M-s", "save-all-buffers")
-command("build", text => terminal(["jihoop", "build", "--offline"]))
-bind("M-r", "build")
+```jihoop
+command(jem, "shout", fn c => invoke(c, "uppercase", format(c.mem, f"{c.text}!")))
+command(jem, "line-number", fn c => insert(format(c.mem, c.line)))
+command(jem, "location", fn c => message(c.path))
+bind(jem, "C-b", "shout")
+bind(jem, "M-t", "toggle-terminal-panel")
+bind(jem, "M-s", "save-all-buffers")
+command(jem, "build", fn c => terminal(c, [c.compiler, "build", "--offline"]))
+bind(jem, "M-r", "build")
 ```
 
-콜백은 선택 영역 또는 줄바꿈을 제외한 현재 줄을 받습니다. 문자열을 반환하면
-그 범위를 교체합니다. `insert(text)`는 커서에 삽입하거나 선택 영역을 교체하고,
-`message(text)`는 안내를 표시합니다. `terminal(argv)`는 새 터미널에서 프로그램을
-실행하며 공간이 있으면 아래 패널을 엽니다. 실행 파일과 인자를 NUL이 없는
-문자열로 각각 전달하세요. 실행 파일을 포함해 최대 128개이며 셸 확장은
-일어나지 않습니다. 신뢰하는 명령만 실행하세요.
+메모용 버퍼에서 `hello`를 선택하고 **Ctrl+B**를 누르면 `HELLO!`로 바뀝니다.
+**Ctrl+Z**로 되돌리세요. 임시로 실행한 설정은 **F5**로 해제합니다.
 
-`context`에서 경로 `path`, 1부터 시작하는 커서 줄 번호 `line`, 선택 여부
-`selected`, 수정 여부 `modified`와 버퍼 고유 번호 `buffer_id`를 읽을 수 있습니다.
-표시 이름이나 저장 경로를 바꿔도 번호는 유지됩니다.
-`invoke(name, text)`로 Script 명령을 조합할 수 있습니다.
-기본 명령과 Script 명령 모두 C-문자, C-S-문자, M-문자에 연결할 수 있습니다.
-문자는 영문 소문자를 사용합니다. M-x, C-p, C-g는 예약된 키입니다.
-[기본 명령](extensions/defaults.jhps)을 참고하세요.
+저장소에서 창을 열지 않고 [전체 예제](examples/init.jhp)를 확인하려면
+`out/jem --check-config examples/init.jhp`를 실행하세요. 이 명령은 파일의
+최상위 코드를 실행해 명령과 단축키 등록을 검사합니다. 평소 쓰는 설정 파일은
+읽지 않으며 등록된 명령을 호출하지 않습니다. 사용자 권한으로 실행되므로
+신뢰하는 코드만 불러오세요.
 
-다시 불러올 때마다 새 VM이 API, 기본 명령, 사용자 설정과 이번에 실행할 영역을
-읽습니다. 성공하면 이전 임시 정의와 상태를 교체하고 실패하면 기존 키맵을
-유지합니다. F5는 임시 정의를 제거합니다. J는 실행 중 금색, 준비되면 민트색,
-VM이 없으면 회색입니다. 한 번에 명령 하나를 처리합니다. 키 연결을 포함해
-128개까지 등록할 수 있고 명령 이름은 공백 없는 출력 가능 ASCII 80바이트까지입니다.
-설정 파일, 입력, 응답은 각각 64 KiB까지입니다. 3초 초과 또는 취소로 VM이
-중단되면 F5로 복구하세요.
+### 인자와 실행 환경
+
+콜백은 `*Context`를 받아 `Reply`를 돌려줍니다. 긴 명령은
+`fn my_command(c: *Context) -> Reply { ... }`처럼 함수를 따로 정의하고
+`command(jem, "my-command", my_command)`로 등록할 수 있습니다.
+
+- `c.text`에는 선택 영역 또는 마지막 줄바꿈을 뺀 현재 줄이 들어 있습니다.
+  `edit(text)`는 그 범위를 교체합니다. `insert(text)`는 커서 위치에 삽입하거나
+  선택 영역을 교체하고 `message(text)`는 안내를 표시합니다.
+- `c.path`, `c.line`, `c.selected`, `c.modified`는 명령을 요청한 시점의 경로,
+  1부터 시작하는 줄 번호, 선택 여부와 수정 여부입니다. 표시 이름이나 저장
+  경로를 바꿔도 `c.buffer_id`는 유지됩니다. `format(c.mem, ...)`으로 만든 문자열은
+  명령의 응답을 보낼 때까지 유효합니다.
+- `invoke(c, name, text)`로 다른 확장 명령에 새 입력을 넘깁니다.
+  `terminal(c, argv)`는 새 터미널을 요청하며 공간이 있으면 아래 패널을 엽니다.
+  실행 파일을 포함해 최대 128개 문자열을 각각 전달하세요. NUL은 허용하지
+  않으며 셸 확장 없이 인자를 그대로 전달합니다. `c.compiler`는 확장을 읽은
+  Jihoop 실행 파일입니다.
+
+기본 명령과 확장 명령 모두 `C-`, `C-S-`, `M-` 뒤에 영문 소문자 하나를 붙인
+단축키에 연결할 수 있습니다. `M-x`, `C-p`, `C-g`는 예약된 키입니다. 같은 키에는
+마지막에 연결한 명령을 사용합니다. [기본 명령](extensions/defaults.jhp)을 참고하세요.
+
+### 단축키 다시 읽기
+
+Jem은 기본 명령과 사용자 설정, 선택한 코드를 새 `jihoop run --offline -`
+프로세스에 전달합니다. 성공하면 이전 상태를 교체하고 실패하면 기존 단축키를
+유지합니다. J는 실행 중 금색, 준비되면 민트색, 작업 프로세스가 없으면
+회색입니다.
+
+한 번에 명령 하나를 실행합니다. 단축키를 포함해 128개까지 등록할 수 있습니다.
+명령 이름은 공백 없이 출력 가능한 ASCII 1~80바이트입니다. 설정 파일, 입력,
+응답은 각각 64 KiB까지입니다. **Ctrl+G**로 실행 중인 명령을 멈출 수 있습니다.
+취소하거나 3초를 넘겨 중단되면 **F5**로 다시 불러오세요.
 
 ## Jihoop 언어 서버
 
-Jihoop 0.19.0과 Jihoop Script 0.5.0을 사용하세요. 작업 공간
-최상위 디렉터리에서 로컬 빌드로 예제를 열 수 있습니다.
+작업 공간 루트에서 모듈을 가져오는 예제를 열어 보세요.
 
 ```sh
-export JIHOOP_SCRIPT="$PWD/jihoop-script/out/bin/jihoop-script"
-jem/out/jem --lsp jihoop-script/examples/script/native.jhps
+jem/out/jem --lsp jem/examples/square.jhp
 ```
 
-파이프라인의 `square`에 커서를 놓으세요. **F1**(`show-hover`)으로 함수 시그니처를
-보고 **F12**(`goto-definition`)로 `math.jhp`의 선언에 이동할 수 있습니다.
-**Ctrl+Tab**으로 스크립트에 돌아와 새 줄에 `pri`를 입력하고 **Ctrl+Space**
-(`complete-symbol`)를 누르세요. 이어서 글자를 입력하거나 방향키로 후보를 골라
-Enter로 확정하고 Escape로 취소할 수 있습니다. **Ctrl+Z**로 자동 완성을 되돌립니다.
+`square`에 커서를 놓으세요. **F1**(`show-hover`)으로 함수 시그니처를 보고
+**F12**(`goto-definition`)로 [math.jhp](examples/math.jhp)의 선언에 이동합니다.
+**Ctrl+Tab**으로 돌아와 새 줄에 `pri`를 입력한 뒤 **Ctrl+Space**(`complete-symbol`)를
+누르세요. 이어서 글자를 입력하거나 방향키로 후보를 골라 Enter로 확정하고
+Escape로 취소할 수 있습니다. **Ctrl+Z**로 자동 완성을 되돌립니다.
 이 명령들은 Alt+X에서도 실행할 수 있습니다.
 
-`--lsp`로 시작하거나 처음으로 언어 명령을 실행하면 실시간 진단이 켜집니다.
-Jem은 첫 오류에 밑줄을 긋고 하단에 설명을 표시합니다. [클라이언트](extensions/lsp.jhps)는
-열린 `.jhp`와 `.jhps` 버퍼를 로컬 `jihoop-script lsp` 프로세스 하나로 보냅니다.
-저장하지 않은 의존 파일의 변경도 반영됩니다. 잠시 입력을 멈추면 백그라운드에서
-검사하며, 스크립트 본문은 실행하지 않습니다. 안전 모드에서는 이 기능이 꺼집니다.
-실행에 실패하면 `JIHOOP_SCRIPT`를 확인한 뒤 F1으로 다시 시도하세요.
+`--lsp`로 시작하거나 언어 명령을 처음 실행하면 실시간 진단이 켜집니다.
+Jem은 첫 오류에 밑줄을 긋고 하단에 설명을 표시합니다.
+[클라이언트](src/lsp.jhp)는 열린 `.jhp` 버퍼를 로컬 `jihoop lsp` 프로세스
+하나로 보냅니다. 잠시 입력을 멈추면 저장하지 않은 의존 파일의 변경까지
+백그라운드에서 검사합니다. 프로그램 본문은 실행하지 않습니다.
+안전 모드에서는 이 기능이 꺼집니다. 실행에 실패하면 `JIHOOP`을 확인한 뒤
+F1으로 다시 시도하세요.
 
 최대 128개 파일, 합계 32 MiB까지 동기화합니다. 처음 검사한 뒤에는 바뀐 파일의
 내용만 보냅니다. 요청당 제한 시간은 20초입니다. 파일이 바뀌면 이전 결과를 버리고
@@ -367,42 +391,48 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 - UI 스레드가 창, 버퍼별 편집 상태와 PTY 입출력을 관리합니다.
 - 네이티브 읽기 스레드가 프레임과 JSON을 처리합니다. UI는 원자적으로 공개된
   집계를 초당 최대 10번 읽습니다. 알림마다 UI 작업을 쌓지 않습니다.
-- 별도 네이티브 스레드가 파이프로 상주 Script 프로세스와 통신합니다. 소스는
-  익명 파일을 표준 입력으로 전달합니다. 명령은 크기가 제한된 사본을 받습니다.
-  현재 버퍼, 문서 버전, 커서 또는 선택이 달라지면 늦게 도착한 편집이나 터미널
-  실행 요청을 버립니다. 구문 오류로
-  Script 컴파일러가 종료되거나 명령이 느려져도 편집과 입력을 계속할 수 있습니다.
+- 별도 스레드가 확장 프로세스와 파이프로 통신합니다. Jihoop 소스는 익명
+  파일을 표준 입력으로 전달합니다. 명령은 크기가 제한된 사본을 받습니다.
+  현재 버퍼, 문서 버전, 커서 또는 선택이 달라지면 늦게 도착한 편집이나
+  터미널 실행 요청을 버립니다. 컴파일에 실패하거나 명령이 느려져도 편집을
+  계속할 수 있습니다.
 
 ## 검증
 
-`jbuild test lsp extensions/quickfix`로 두 언어 간 이동, 오래된 응답 무시,
+[tests/main.jhp](tests/main.jhp)에 기본 테스트가, [tests/optional.jhp](tests/optional.jhp)에
+선택 테스트가 있습니다. `jihoop test --groups`로 그룹을 보고 `jihoop test --show input/config`로
+설정 검사 코드를 확인하세요. [ci.jhp](ci.jhp)의 `jihoop ci`는 기본 테스트와
+두 최적화 단계의 버퍼·작업 스레드 테스트, 언어 서버 및 두 Linux 대상의
+빌드 검사를 실행합니다. 화면 검사는 해당 그룹을 직접 선택하세요.
+
+`jihoop test lsp extensions/quickfix`로 모듈 사이의 이동, 오래된 응답 무시,
 자동 완성과 빠른 수정의 안전성을 검사하세요. jway와 Vulkan이 있다면
-`jbuild test lsp-ui/edit lsp-ui/fix lsp-ui/import`로 비공개 화면에서 밑줄,
+`jihoop test lsp_ui/edit lsp_ui/fix lsp_ui/import`로 비공개 화면에서 밑줄,
 F12, 자동 완성과 두 가지 빠른 수정 미리 보기를 확인할 수 있습니다.
 
-`jbuild test input/version compile/linux`는 창을 열지 않고 버전을 확인하고
+`jihoop test input/version compile/linux`는 창을 열지 않고 버전을 확인하고
 두 Linux 아키텍처용 실행 파일을 빌드해 CPU와 코드 영역을 검사합니다.
 
-`jbuild test git`은 임시 작업 트리, 기준점 비교, 검토 뒤 바뀐 상태와 로컬
-bare 저장소로의 푸시를 검사합니다. 선택 검사 `jbuild test git-ui`는
+`jihoop test git`은 임시 작업 트리, 기준점 비교, 검토 뒤 바뀐 상태와 로컬
+bare 저장소로의 푸시를 검사합니다. 선택 검사 `jihoop test git_ui`는
 workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, 한글 커밋
 메시지, 자동 갱신과 응답이 느린 Git 프로세스를 확인합니다.
 
-이 디렉터리에서 `jbuild test --list`로 목록을 보고 `jbuild test --show workers/large`로
-개별 검사를 확인하세요. `jbuild test editor/search extensions/live`는 편집과 설정 변경을,
-`jbuild test workers/flood workers/large`는 25,001개 알림과 진단 5만 개가 담긴
-단일 응답을 검사합니다. `jbuild test display/highlight display/edit display/scratch display/live stress/responsive`는
-형제 jway 저장소, Script와 Vulkan이 필요합니다. 비공개 Wayland 화면에서
+이 디렉터리에서 `jihoop test --list`로 목록을 보고 `jihoop test --show workers/large`로
+개별 검사를 확인하세요. `jihoop test editor/search extensions/live`는 편집과 설정 변경을,
+`jihoop test workers/flood workers/large`는 25,001개 알림과 진단 5만 개가 담긴
+단일 응답을 검사합니다. `jihoop test display/highlight display/edit display/scratch display/live stress/responsive`는
+형제 jway 및 jterm 저장소와 Vulkan이 필요합니다. 비공개 Wayland 화면에서
 확장 명령이 대기하고 알림이 들어오는 동안 저장한 바이트와 커서 위치를 확인합니다.
 
-`jbuild test buffers/images buffers/viewport`로 읽기 전용 이미지 탭과 배율을
-검사합니다. `jbuild test workspace/images workspace/inline`으로 전용 화면에서
+`jihoop test buffers/images buffers/viewport`로 읽기 전용 이미지 탭과 배율을
+검사합니다. `jihoop test workspace/images workspace/inline`으로 전용 화면에서
 투명도, GIF 재생, 이미지 아래 터미널의 출력을 확인하세요.
-`jbuild test buffers extensions/buffers extensions/terminal`은 버퍼 수명과
-Script 응답을 검사합니다. 선택 검사 `workspace`는 이웃한 jterm의 테스트
+`jihoop test buffers extensions/buffers extensions/terminal`은 버퍼 수명과
+확장 응답을 검사합니다. 선택 검사 `workspace`는 이웃한 jterm의 테스트
 도구와 비공개 jway 화면을 사용합니다. 예제는
-`jbuild test workspace/files workspace/panel workspace/example workspace/program`으로,
+`jihoop test workspace/files workspace/panel workspace/example workspace/program`으로,
 PTY 입력, 동시 출력, 종료와 셸 오류는
-`jbuild test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`로
-확인하세요. `jbuild test workspace/composition`은 편집기, 셸, 버퍼 선택 창을
+`jihoop test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`로
+확인하세요. `jihoop test workspace/composition`은 편집기, 셸, 버퍼 선택 창을
 오갈 때 한글이 한 번씩만 입력되고 조합 중이던 글자는 남지 않는지 확인합니다.

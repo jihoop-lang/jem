@@ -1,0 +1,359 @@
+// The UI owns the active keymap. A job exclusively borrows the child
+// process until join. Reload builds a candidate before retiring the old process.
+import std.arena as mem
+import std.bytes *
+import std.env
+import std.file
+import std.process
+import std.io { write_all }
+import std.thread
+import std.atomic
+import libjihoop.linux *
+import libjihoop.numbers { LINUX_NR_KILL, LINUX_NR_LSEEK }
+import "buffer.jhp" as doc
+import "../extensions/packet.jhp" { field, number }
+
+const MAX_TEXT = 65536
+const MAX_OUTPUT = MAX_TEXT + 5
+struct Child { pid: i64, input: i64, output: i64 }
+pub struct Map { keys: [128]*u8, names: [128]*u8, count: i64, storage: *mem.Arena }
+pub struct Host {
+    entries: **u8, root: *u8, runtime: *u8, config: *u8, active: Map, child: Child
+    task: thread.Thread, busy: bool, cancel: i64, deadline: i64
+    reload: bool, candidate: Map, name: *u8, input: *u8, size: i64
+    buffer_id: i64, version: i64, point: i64, mark: i64, start: i64, end: i64
+    path: *u8, line: i64, modified: bool, result: *u8, edit: bool, notice: *u8
+    argc: i64, args: [129]*u8
+}
+
+pub fn init(h: *Host, a: *mem.Arena, entries: **u8, root: *u8, config: *u8) {
+    h.entries = entries
+    h.root = root
+    h.config = config
+    h.path = mem.alloc(a, 4096)
+    h.input = mem.alloc(a, MAX_TEXT + 1)
+    h.result = mem.alloc(a, MAX_TEXT + 1)
+    h.name = mem.alloc(a, 81)
+}
+
+pub fn lookup(m: *Map, key: *u8) -> *u8 {
+    var i = 0
+    while i < m.count {
+        if m.keys[i] != null && equal(m.keys[i], key) { return m.names[i] }
+        i += 1
+    }
+    null
+}
+
+pub fn has(m: *Map, name: *u8) -> bool {
+    var i = 0
+    while i < m.count {
+        if m.keys[i] == null && equal(m.names[i], name) { return true }
+        i += 1
+    }
+    false
+}
+
+fn stop(c: *Child) {
+    if c.pid <= 0 { return }
+    syscall(LINUX_NR_KILL, c.pid, 9)
+    os_close(c.input)
+    os_close(c.output)
+    var status = 0
+    while os_wait(c.pid, &status) == -4 {}
+    c.pid = 0
+}
+
+// Feed source through stdin instead of exposing user code in argv. The
+// three inherited descriptors are duplicated in order before exec.
+fn launch(c: *Child, h: *Host, source: *mem.Buffer, compiler: *u8) -> bool {
+    let fd = os_memfd("jem-extensions")
+    if fd < 0 { return false }
+    let ok = fd >= 3 && write_all(fd, source.data, source.len) &&
+        syscall(LINUX_NR_LSEEK, fd, 0, 0) == 0 && spawn(c, h, fd, compiler)
+    os_close(fd)
+    ok
+}
+
+fn spawn(c: *Child, h: *Host, fd: i64, compiler: *u8) -> bool {
+    var req = zeroed(Pipe)
+    var res = zeroed(Pipe)
+    if os_pipe(&req) != 0 { return false }
+    if os_pipe(&res) != 0 { os_close_pipe(&req); return false }
+    var args = [compiler, "run", "--offline", "-", null]
+    let pid = os_fork()
+    if pid == 0 {
+        if os_dup(fd, 0) == 0 && os_dup(req.read_fd, 3) == 3 && os_dup(res.write_fd, 4) == 4 {
+            os_execve(compiler, &args[0], h.entries)
+        }
+        os_exit(127)
+    }
+    if pid < 0 { os_close_pipe(&req); os_close_pipe(&res); return false }
+    os_close(req.read_fd)
+    os_close(res.write_fd)
+    c.pid = pid
+    c.input = req.write_fd
+    c.output = res.read_fd
+    os_nonblocking(c.input, true) == 0 && os_nonblocking(c.output, true) == 0
+}
+
+fn running(h: *Host) -> bool {
+    atomic.load_acquire(&h.cancel) == 0 && os_millis() < h.deadline
+}
+
+fn send(h: *Host, b: *mem.Buffer) -> bool {
+    var i = 0
+    while i < b.len && running(h) {
+        let n = os_write_pipe(h.child.input, b.data + i, b.len - i)
+        if n > 0 { i += n }
+        else if n == -11 { os_wait_fd(h.child.input, POLLOUT, 20); }
+        else if n != -4 { return false }
+    }
+    i == b.len
+}
+
+fn registration(m: *Map, line: *u8) -> bool {
+    if m.count >= 128 { return false }
+    var key: *u8 = null
+    var name = line
+    if has_prefix(line, "@key ") {
+        key = line + 5
+        name = key
+        while *name != 0 && *name != 32 { name += 1 }
+        if *name == 0 || name == key { return false }
+        *name = 0
+        name += 1
+    } else if has_prefix(line, "@command ") { name += 9 }
+    else { return false }
+    if length(name) == 0 || length(name) > 80 { return false }
+    var i = 0
+    while name[i] != 0 {
+        if name[i] <= 32 || name[i] >= 127 { return false }
+        i += 1
+    }
+    if key != null { m.keys[m.count] = mem.substring(m.storage, key, length(key)) }
+    m.names[m.count] = mem.substring(m.storage, name, length(name))
+    m.count += 1
+    true
+}
+
+// The reply holds a bounded sequence of NUL-terminated UTF-8 arguments.
+// Preserve empty arguments, spaces and shell metacharacters verbatim.
+fn program(h: *Host, data: *u8, n: i64) -> bool {
+    if n < 2 || data[0] == 0 || data[n - 1] != 0 { return false }
+    copy_bytes(h.result, data, n)
+    var i = 0
+    var count = 0
+    while i < n {
+        if count == 128 { return false }
+        let arg = h.result + i
+        let size = length(arg)
+        if !doc.valid(arg, size) { return false }
+        h.args[count] = arg
+        count += 1
+        i += size + 1
+    }
+    h.args[count] = null
+    h.argc = count
+    true
+}
+
+fn response(h: *Host, data: *u8, count: i64) -> bool {
+    let n = count - 5
+    if data[0] == 'X' { h.notice = "Extension command failed"; return true }
+    if data[0] == 'T' { return program(h, data + 5, n) }
+    if data[0] != 'E' && data[0] != 'I' && data[0] != 'M' { return false }
+    h.edit = data[0] != 'M'
+    if data[0] == 'I' && h.point == h.mark { h.start = h.point; h.end = h.point }
+    if !doc.valid(data + 5, n) { return false }
+    copy_bytes(h.result, data + 5, n)
+    h.result[n] = 0
+    true
+}
+
+fn receive(h: *Host, c: *Child, a: *mem.Arena) -> bool {
+    let data = mem.alloc(a, MAX_OUTPUT)
+    var pos = 0
+    var begin = 0
+    while pos < MAX_OUTPUT && running(h) {
+        let n = os_read(c.output, data + pos, MAX_OUTPUT - pos)
+        if n == -11 { os_wait_fd(c.output, POLLIN, 20); continue }
+        if n == -4 { continue }
+        if n <= 0 { return false }
+        let end = pos + n
+        if !h.reload {
+            pos = end
+            if pos < 5 { continue }
+            let size = number(data + 1)
+            if size > MAX_TEXT || pos > size + 5 { return false }
+            if pos == size + 5 { return response(h, data, pos) }
+            continue
+        }
+        while pos < end {
+            if data[pos] == 0 { return false }
+            if data[pos] == 10 {
+                data[pos] = 0
+                let line = data + begin
+                if equal(line, "@ready") { return true }
+                if !registration(&h.candidate, line) { return false }
+                begin = pos + 1
+            }
+            pos += 1
+        }
+    }
+    false
+}
+
+fn include_config(b: *mem.Buffer, h: *Host) -> bool {
+    let src = file.read(b.arena, h.config, MAX_TEXT)
+    if src == null || !doc.valid(src.data, src.len) { return false }
+    // Ctrl+A, Ctrl+Enter on the saved init file must not declare its
+    // functions twice. The selected bytes are appended by configure.
+    if src.len == h.size && equal_bytes(src.data, h.input, h.size) { return true }
+    mem.append(b, src.data, src.len)
+    mem.push(b, 10)
+    true
+}
+
+// Escape arbitrary path bytes in the generated Jihoop entry.
+fn literal(b: *mem.Buffer, value: *u8) {
+    mem.push(b, 34)
+    let digits = "0123456789abcdef"
+    for ch in str(value) {
+        if ch < 32 || ch >= 127 || ch == '"' || ch == 92 {
+            mem.append_string(b, "\\x")
+            mem.push(b, digits[ch as i64 >> 4] as i64)
+            mem.push(b, digits[ch as i64 & 15] as i64)
+        } else { mem.push(b, ch as i64) }
+    }
+    mem.push(b, 34)
+}
+
+fn configure(h: *Host, b: *mem.Buffer) -> bool {
+    let a = b.arena
+    var runtime = env.nonempty(h.entries, "JIHOOP")
+    if runtime == null { runtime = h.runtime }
+    if runtime == null { runtime = "jihoop" }
+    let compiler = process.resolve(a, null, env.get(h.entries, "PATH"), runtime)
+    if compiler == null { return false }
+    // A standalone snippet avoids consulting a project in the current
+    // directory. The API is imported from Jem's own installation.
+    mem.append_string(b, "import ")
+    literal(b, mem.join(a, h.root, "/defaults.jhp"))
+    mem.append_string(b, " *\nlet jem = defaults(")
+    literal(b, compiler)
+    mem.append_string(b, ")\n")
+    if h.config != null && os_file_info(h.config, true).status != -2 && !include_config(b, h) { return false }
+    mem.append(b, h.input, h.size)
+    mem.append_string(b, "\nlisten(jem)\n")
+    var c = zeroed(Child)
+    h.candidate.storage = mem.arena()
+    if !launch(&c, h, b, compiler) || !receive(h, &c, a) {
+        stop(&c)
+        mem.release(h.candidate.storage)
+        h.candidate = zeroed(Map)
+        return false
+    }
+    stop(&h.child)
+    h.child = c
+    true
+}
+
+fn worker(h: *Host) {
+    let a = mem.arena()
+    let b = mem.buffer(a)
+    if h.reload {
+        if !configure(h, b) { h.notice = "Could not load extensions. Check stderr and JIHOOP." }
+    } else {
+        mem.push(b, length(h.name))
+        mem.push(b, if h.mark == h.point { 0 } else { 1 })
+        field(b, h.line)
+        field(b, length(h.path))
+        field(b, h.size)
+        field(b, h.buffer_id)
+        field(b, h.buffer_id >> 32)
+        mem.push(b, if h.modified { 1 } else { 0 })
+        mem.append_string(b, h.name)
+        mem.append_string(b, h.path)
+        mem.append(b, h.input, h.size)
+        if !send(h, b) || !receive(h, &h.child, a) {
+            stop(&h.child)
+            h.notice = "Extension stopped. Use reload-config."
+        }
+    }
+    mem.release(a)
+}
+
+pub fn submit(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region: bool) -> bool {
+    if h.busy || length(name) > 80 || (!reload && h.child.pid == 0) { return false }
+    let n = length(path)
+    if n >= 4096 || !doc.valid(path, n) { return false }
+    copy_bytes(h.path, path, n + 1)
+    h.line = d.row + 1
+    h.start = doc.first(d)
+    h.end = doc.last(d)
+    if reload && !region { h.end = h.start }
+    else if h.start == h.end {
+        h.start = doc.start(d, d.point)
+        h.end = doc.finish(d, d.point)
+    }
+    h.size = h.end - h.start
+    if h.size > MAX_TEXT { return false }
+    doc.copy(d, h.start, h.end, h.input)
+    copy_bytes(h.name, name, length(name) + 1)
+    h.point = d.point
+    h.mark = d.mark
+    h.version = d.version
+    h.buffer_id = d.id
+    h.modified = d.state != d.saved
+    h.reload = reload
+    h.cancel = 0
+    h.edit = false
+    h.argc = 0
+    h.notice = null
+    h.deadline = os_millis() + 3000
+    h.busy = thread.spawn(Host, &h.task, h, worker) > 0
+    h.busy
+}
+
+pub fn poll(h: *Host, d: *doc.Doc) -> *u8 {
+    if !h.busy || !thread.finished(&h.task) { return null }
+    thread.join(&h.task)
+    h.busy = false
+    if h.notice != null {
+        if h.child.pid == 0 && h.active.storage != null {
+            mem.release(h.active.storage)
+            h.active = zeroed(Map)
+        }
+        if h.cancel != 0 { return "Extension cancelled. F5 to reload." }
+        return h.notice
+    }
+    if h.reload {
+        if h.active.storage != null { mem.release(h.active.storage) }
+        h.active = h.candidate
+        h.candidate = zeroed(Map)
+        return "Extensions ready"
+    }
+    if !h.edit && h.argc == 0 { return h.result }
+    if d.id != h.buffer_id || d.version != h.version || d.point != h.point || d.mark != h.mark || h.cancel != 0 {
+        if h.argc != 0 { h.argc = 0; return "Skipped outdated terminal request" }
+        return "Skipped outdated edit"
+    }
+    if h.argc > 0 { return "Terminal requested" }
+    if !doc.replace(d, h.start, h.end, h.result, length(h.result)) { return "Edit exceeds buffer limit" }
+    "Applied command"
+}
+
+pub fn cancel(h: *Host) {
+    if h.busy { atomic.store_release(&h.cancel, 1) }
+}
+
+pub fn close(h: *Host) {
+    if h.busy {
+        atomic.store_release(&h.cancel, 1)
+        thread.join(&h.task)
+    }
+    stop(&h.child)
+    if h.active.storage != null { mem.release(h.active.storage) }
+    if h.candidate.storage != null { mem.release(h.candidate.storage) }
+}

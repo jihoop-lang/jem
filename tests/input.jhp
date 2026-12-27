@@ -1,0 +1,59 @@
+import std.task { Context, run, unset_env, set_env, cd, write, output }
+import "../testing/binary.jhp" as app
+import std.testing { expect, expect_equal }
+import std.text { contains }
+
+fn headless(ctx: *Context) -> str {
+    let binary = app.binary(ctx)
+    unset_env(ctx, "WAYLAND_DISPLAY")
+    unset_env(ctx, "WAYLAND_SOCKET")
+    cd(ctx, ctx.tmp)
+    binary
+}
+
+// Print the editor version without a display or an available compiler.
+pub fn test_version(ctx: *Context) {
+    let binary = headless(ctx)
+    set_env(ctx, "JIHOOP", format(ctx.mem, f"{ctx.tmp}/missing"))
+    let version = output(ctx, [binary, "--version"])
+    expect_equal(version.code, 0)
+    expect_equal(version.stdout, "jem 0.3.0\n")
+    expect_equal(version.stderr, "")
+}
+
+// Load an example without PATH and reject malformed, missing and reserved settings.
+pub fn test_config(ctx: *Context) {
+    let binary = headless(ctx)
+    let example = format(ctx.mem, f"{ctx.root}/examples/init.jhp")
+    unset_env(ctx, "JIHOOP")
+    set_env(ctx, "PATH", "")
+    write(ctx, "project.jhp", "broken project")
+    write(ctx, "bad.jhp", "let =")
+    write(ctx, "key.jhp", `bind(jem, "M-x", "uppercase")`)
+    let loaded = output(ctx, [binary, "--check-config", example])
+    expect_equal(loaded.code, 0)
+    expect_equal(loaded.stdout, "Extensions ready\n")
+    expect_equal(loaded.stderr, "")
+    for name in ["bad.jhp", "key.jhp", "missing.jhp"] {
+        let bad = output(ctx, [binary, "--check-config", name])
+        expect_equal(bad.code, 1)
+        expect_equal(bad.stdout, "")
+        expect(bad.stderr.len > 0)
+    }
+}
+
+// Reject broken, oversized and symbolic images after opening a valid GIF.
+pub fn test_invalid(ctx: *Context) {
+    let binary = headless(ctx)
+    let image = format(ctx.mem, f"{ctx.root}/tests/data/rgba.png")
+    let gif = format(ctx.mem, f"{ctx.root}/tests/data/first.gif")
+    run(ctx, ["cp", image, "broken.png"])
+    run(ctx, ["truncate", "-s", "25", "broken.png"])
+    run(ctx, ["truncate", "-s", "67108865", "large.png"])
+    run(ctx, ["ln", "-s", image, "link.png"])
+    for name in ["broken.png", "large.png", "link.png"] {
+        let opened = output(ctx, [binary, "--safe-mode", gif, name])
+        expect_equal(opened.code, 1)
+        expect(contains(opened.stderr, format(ctx.mem, f"cannot open {name}")))
+    }
+}

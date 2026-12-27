@@ -1,0 +1,107 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { wait_file }
+import "../testing/window.jhp" { desktop, ready, screenshot, finish }
+import std.task { Context, getenv, read, write }
+import std.testing { expect_equal }
+import std.text { replace }
+
+fn pixel(img: str, x: i64, y: i64) -> str {
+    let start = 4 * (980 * y + x)
+    img[start..start + 4]
+}
+
+fn preview(img: str, adding: bool) -> bool {
+    let row: str = if adding { "\x35\x24\x1a\xff" } else { "\x30\x25\x34\xff" }
+    pixel(img, 6, 570) == row && pixel(img, 6, 600) == "\x32\x35\x19\xff"
+}
+
+fn quickfix(ctx: *Context, adding: bool) {
+    let d = desktop(ctx, 980, 660)
+    let file = if adding { "scores.jhp" } else { "first fix.jhp" }
+    let source: str = if adding { "println(sum([14, 28]))\n" }
+    else { "let answer = 42\nif answer = 42 {\n    println(\"Correct!\")\n}\n" }
+    let corrected = if adding { "import std.slice { sum }\nprintln(sum([14, 28]))\n" }
+    else { replace(ctx.mem, source, "if answer =", "if answer ==") }
+    let x = if adding { 164 } else { 184 }
+    let y = if adding { 81 } else { 106 }
+    write(ctx, file, source)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let red: str = "\x89\x89\xff\xff"
+    way.wait_pixels(w, fn img => pixel(img, x, y) == red)
+    way.key(w, "Ctrl+.")
+    way.wait_pixels(w, fn img => preview(img, adding))
+    screenshot(d, if adding { "lsp-import" } else { "lsp-fix" })
+    way.key(w, "Escape")
+    way.wait_pixels(w, fn img => !preview(img, adding) && pixel(img, x, y) == red)
+    way.key(w, "Alt+x")
+    way.type_text(w, "quick-fix")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => preview(img, adding))
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => !preview(img, adding) && pixel(img, x, y) != red)
+    expect_equal(read(ctx, file), source)
+    way.key(w, "Ctrl+s")
+    wait_file(file, corrected)
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    wait_file(file, source)
+    way.request_close(w)
+    finish(w)
+}
+
+// Preview with Ctrl+., cancel and accept from the command palette without saving.
+pub fn test_fix(ctx: *Context) { quickfix(ctx, false) }
+
+// Review the added standard import, cancel, apply and undo on a private display.
+pub fn test_import(ctx: *Context) { quickfix(ctx, true) }
+
+// Clear an unsaved diagnostic, follow F12 across modules and undo a completion.
+pub fn test_edit(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let file = "한 글 #%.jhp"
+    let source: str = "import \"math.jhp\" { square }\nprintln(squarx(4))"
+    let native: str = "pub fn square(n: i64) -> i64 { n * n }\n"
+    write(ctx, file, source)
+    write(ctx, "math.jhp", native)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    // Only squarx on line 2 should be underlined.
+    let red: str = "\x89\x89\xff\xff"
+    way.wait_pixels(w, fn img => pixel(img, 166, 106) == red && pixel(img, 154, 106) != red)
+    screenshot(d, "lsp-error")
+    way.key(w, "Ctrl+End")
+    for i in 0..5 { way.key(w, "Left") }
+    way.key(w, "Delete")
+    way.key(w, "e")
+    way.wait_pixels(w, fn img => pixel(img, 166, 106) != red)
+    expect_equal(read(ctx, file), source)
+    // Linux KEY_F12. A fresh native tab opens at column seven.
+    way.raw_key(w, 88, true)
+    way.raw_key(w, 88, false)
+    way.wait_pixels(w, fn img => pixel(img, 150, 70) == "\xc0\xe1\x73\xff")
+    way.key(w, "Shift+End")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), native[7..native.len - 1])
+    way.key(w, "Ctrl+Tab")
+    way.key(w, "Ctrl+End")
+    way.key(w, "Return")
+    way.type_text(w, "pri")
+    way.key(w, "Ctrl+Space")
+    way.wait_pixels(w, fn img => pixel(img, 35, 595) == "\x78\x4f\x34\xff")
+    screenshot(d, "lsp-complete")
+    way.type_text(w, "ntl")
+    way.key(w, "Return")
+    way.key(w, "Ctrl+s")
+    let corrected = replace(ctx.mem, source, "squarx", "square")
+    wait_file(file, format(ctx.mem, f"{corrected}\nprintln"))
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+s")
+    wait_file(file, format(ctx.mem, f"{corrected}\npri"))
+    expect_equal(read(ctx, "math.jhp"), native)
+    way.request_close(w)
+    finish(w)
+}
