@@ -1,5 +1,5 @@
 import "@jway/automation.jhps" as way
-import "window.jhps" { ready }
+import "window.jhps" { ready, saved }
 
 fn pixel(img, x, y) {
     let start = 4 * (980*y + x)
@@ -44,13 +44,11 @@ way.session(fn(d) {
     way.type_text(w, "ntl")
     way.key(w, "Return")
     way.key(w, "Ctrl+s")
-    way.sync(w)
     let corrected = source.replace("squarx", "square")
-    assert(read_text(file) == corrected + "\nprintln", read_text(file))
+    saved(file, corrected + "\nprintln")
     way.key(w, "Ctrl+z")
     way.key(w, "Ctrl+s")
-    way.sync(w)
-    assert(read_text(file) == corrected + "\npri")
+    saved(file, corrected + "\npri")
     assert(read_text("math.jhp") == native)
     way.request_close(w)
     assert(way.wait(app) == 0)

@@ -7,6 +7,11 @@ pub fn ready(w) {
     way.wait_pixels(w, img => img[offset:offset+4] == b"\xc0\xe1\x73\xff")
 }
 
+// A display round trip can finish before Jem handles Ctrl+S.
+pub fn saved(path, text) {
+    wait_for("edits saved to {path}", fn() { read_text(path) == text })
+}
+
 pub fn reaped(path) {
     let pid = read_text(path).trim()
     wait_for("shell {pid} to be reaped", fn() { !exists("/proc/{pid}") })
