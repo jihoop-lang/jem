@@ -364,6 +364,27 @@ fn visible_token(s: *u8, n: i64) -> bool {
     n > 0
 }
 
+fn identifier(c: u8) -> bool {
+    let low = ascii_lower(c)
+    (low >= 'a' && low <= 'z') || ascii_digit(c) || c == '_' || c >= 128
+}
+
+// Only two checked replacements contain spaces. Match them against the
+// live token. Slice annotations keep the original parameter verbatim.
+fn visible_replacement(before: *u8, size: i64, after: *u8, n: i64) -> bool {
+    if !visible_token(before, size) { return false }
+    if visible_token(after, n) { return n != size || !equal_bytes(before, after, n) }
+    if size == 1 && before[0] == '?' { return equal(after, "{ exact? }") }
+    let marker = ": []"
+    let start = size + length(marker)
+    if n <= start || !equal_bytes(before, after, size) || !has_prefix(after + size, marker) ||
+        ascii_digit(before[0]) || ascii_digit(after[start]) { return false }
+    for i in 0..size { if !identifier(before[i]) { return false } }
+    // The compiler infers a primitive element type with an ASCII name.
+    for i in start..n { if after[i] >= 128 || !identifier(after[i]) { return false } }
+    true
+}
+
 // Derive the preview from the current buffer instead of trusting a title
 // from the server. Recheck the snapshot again when Enter is pressed.
 pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
@@ -386,16 +407,10 @@ pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
     let pos = row + fix.start
     if boundary(d, row, pos) != pos || boundary(d, pos, row + fix.end) != row + fix.end { return null }
     let before = doc.at(d, pos)
-    if !visible_token(before, size) || !visible_token(fix.after, n) ||
-        (n == size && equal_bytes(before, fix.after, n)) { return null }
+    if !visible_replacement(before, size, fix.after, n) { return null }
     fix.before = mem.substring(r.storage, before, size)
     fix.offset = pos
     fix
-}
-
-fn identifier(c: u8) -> bool {
-    let low = ascii_lower(c)
-    (low >= 'a' && low <= 'z') || ascii_digit(c) || c == '_' || c >= 128
 }
 
 pub fn prefix(d: *doc.Doc) -> i64 {

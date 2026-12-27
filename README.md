@@ -366,6 +366,17 @@ Read **Why**, **Before** and **After**, then press **Enter** to apply or
 The preview shows the line that will change. For an assignment to an
 immutable variable, that may be the earlier `let` declaration.
 
+To try a slice annotation, put these two lines in a new `tail.jhp`.
+
+```jihoop
+fn tail(xs) = xs[1..]
+println(tail([1, 2]))
+```
+
+**Ctrl+.** offers `xs: []i64` so the function borrows the caller's array.
+Jihoop checks that every call still works before offering the change.
+In a proof, a matching lemma can also turn `by ?` into `by { exact? }`.
+
 To try a missing import, put `println(sum([14, 28]))` in a new `scores.jhp`
 file. Press **Ctrl+.** and review **Add**. **Enter** inserts
 `import std.slice { sum }` above the program. Save with **Ctrl+S**, then

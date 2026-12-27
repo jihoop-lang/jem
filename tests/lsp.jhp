@@ -318,6 +318,56 @@ fn fix_proof(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn expansion(e: *ed.Editor, code: *u8, corrected: *u8, before: *u8, after: *u8, rejected: []*u8) -> i64 {
+    let w = &e.buffers
+    let d = &w.active.d
+    doc.insert(d, code, length(code))
+    doc.move(d, 1, true)
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != ed.FIX || !matches(d, code) { return 1 }
+    let change = lsp.preview(&e.language, w)
+    if change == null || !equal(change.before, before) || !equal(change.after, after) { return 2 }
+    // The user sees a preview only for the specific token under review.
+    let original = *change
+    for candidate in rejected {
+        change.before = null
+        change.text = candidate
+        change.after = candidate
+        if lsp.preview(&e.language, w) != null { return 3 }
+    }
+    *change = original
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || !matches(d, corrected) || !settle(e) || e.language.last.error[0] != 0 { return 4 }
+    ed.key(e, 'z', ui.CTRL)
+    if !matches(d, code) || d.point != 1 || d.mark != d.size || os_file_info(w.active.file.path, false).status != -2 {
+        return 5
+    }
+    0
+}
+
+fn fix_slice(e: *ed.Editor, root: *u8) -> i64 {
+    let code = "fn tail(목록) = 목록[1..]\nprintln(tail([1, 2]))"
+    let corrected = "fn tail(목록: []i64) = 목록[1..]\nprintln(tail([1, 2]))"
+    let rejected: [7]*u8 = ["xs: []i64", "목록: []", "목록: []3", "목록: []i64 ", "목록: []i64;", "목록: []i64\t", "{ exact? }"]
+    let status = expansion(e, code, corrected, "목록", "목록: []i64", rejected[..])
+    if status != 0 { return status }
+    let d = &e.buffers.active.d
+    let mixed = mem.join(e.buffers.arena, code, "\nprintln(tail([\"a\", \"b\"]))")
+    doc.replace(d, 0, d.size, mixed, length(mixed))
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != 0 || !matches(d, mixed) || e.notice == null ||
+        !equal(e.notice, "No quick fix for the first error") { return 6 }
+    0
+}
+
+fn fix_tactic(e: *ed.Editor, root: *u8) -> i64 {
+    let lemma = "theorem previous(b: Bool) -> Path(!(!b), b) by decide\n"
+    let code = mem.join(e.buffers.arena, lemma, "theorem again(b: Bool) -> Path(!(!b), b) by ?")
+    let corrected = mem.join(e.buffers.arena, lemma, "theorem again(b: Bool) -> Path(!(!b), b) by { exact? }")
+    let rejected: [4]*u8 = ["{ exact? } ", "{ exact?; }", "{ other }", "?: []i64"]
+    expansion(e, code, corrected, "?", "{ exact? }", rejected[..])
+}
+
 fn stale(e: *ed.Editor, root: *u8) -> i64 {
     let d = &e.buffers.active.d
     let source = "let name = 3\nprintln(name)"
@@ -403,6 +453,12 @@ pub fn test_fix_length(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_
 
 // Apply and undo a name correction in a checked cubical theorem.
 pub fn test_fix_proof(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_proof) }
+
+// Preview and undo a slice parameter annotation, but reject incompatible callers.
+pub fn test_fix_slice(ctx: *Context) -> i64 { exercise(ctx, "/tail.jhp", fix_slice) }
+
+// Apply a checked tactic block to a standalone question mark.
+pub fn test_fix_tactic(ctx: *Context) -> i64 { exercise(ctx, "/again.jhp", fix_tactic) }
 
 // Ignore stale requests after movement, typing, Escape and switching away and back.
 pub fn test_stale(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", stale) }
