@@ -15,7 +15,7 @@ failed and review the compiler's suggestion before changing it.
 
 ## Install with Jihoop
 
-Put Git and [Jihoop 0.20.0 or later](https://jihoop-lang.github.io/jihoop/#install)
+Put Git and [Jihoop 0.20.1 or later](https://jihoop-lang.github.io/jihoop/#install)
 on `PATH` to install or build Jem 0.4.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
@@ -245,7 +245,7 @@ batch after 32,768 changes or 16 MiB of change data.
 
 Jem 0.4.0 uses typed Jihoop callbacks for extensions. When upgrading,
 port your commands to `fn(*Context) -> Reply` and register them with
-`command(jem, name, callback)`. Use Jihoop 0.20.0 or later to run them.
+`command(jem, name, callback)`. Use Jihoop 0.20.1 or later to run them.
 
 Save trusted Jihoop code in `$XDG_CONFIG_HOME/jem/init.jhp` (default
 `~/.config/jem/init.jhp`) and press **F5**. To try a temporary change,

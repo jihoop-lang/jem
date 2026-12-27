@@ -16,7 +16,7 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 ## Jihoop으로 설치하기
 
 Jem 0.4.0을 설치하거나 빌드하려면 Git과
-[Jihoop 0.20.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
+[Jihoop 0.20.1 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
 로컬에서 작업한 버전을 설치하려면 Jem 저장소에서 다음 명령을 실행합니다.
@@ -251,7 +251,7 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 열며 새 줄에는 LF를 
 
 Jem 0.4.0은 확장 명령의 타입을 Jihoop으로 검사합니다. 기존 명령을 옮길 때는
 `fn(*Context) -> Reply` 타입의 함수로 작성한 뒤 `command(jem, name, callback)`으로
-등록하세요. 확장 실행에는 Jihoop 0.20.0 이상을 사용하세요.
+등록하세요. 확장 실행에는 Jihoop 0.20.1 이상을 사용하세요.
 
 `$XDG_CONFIG_HOME/jem/init.jhp`에 신뢰하는 Jihoop 코드를 저장하고 **F5**를
 누르세요. 기본 경로는 `~/.config/jem/init.jhp`입니다. 잠깐 써 볼 코드는
