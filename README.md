@@ -221,6 +221,7 @@ and keeps processing output in the background.
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | F12, F1, Ctrl+Space | [Go to definition, inspect a name, complete a symbol](#jihoop-language-server) |
+| Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
 
@@ -334,6 +335,12 @@ Put the cursor on `square`. Press **F1** (`show-hover`) to read its signature
 or **F12** (`goto-definition`) to visit its declaration in
 [math.jhp](examples/math.jhp). **Ctrl+Tab** cycles back to the caller.
 
+Place the cursor just before the `4` in `square(4)`. **Ctrl+Shift+Space**
+(`show-signature`) highlights `x: i64` in the footer next to the signature.
+You can also ask from an unfinished call. If a generic call has several
+inferred signatures, press the shortcut again to cycle through them.
+Press Escape or move the cursor to dismiss the hint.
+
 On the `x` in `Point { x }`, **F12** offers both the local variable and the
 field declaration. The **Go to** list shows each file, line and UTF-8 byte
 column, starting at 1. Filter by filename or use ↑ and ↓, then press Enter.
@@ -433,10 +440,9 @@ buffer and worker tests at both optimization levels, language server tests
 and checks for both Linux targets with `jihoop ci`. Select display groups separately.
 
 Run `jihoop test lsp extensions/quickfix` for cross-module navigation,
-stale replies, completion and safe quick fixes. With jway and Vulkan,
-`jihoop test lsp_ui/edit lsp_ui/definitions lsp_ui/fix lsp_ui/import` checks
-the underline, F12 and its picker, completion and both quick fix previews
-in a private display.
+stale replies, parameter hints, completion and safe quick fixes. With jway
+and Vulkan, `jihoop test lsp_ui` checks the underline, F12 and its picker,
+parameter hints, completion and both quick fix previews in a private display.
 
 `jihoop test input/version compile/linux` checks the version without opening
 a window and verifies the CPU and code segment for both Linux builds.

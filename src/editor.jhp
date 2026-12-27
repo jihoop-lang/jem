@@ -352,11 +352,13 @@ pub fn run(e: *Editor, name: *u8) {
     if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
     let fix = equal(name, "quick-fix")
-    if fix || equal(name, "goto-definition") || equal(name, "show-hover") || equal(name, "complete-symbol") {
+    let signature = equal(name, "show-signature")
+    if fix || signature || equal(name, "goto-definition") || equal(name, "show-hover") || equal(name, "complete-symbol") {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
         if fix && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
         if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
-        let action = if fix { lsp.FIX } else if equal(name, "goto-definition") { lsp.DEFINITION }
+        let action = if fix { lsp.FIX } else if signature { lsp.SIGNATURE }
+            else if equal(name, "goto-definition") { lsp.DEFINITION }
             else if equal(name, "show-hover") { lsp.HOVER } else { lsp.COMPLETE }
         if action == lsp.COMPLETE && d.point != d.mark { e.notice = "Clear the selection first"; return }
         lsp.request(&e.language, w, action)
@@ -793,6 +795,8 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
                     copy_bytes(&e.hover[0], r.hover, length(r.hover) + 1)
                     e.notice = &e.hover[0]
                 }
+            } else if action == lsp.SIGNATURE {
+                if r.offered == 0 { e.notice = "No call at cursor" }
             } else if action == lsp.FIX && e.pending.len == 0 {
                 if r.error[0] == 0 { e.notice = "No errors in this file" }
                 else if lsp.preview(c, &e.buffers) == null { e.notice = "No quick fix for the first error" }

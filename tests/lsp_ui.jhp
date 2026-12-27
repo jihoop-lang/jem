@@ -63,6 +63,35 @@ pub fn test_fix(ctx: *Context) { quickfix(ctx, false) }
 // Review the added standard import, cancel, apply and undo on a private display.
 pub fn test_import(ctx: *Context) { quickfix(ctx, true) }
 
+// Ask about a missing argument by shortcut or command and dismiss the hint.
+pub fn test_signature(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let file = "add.jhp"
+    let source: str = "fn add(a: i64, 값: i64) -> i64 { a + 값 }\r\n\r\nadd(20, "
+    write(ctx, file, source)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+End")
+    way.key(w, "Ctrl+Shift+Space")
+    let badge: str = "\x32\x35\x19\xff"
+    way.wait_pixels(w, fn img => pixel(img, 110, 631) == badge)
+    screenshot(d, "lsp-signature")
+    way.key(w, "Escape")
+    way.wait_pixels(w, fn img => pixel(img, 110, 631) != badge)
+    way.key(w, "Alt+x")
+    way.type_text(w, "show-signature")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => pixel(img, 110, 631) == badge)
+    way.key(w, "Left")
+    way.wait_pixels(w, fn img => pixel(img, 110, 631) != badge)
+    way.key(w, "Ctrl+s")
+    way.sync(w)
+    expect_equal(read(ctx, file), source)
+    way.request_close(w)
+    finish(w)
+}
+
 // Clear an unsaved diagnostic, follow F12 across modules and undo a completion.
 pub fn test_edit(ctx: *Context) {
     let d = desktop(ctx, 980, 660)

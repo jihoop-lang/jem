@@ -91,6 +91,54 @@ fn complete(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn signature(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "fn add(a: i64, b: i64) -> i64 { a + b }\r\nlet 값 = 20\r\n값 |> add(2)"
+    doc.insert(d, code, length(code))
+    doc.move(d, d.size - 2, false)
+    let point = d.point
+    ed.key(e, 32, ui.CTRL | ui.SHIFT)
+    if !settle(e) || e.language.last == null || e.language.last.offered != 1 { return 1 }
+    let first = lsp.signature(&e.language, &e.buffers)
+    if first == null || !equal(first.label, "fn add(a: i64, b: i64) -> i64") ||
+        !equal(first.detail, "2/2  b: i64") { return 2 }
+    if e.prompt != 0 || d.point != point || !matches(d, code) { return 3 }
+    ed.key(e, 27, 0)
+    if lsp.signature(&e.language, &e.buffers) != null { return 4 }
+    // Nothing follows the comma yet, and the document has a syntax error.
+    let partial = "fn add(a: i64, b: i64) -> i64 { a + b }\r\nadd(20, "
+    doc.replace(d, 0, d.size, partial, length(partial))
+    ed.run(e, "show-signature")
+    if !settle(e) || e.language.last.error[0] == 0 { return 5 }
+    let help = lsp.signature(&e.language, &e.buffers)
+    if help == null || !equal(help.detail, "2/2  b: i64") || !matches(d, partial) { return 6 }
+    ed.key(e, ui.LEFT, 0)
+    if !settle(e) || lsp.signature(&e.language, &e.buffers) != null { return 7 }
+    ed.key(e, ui.RIGHT, 0)
+    if lsp.signature(&e.language, &e.buffers) != null { return 8 }
+    doc.move(d, 0, false)
+    ed.key(e, 32, ui.CTRL | ui.SHIFT)
+    if !settle(e) || e.notice == null || !equal(e.notice, "No call at cursor") { return 9 }
+    0
+}
+
+fn generic_signatures(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "fn twice(v) = v + v\nfn wrap(x) = twice(x)\nprintln(wrap(2), wrap(1.5))"
+    doc.insert(d, code, length(code))
+    if !lsp.jump(d, 1, length("fn wrap(x) = twice(")) { return 1 }
+    let hints: [3]*u8 = ["1/1  v: i64", "1/1  v: f64", "1/1  v: i64"]
+    for i, expected in hints {
+        ed.key(e, 32, ui.CTRL | ui.SHIFT)
+        if !settle(e) || e.language.last.offered != 2 { return 2 }
+        let hint = lsp.signature(&e.language, &e.buffers)
+        if hint == null || !equal(hint.detail, expected) { return i + 3 }
+    }
+    doc.insert(d, " ", 1)
+    if lsp.signature(&e.language, &e.buffers) != null { return 6 }
+    0
+}
+
 fn crlf(e: *ed.Editor, root: *u8) -> i64 {
     let d = &e.buffers.active.d
     let code = "let 색 = 42\r\n\r\nprintln(색)\r\n"
@@ -406,11 +454,18 @@ fn stale(e: *ed.Editor, root: *u8) -> i64 {
     ed.visit(e, null)
     ed.select_buffer(e, original)
     if !settle(e) || d.point != d.size - 3 { return 8 }
+    ed.run(e, "show-signature")
+    if ed.poll_language(e, os_millis()) < 0 { return 9 }
+    ed.key(e, 27, 0)
+    if !settle(e) || lsp.signature(&e.language, &e.buffers) != null { return 10 }
     0
 }
 
 fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
     e.safe = true
+    ed.key(e, 32, ui.CTRL | ui.SHIFT)
+    if e.notice == null || !equal(e.notice, "Language server disabled in safe mode") ||
+        e.language.enabled || e.language.busy { return 5 }
     ed.key(e, '.', ui.CTRL)
     if e.notice == null || !equal(e.notice, "Language server disabled in safe mode") ||
         e.language.enabled || e.language.busy { return 4 }
@@ -455,6 +510,12 @@ pub fn test_complete(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", comple
 
 // Follow a definition across CRLF and reject positions inside line endings.
 pub fn test_crlf(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", crlf) }
+
+// Show the active parameter after a pipe and in an unfinished call without editing.
+pub fn test_signature(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", signature) }
+
+// Cycle the inferred signatures of one generic call and retire them on edit.
+pub fn test_generic_signatures(ctx: *Context) -> i64 { exercise(ctx, "/wrap.jhp", generic_signatures) }
 
 // Preview the first native error after emoji, cancel, accept via Alt+X and undo without saving.
 pub fn test_fix(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.txt", fix) }

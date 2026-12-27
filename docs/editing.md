@@ -71,6 +71,7 @@ program unexecuted. Safe mode disables this integration.
 | --- | --- | --- |
 | F12 | `goto-definition` | Open a declaration, including a function from another open module |
 | F1 | `show-hover` | Read a signature or type at the cursor |
+| Ctrl+Shift+Space | `show-signature` | Highlight the active parameter in a call |
 | Ctrl+Space | `complete-symbol` | Filter candidates and confirm one with Enter |
 | Ctrl+. | `quick-fix` | Review a correction for the first underlined error in a `.jhp` file |
 
@@ -79,7 +80,12 @@ field declaration. The **Go to** list shows each file, line and UTF-8 byte
 column, starting at 1. Filter by filename or use ↑ and ↓, then press Enter.
 You can also click a row or press Escape to stay where you are.
 
-For example, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
+Press **Ctrl+Shift+Space** inside a call, even just after a comma while
+typing. The footer shows the active parameter beside the signature.
+Press the shortcut again to cycle through inferred signatures for a generic
+call. Press Escape or move the cursor to dismiss the hint.
+
+To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
 
 ## Try a quick fix

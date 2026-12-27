@@ -228,6 +228,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
 | F12, F1, Ctrl+Space | [정의로 이동, 이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
+| Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
 
@@ -340,6 +341,12 @@ jem/out/jem --lsp jem/examples/square.jhp
 **F12**(`goto-definition`)로 [math.jhp](examples/math.jhp)의 선언에 이동합니다.
 **Ctrl+Tab**으로 호출한 곳에 돌아옵니다.
 
+`square(4)`에서 `4` 바로 앞에 커서를 놓고 **Ctrl+Shift+Space**(`show-signature`)를
+누르세요. 하단에 함수 시그니처가 나타나고 현재 매개변수인 `x: i64`가 강조됩니다.
+아직 호출을 다 입력하지 않았을 때도 쓸 수 있습니다. 제네릭 함수 호출에서
+추론된 시그니처가 여러 개라면 같은 단축키를 다시 눌러 차례로 확인하세요.
+Escape를 누르거나 커서를 옮기면 안내가 사라집니다.
+
 `Point { x }`의 `x`에서 **F12**를 누르면 지역 변수와 필드 선언 중 하나를
 고를 수 있습니다. **Go to** 목록에는 파일 이름과 1부터 세는 줄 번호,
 UTF-8 바이트 기준 열 번호가 표시됩니다. 파일 이름을 입력해 목록을 좁히거나
@@ -442,10 +449,9 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 빌드 검사를 실행합니다. 화면 검사는 해당 그룹을 직접 선택하세요.
 
 `jihoop test lsp extensions/quickfix`로 모듈 사이의 이동, 오래된 응답 무시,
-자동 완성과 빠른 수정의 안전성을 검사하세요. jway와 Vulkan이 있다면
-`jihoop test lsp_ui/edit lsp_ui/definitions lsp_ui/fix lsp_ui/import`로
-비공개 화면에서 밑줄, F12 이동과 정의 선택 목록, 자동 완성,
-두 가지 빠른 수정 미리 보기를 확인할 수 있습니다.
+매개변수 안내, 자동 완성과 빠른 수정의 안전성을 검사하세요. jway와 Vulkan이
+있다면 `jihoop test lsp_ui`로 비공개 화면에서 밑줄, F12 이동과 정의 선택 목록,
+매개변수 안내, 자동 완성과 두 가지 빠른 수정 미리 보기를 확인할 수 있습니다.
 
 `jihoop test input/version compile/linux`는 창을 열지 않고 버전을 확인하고
 두 Linux 아키텍처용 실행 파일을 빌드해 CPU와 코드 영역을 검사합니다.

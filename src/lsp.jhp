@@ -21,6 +21,7 @@ import std.path
 pub const SYNC = 83 // S
 pub const DEFINITION = 68 // D
 pub const HOVER = 72 // H
+pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
 pub const FIX = 70 // F
 
@@ -54,11 +55,12 @@ pub struct Client {
     enabled: bool, runtime: *u8, entries: **u8, sequence: i64, can_fix: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
-    pending: Action, serial: i64, next: *Result, last: *Result
+    pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
     due: i64, observed: i64, version: i64, count: i64, issue: *u8
 }
 
 pub fn init(c: *Client, entries: **u8, runtime: *u8) {
+    c.signature_index = -1
     c.runtime = env.nonempty(entries, "JIHOOP")
     if c.runtime == null { c.runtime = runtime }
     if c.runtime == null { c.runtime = "jihoop" }
@@ -81,6 +83,11 @@ fn same_cursor(c: *Client, w: *ws.Workspace, request: *Action) -> bool {
 }
 
 pub fn request(c: *Client, w: *ws.Workspace, kind: i64) {
+    // One shared generic call site can have several concrete signatures.
+    if kind == SIGNATURE && signature(c, w) != null {
+        c.signature_index = (c.signature_index + 1) % c.last.offered
+        return
+    }
     c.enabled = true
     c.serial += 1
     c.pending = action(c, w, kind)
@@ -252,13 +259,16 @@ pub fn poll(c: *Client, w: *ws.Workspace) -> i64 {
     c.last = c.next
     c.next = null
     let r = c.last
+    c.signature_index = -1
     if !r.ok || !current(r, w) || !same_cursor(c, w, &r.action) { return SYNC }
+    if r.action.kind == SIGNATURE && r.offered > 0 { c.signature_index = 0 }
     r.action.kind
 }
 
 // Return the next time the UI needs to sample this worker, in milliseconds.
 pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
     if !c.enabled { return -1 }
+    if c.signature_index >= 0 && signature(c, w) == null { c.signature_index = -1 }
     if c.busy { return 12 }
     if c.pending.kind != 0 && !same_cursor(c, w, &c.pending) { c.pending.kind = 0 }
     let active = supported(w.active)
@@ -303,6 +313,15 @@ pub fn choice(c: *Client, prefix: *u8, index: i64) -> *Choice {
         i += 1
     }
     null
+}
+
+// Borrow only for the current frame. A new report releases these strings.
+pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
+    if c.signature_index < 0 { return null }
+    let r = report(c, w)
+    if r == null || !r.ok || r.action.kind != SIGNATURE || c.signature_index >= r.offered ||
+        !same_cursor(c, w, &r.action) { return null }
+    &r.choices[c.signature_index]
 }
 
 pub fn definition(c: *Client, w: *ws.Workspace, prefix: *u8, index: i64) -> *Location {

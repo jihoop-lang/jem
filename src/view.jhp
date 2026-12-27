@@ -330,6 +330,29 @@ fn fix_preview(e: *Editor, y: i64) -> bool {
         label(e, w.width - 225, y, "Enter Apply  Esc Cancel", TEXT)
 }
 
+fn signature_hint(e: *Editor, y: i64, hint: *lsp.Choice) -> bool {
+    let w = &e.window
+    var x = 16
+    var right = w.width - 16
+    if e.language.last.offered > 1 && w.width >= 400 {
+        let b = mem.buffer(e.temp)
+        mem.append_int(b, e.language.signature_index + 1)
+        mem.append_string(b, " of ")
+        mem.append_int(b, e.language.last.offered)
+        right -= b.len * 9
+        if !label(e, right, y, mem.as_c_string(b), BLUE) { return false }
+        right -= 18
+    }
+    if hint.detail[0] != 0 {
+        let param = tabs.shorten(e.temp, hint.detail, (right - x) / 18, false)
+        let width = tui.width(param, length(param)) * 9 + 20
+        if !ui.rounded(w, ui.rect(x, y + 1, width, 23), 5, 0x193532) ||
+           !label(e, x + 10, y, param, MINT) { return false }
+        x += width + 16
+    }
+    label(e, x, y, tabs.shorten(e.temp, hint.label, (right - x) / 9, false), TEXT)
+}
+
 fn footer(e: *Editor) -> bool {
     let w = &e.window
     let y = w.height - 32
@@ -341,6 +364,8 @@ fn footer(e: *Editor) -> bool {
     if e.notice != null && !equal(e.notice, "Extensions ready") {
         return clipped(e, 18, y, w.width - 36, e.notice, if e.confirm != 0 { GOLD } else { TEXT })
     }
+    let hint = lsp.signature(&e.language, &e.buffers)
+    if hint != null { return signature_hint(e, y, hint) }
     let active = e.buffers.active
     if active.image != null { return image_footer(e, active.image, y) }
     let b = mem.buffer(e.temp)

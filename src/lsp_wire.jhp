@@ -148,6 +148,7 @@ fn position(b: *mem.Buffer, row: i64, col: i64) {
 
 fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> *json.Value {
     let method = if kind == DEFINITION { "textDocument/definition" }
+    else if kind == SIGNATURE { "textDocument/signatureHelp" }
     else if kind == COMPLETE { "textDocument/completion" } else { "textDocument/hover" }
     let b = document(c, method, uri, true)
     mem.append_string(b, `},"position":`)
@@ -233,11 +234,60 @@ fn definitions(r: *Result, result: *json.Value) -> bool {
     true
 }
 
+// Use Jihoop's parameter labels and active index. Counting commas in the
+// source misses piped values, nested calls and inferred type arguments.
+fn parameter(a: *mem.Arena, item: *json.Value, fallback: i64) -> *u8 {
+    let params = json.field(item, "parameters")
+    if params == null || params.kind != json.ARRAY { return "" }
+    var index = coordinate(item, "activeParameter")
+    if index == json.INVALID { index = fallback }
+    if index == json.INVALID { index = 0 }
+    var p = params.first
+    var n = 0
+    var label = ""
+    while p != null {
+        if n == index { label = clean(a, json.field(p, "label"), 120) }
+        n += 1
+        p = p.next
+    }
+    if label[0] == 0 { return "" }
+    let b = mem.buffer(a)
+    mem.append_int(b, index + 1)
+    mem.push(b, '/')
+    mem.append_int(b, n)
+    mem.append_string(b, "  ")
+    mem.append_string(b, label)
+    mem.as_c_string(b)
+}
+
+fn signatures(r: *Result, result: *json.Value) -> bool {
+    let list = json.field(result, "signatures")
+    if list == null || list.kind != json.ARRAY { return false }
+    let selected = coordinate(result, "activeSignature")
+    let active = coordinate(result, "activeParameter")
+    var item = list.first
+    var i = 0
+    while item != null && i < 8 {
+        let label = clean(r.storage, json.field(item, "label"), 500)
+        if label[0] != 0 {
+            let detail = parameter(r.storage, item, active)
+            let index = if i == selected { 0 } else { r.offered }
+            if index != r.offered { r.choices[r.offered] = r.choices[0] }
+            r.choices[index] = Choice { label, detail, target: null }
+            r.offered += 1
+        }
+        i += 1
+        item = item.next
+    }
+    true
+}
+
 fn answer(r: *Result, result: *json.Value) -> bool {
     if result == null { return false }
     if result.kind == json.NIL { return true }
     let kind = r.action.kind
     if kind == DEFINITION { return definitions(r, result) }
+    if kind == SIGNATURE { return signatures(r, result) }
     if kind == HOVER {
         r.hover = clean(r.storage, json.field(json.field(result, "contents"), "value"), 500)
     } else if kind == COMPLETE {
