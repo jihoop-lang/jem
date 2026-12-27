@@ -223,6 +223,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Alt+X, Ctrl+P 또는 Commands 클릭 | 이름 앞부분으로 명령 찾기. 방향키, Tab, Enter 사용 |
 | Ctrl+F | 입력한 문자열 찾기. Enter로 다음 항목, Shift+Enter로 이전 항목 찾기 |
 | F3, Shift+F3 | 현재 버퍼의 마지막 검색어로 다음 또는 이전 항목 찾기 |
+| Ctrl+H, Ctrl+Shift+H | 현재 텍스트 버퍼에서 한 곳만 바꾸거나 모두 바꾸기 |
 | 방향키, Home, End, Page Up/Down | 이동. Shift로 선택. Ctrl+Home/End는 문서 처음과 끝으로 이동 |
 | Ctrl+A, Ctrl+C/X/V | 전체 선택, 복사, 잘라내기, 붙여넣기 |
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
@@ -237,6 +238,24 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 항목을, **Shift+F3**로 이전 항목을 선택합니다. 양방향 모두 한 번씩 순환합니다.
 검색할 때 대소문자를 구분하며, 이어진 이모지처럼 한 글자로 표시되는 문자는
 통째로 선택합니다. **Alt+X**에서 `find`, `find-next`, `find-previous`를 찾을 수 있습니다.
+
+한 곳만 바꾸려면 **Ctrl+H**(`replace`)를 누르고 `한글`을 입력한 뒤 **Enter**를
+누르세요. 이미 선택한 부분이 검색어와 같으면 그 위치에서 시작합니다.
+**F3**나 **Shift+F3**로 다른 항목을 고를 수 있습니다. **With**에 `문자`를
+입력하고 **Enter**를 누르면 해당 항목이 바뀝니다. 빈칸으로 두고 **Enter**를
+누르면 해당 항목이 삭제됩니다. **Escape**나 **Ctrl+G**로 취소하면 원래 선택
+영역이 복원됩니다.
+
+**Ctrl+Shift+H**(`replace-all`)는 버퍼 처음부터 겹치지 않는 항목의 수를
+미리 보여 줍니다. **All with**에 새 문자열을 입력하고 **Enter**를 누르면
+바꾼 개수가 표시되고 커서는 마지막 변경 직후에 놓입니다. **Ctrl+Z**로 한 번에
+실행 취소하고 **Ctrl+S**로 따로 저장할 수 있습니다. 결과가 8 MiB를 넘으면
+버퍼를 변경하지 않습니다.
+
+검색어와 바꿀 문자열은 각각 UTF-8 기준 4,095바이트까지 입력할 수 있습니다.
+**Ctrl+U**로 입력을 지우고 **Ctrl+V**로 여러 줄을 붙여넣을 수 있습니다.
+입력창에서 줄바꿈은 `\n`이나 `\r\n`으로 표시됩니다. 이 기호를 직접 입력하면
+역슬래시까지 포함한 문자열을 찾습니다.
 
 여러 줄을 마지막 줄바꿈까지 선택해 보세요. **Ctrl+D**는 빈 줄을 추가하지
 않고 선택한 줄을 복제합니다. **Ctrl+Shift+C**는 선택한 줄만 주석으로
@@ -475,6 +494,12 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 단일 응답을 검사합니다. `jihoop test display/highlight display/edit display/scratch display/live stress/responsive`는
 형제 jway 및 jterm 저장소와 Vulkan이 필요합니다. 비공개 Wayland 화면에서
 확장 명령이 대기하고 알림이 들어오는 동안 저장한 바이트와 커서 위치를 확인합니다.
+
+`jihoop test editor/reverse_search editor/replace_all editor/replace_limit`로
+정확한 문자열 검색과 대용량 편집을 확인하세요.
+`jihoop test buffers/find buffers/replace buffers/replace_batch buffers/replace_cancel`은
+입력창과 취소 동작을 검사합니다. `jihoop test display/replace`는 비공개 화면에서
+한글 입력과 CRLF 유지, 실행 취소 후 저장까지 검사합니다.
 
 `jihoop test buffers/images buffers/viewport`로 읽기 전용 이미지 탭과 배율을
 검사합니다. `jihoop test workspace/images workspace/inline`으로 전용 화면에서

@@ -36,6 +36,9 @@ pub const MESSAGE = 8
 pub const COMPLETE = 9
 pub const FIX = 10
 pub const DEFINITIONS = 11
+pub const REPLACE = 12
+pub const REPLACE_ALL = 13
+pub const WITH = 14
 pub const DIVIDER = 32
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -51,6 +54,7 @@ pub struct Editor {
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
     prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
+    replacement: Replacement, prompt_error: *u8
     notice: *u8, clip: *u8, paste_id: i64, menu: i64
 }
 
@@ -58,6 +62,8 @@ pub fn init(e: *Editor, a: *mem.Arena) {
     e.buffers.arena = a
     e.input = mem.buffer(a)
     e.pending = mem.buffer(a)
+    e.replacement.query = mem.buffer(a)
+    e.replacement.info = mem.buffer(a)
     e.clip = mem.alloc(a, ui.CLIPBOARD_LIMIT)
     e.temp = mem.arena()
     e.focused = true
@@ -132,6 +138,7 @@ fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
 
 include "sessions.jhp"
 include "git_panel.jhp"
+include "search.jhp"
 
 pub fn split(e: *Editor) -> bool { e.panel && e.window.height >= MIN_SPLIT }
 
@@ -171,7 +178,9 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 }
 
 fn reset_input(e: *Editor, mode: i64) {
+    if e.prompt == WITH && preview_current(e) { restore_selection(e) }
     e.prompt = mode
+    e.prompt_error = null
     e.input.len = 0
     e.menu = 0
     e.pending.len = 0
@@ -307,6 +316,10 @@ pub fn lists_choices(mode: i64) -> bool {
     mode == COMMAND || mode == BUFFERS || mode == COMPLETE || mode == DEFINITIONS
 }
 
+pub fn search_prompt(mode: i64) -> bool {
+    mode == FIND || mode == REPLACE || mode == REPLACE_ALL || mode == WITH
+}
+
 pub fn suggestion(e: *Editor, index: i64) -> *u8 {
     let prefix = mem.as_c_string(e.input)
     if e.prompt == COMPLETE || e.prompt == DEFINITIONS {
@@ -318,26 +331,6 @@ pub fn suggestion(e: *Editor, index: i64) -> *u8 {
         return if choice == null { null } else { ws.name(choice) }
     }
     commands.suggestion(&e.host.active, !ws.editable(e.buffers.active), prefix, index)
-}
-
-fn repeat_find(e: *Editor, previous: bool) {
-    let b = e.buffers.active
-    let query = b.query
-    if query.len == 0 { e.notice = "Use Ctrl+F to find text first"; return }
-    mem.reset_arena(e.temp)
-    let found = if previous { doc.find_previous(&b.d, query.data, query.len, e.temp) }
-                else { doc.find(&b.d, query.data, query.len, e.temp) }
-    if found { b.follow = true }
-    else { e.notice = "No match" }
-}
-
-fn accept_find(e: *Editor, previous: bool) {
-    let query = e.buffers.active.query
-    if e.input.len == 0 { prompt(e, 0); e.notice = "Enter text to find"; return }
-    query.len = 0
-    mem.append(query, e.input.data, e.input.len)
-    prompt(e, 0)
-    repeat_find(e, previous)
 }
 
 pub fn run(e: *Editor, name: *u8) {
@@ -398,6 +391,8 @@ pub fn run(e: *Editor, name: *u8) {
     } else if equal(name, "find") { prompt(e, FIND) }
     else if equal(name, "find-next") { repeat_find(e, false) }
     else if equal(name, "find-previous") { repeat_find(e, true) }
+    else if equal(name, "replace") { prompt(e, REPLACE) }
+    else if equal(name, "replace-all") { prompt(e, REPLACE_ALL) }
     else if equal(name, "copy") { copy(e, false) }
     else if equal(name, "paste") { paste(e) }
     else {
@@ -480,6 +475,7 @@ fn insert(e: *Editor, s: *u8, n: i64) {
     e.notice = null
     e.confirm = 0
     if e.prompt != 0 {
+        if e.prompt_error != null { return }
         if e.prompt == MESSAGE {
             var i = 0
             while i < n {
@@ -490,6 +486,8 @@ fn insert(e: *Editor, s: *u8, n: i64) {
         if n + e.input.len <= 4095 && doc.valid(s, n) {
             mem.append(e.input, s, n)
             e.menu = 0
+        } else if search_prompt(e.prompt) {
+            e.prompt_error = "Expected UTF-8 up to 4095 bytes. Ctrl+U Clear   Esc Cancel"
         }
     } else {
         let b = e.buffers.active
@@ -499,14 +497,20 @@ fn insert(e: *Editor, s: *u8, n: i64) {
 }
 
 fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
-    if e.prompt == FIND && code == 13 { accept_find(e, mods == ui.SHIFT); return }
+    if search_prompt(e.prompt) && search_key(e, code, mods, c) { return }
     if code == 13 { accept(e); return }
     if code == 8 {
         e.input.len = tui.previous(e.input.data, e.input.len)
         e.menu = 0
         return
     }
-    if mods == ui.CTRL && c == 'v' { paste(e); return }
+    if mods == ui.CTRL && c == 'v' {
+        paste(e)
+        if search_prompt(e.prompt) && e.paste_id == 0 {
+            e.prompt_error = "Clipboard unavailable. Ctrl+U Clear   Esc Cancel"
+        }
+        return
+    }
     if lists_choices(e.prompt) {
         if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
         if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
@@ -768,6 +772,12 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if e.paste_id != b.d.id { return }
             e.paste_id = 0
             if term { terminal_event(e, ev) }
+            // An unavailable or oversized offer may arrive with zero bytes.
+            // Never mistake a failed paste for a request to delete matches.
+            else if search_prompt(e.prompt) && n == 0 {
+                e.prompt_error = "Empty or unavailable clipboard. Ctrl+U Clear   Esc Cancel"
+                e.dirty = true
+            }
             else { insert(e, data, n) }
         }
         ui.Click(x, y) => { click(e, x, y) }

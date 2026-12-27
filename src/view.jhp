@@ -8,6 +8,7 @@ import "tabs.jhp" as tabs
 import std.bytes *
 import std.arena as mem
 import std.env
+import std.json { quote_bytes }
 import "editor.jhp" *
 import "buffer.jhp" as doc
 import "lsp.jhp" as lsp
@@ -224,19 +225,54 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64, resul
     true
 }
 
+// Show pasted line breaks and tabs explicitly in a single-line prompt.
+fn prompt_value(e: *Editor) -> *u8 {
+    if search_prompt(e.prompt) {
+        for i in 0..e.input.len {
+            if e.input.data[i] < 32 {
+                let quoted = mem.buffer(e.temp)
+                quote_bytes(quoted, e.input.data, e.input.len)
+                return mem.as_c_string(quoted)
+            }
+        }
+    }
+    mem.as_c_string(e.input)
+}
+
+fn search_hint(e: *Editor, room: i64) -> *u8 {
+    if e.prompt == FIND { return "Enter Next   Shift+Enter Previous   F3 Repeat   Ctrl+H Replace" }
+    if e.prompt == REPLACE { return "Enter Preview   Ctrl+Shift+H Replace all" }
+    if e.prompt == REPLACE_ALL { return "Enter Preview all   Esc Cancel" }
+    let empty = e.input.len == 0
+    if e.replacement.all {
+        let count = mem.as_c_string(e.replacement.info)
+        let action = if empty { "   Enter Delete all   Esc Cancel" } else { "   Enter Replace all   Esc Cancel" }
+        if length(count) + length(action) > room { return count }
+        return mem.join(e.temp, count, action)
+    }
+    let action = if empty { "Enter Delete" } else { "Enter Replace" }
+    let navigation = "   F3 Next   Shift+F3 Previous   Esc Cancel"
+    if length(action) + length(navigation) > room { return action }
+    mem.join(e.temp, action, navigation)
+}
+
 fn menu(e: *Editor, y: i64) -> bool {
     let w = &e.window
+    if e.prompt_error != null { return clipped(e, 19, y, w.width - 38, e.prompt_error, GOLD) }
     let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" }
         else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
         else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
+        else if e.prompt == REPLACE { "Replace" } else if e.prompt == REPLACE_ALL { "Replace all" }
+        else if e.prompt == WITH { if e.replacement.all { "All with" } else { "With" } }
         else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
-    let text = mem.as_c_string(e.input)
-    let cols = tui.width(text, e.input.len)
-    let offset = if 130 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { 104 }
-    if !label(e, 19, y, title, MINT) || !ui.clip(w, ui.rect(104, y, w.width - 104, CH)) ||
+    let text = prompt_value(e)
+    let cols = tui.width(text, length(text))
+    let left = if e.prompt == REPLACE_ALL { 136 } else { 104 }
+    let offset = if left + 26 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { left }
+    if !label(e, 19, y, title, MINT) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
        !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * 9, y) || !ui.unclip(w) { return false }
-    if e.prompt == FIND && e.pending.len == 0 {
-        let hint = "Enter Next   Shift+Enter Previous   F3 Repeat"
+    if e.pending.len == 0 && search_prompt(e.prompt) {
+        let hint = search_hint(e, (w.width - offset - 54) / 9 - cols)
         let x = w.width - 18 - length(hint) * 9
         if x >= offset + cols * 9 + 36 && !label(e, x, y, hint, MUTED) { return false }
     }

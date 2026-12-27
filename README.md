@@ -216,6 +216,7 @@ and keeps processing output in the background.
 | Alt+X, Ctrl+P or click Commands | Find a command by prefix. Use arrows, Tab and Enter |
 | Ctrl+F | Find exact text. Enter searches forward and Shift+Enter searches backward |
 | F3, Shift+F3 | Repeat the last search in this buffer, forward or backward |
+| Ctrl+H, Ctrl+Shift+H | Replace one match or all matches in the current text buffer |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
 | Ctrl+A, Ctrl+C/X/V | Select all, copy, cut, paste |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
@@ -230,6 +231,22 @@ Press **Ctrl+F**, type `한글` and press **Enter**. Use **F3** to select the
 next occurrence or **Shift+F3** to go back. Both directions wrap once.
 Search is case-sensitive and selects complete characters, including joined
 emoji. **Alt+X** lists `find`, `find-next` and `find-previous`.
+
+To change one occurrence, press **Ctrl+H** (`replace`), type `한글` and
+press **Enter**. Jem highlights the match, including one already selected.
+Use **F3** or **Shift+F3** to choose a different one. Type `문자` in **With**
+and press **Enter** to apply. Leave the replacement empty to delete the match.
+**Escape** or **Ctrl+G** cancels and restores your selection.
+
+Use **Ctrl+Shift+H** (`replace-all`) to preview the number of non-overlapping
+matches from the start of the buffer. Enter the replacement in **All with**
+and press **Enter**. Jem reports the count and leaves the cursor after the
+last change. **Ctrl+Z** undoes the whole batch. Save separately with **Ctrl+S**.
+If the result would exceed 8 MiB, Jem leaves the buffer unchanged.
+
+Both prompts accept up to 4,095 UTF-8 bytes. **Ctrl+U** clears the input.
+Paste multiline text with **Ctrl+V**. The prompt shows line breaks as
+`\n` or `\r\n`. Typing those characters literally searches for the backslashes.
 
 Select several lines through their last line break. **Ctrl+D** duplicates
 the block without an extra blank line, and **Ctrl+Shift+C** comments only
@@ -468,6 +485,11 @@ for 25,001 frames and a single 50,000-diagnostic payload. The optional
 the sibling jway and jterm checkouts and Vulkan. They drive a private
 Wayland display, check saved bytes and verify the caret position while
 a callback waits and a producer streams notifications.
+
+Run `jihoop test editor/reverse_search editor/replace_all editor/replace_limit`
+for exact matches and large edits. Try `jihoop test buffers/find buffers/replace buffers/replace_batch buffers/replace_cancel`
+for prompts and cancellation. `jihoop test display/replace` checks Hangul input,
+CRLF and saving after undo on a private display.
 
 Use `jihoop test buffers/images buffers/viewport` for read-only image tabs
 and zoom. Run `jihoop test workspace/images workspace/inline` to check

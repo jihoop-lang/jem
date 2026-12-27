@@ -28,6 +28,11 @@ fn finish(e: *ed.Editor) {
 
 fn text(e: *ed.Editor, s: *u8) { ed.event(e, ui.Commit(s, length(s))) }
 
+fn contents(d: *doc.Doc, s: *u8) -> bool {
+    d.size == length(s) && equal_bytes(d.data, s, d.gap) &&
+        equal_bytes(doc.at(d, d.gap), s + d.gap, d.size - d.gap)
+}
+
 // Keep CRLF intact across End, selection, scrolling, clicks and Enter.
 pub fn test_crlf() -> i64 {
     let e = editor(mem.arena())
@@ -106,6 +111,135 @@ pub fn test_find() -> i64 {
     0
 }
 
+// Choose a single occurrence during a Hangul replacement and restore a backward selection on undo.
+pub fn test_replace() -> i64 {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "한 한\r\n한!"
+    doc.load(d, source, length(source))
+    doc.move(d, 7, false)
+    doc.move(d, 4, true)
+    ed.key(e, 'h', ui.CTRL)
+    text(e, "한")
+    ed.key(e, 13, 0)
+    if e.prompt != ed.WITH || d.mark != 4 || d.point != 7 || d.index != 0 { return 1 }
+    ed.event(e, ui.Preedit("그", 3, 3, 3))
+    ed.key(e, 13, 0)
+    if e.prompt != ed.WITH || !contents(d, source) { return 2 }
+    text(e, "글")
+    ed.key(e, ui.F1 + 2, 0)
+    if d.mark != 9 || d.point != 12 || d.row != 1 || e.input.len != 3 { return 3 }
+    ed.key(e, ui.F1 + 2, ui.SHIFT)
+    ed.key(e, 13, 0)
+    if !contents(d, "한 글\r\n한!") || !equal(e.notice, "Replaced 1 match") ||
+        d.point != 7 || d.mark != 7 || d.row != 0 || d.index != 1 { return 4 }
+    ed.key(e, 'z', ui.CTRL)
+    if !contents(d, source) || d.mark != 7 || d.point != 4 || d.state != d.saved { return 5 }
+    ed.run(e, "replace")
+    text(e, "한")
+    ed.key(e, 13, 0)
+    text(e, "한")
+    ed.key(e, 13, 0)
+    if !equal(e.notice, "No change") || d.index != 0 || d.mark != 7 || d.point != 4 { return 6 }
+    ed.key(e, 'y', ui.CTRL)
+    if !contents(d, "한 글\r\n한!") || d.point != 7 || d.mark != 7 { return 7 }
+    ed.key(e, ui.F1 + 2, 0)
+    if d.mark != 9 || d.point != 12 { return 8 }
+    finish(e)
+    0
+}
+
+// Count pasted multiline matches, delete them together and undo or redo the whole batch.
+pub fn test_replace_batch() -> i64 {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "한\r\n글 / 한\r\n글\nend"
+    doc.load(d, source, length(source))
+    ed.key(e, ui.END, ui.CTRL)
+    ed.key(e, 'h', ui.CTRL | ui.SHIFT)
+    e.paste_id = d.id
+    ed.event(e, ui.Clipboard("한\r\n글", 8))
+    ed.key(e, 13, 0)
+    if e.prompt != ed.WITH || !has_prefix(mem.as_c_string(e.replacement.info), "2 matches") ||
+        d.mark != 0 || d.point != 8 || d.index != 0 { return 1 }
+    text(e, "\r\n")
+    ed.key(e, 8, 0)
+    ed.key(e, 13, 0)
+    if !contents(d, " / \nend") || d.point != 3 || d.row != 0 || !equal(e.notice, "Replaced 2 matches") { return 2 }
+    ed.key(e, 'z', ui.CTRL)
+    if !contents(d, source) || d.point != d.size || d.row != 3 || d.state != d.saved { return 3 }
+    ed.key(e, 'z', ui.CTRL | ui.SHIFT)
+    if !contents(d, " / \nend") || d.point != 3 { return 4 }
+    ed.key(e, 'f', ui.CTRL)
+    text(e, "/")
+    ed.key(e, 'h', ui.CTRL)
+    ed.key(e, 'h', ui.CTRL | ui.SHIFT)
+    if e.prompt != ed.REPLACE_ALL || e.input.len != 1 { return 5 }
+    ed.key(e, 13, 0)
+    text(e, "🙂")
+    ed.key(e, 13, 0)
+    if !contents(d, " 🙂 \nend") || !equal(e.notice, "Replaced 1 match") { return 6 }
+    finish(e)
+    0
+}
+
+// Cancel a preview, refuse incomplete or oversized input and discard stale replacements.
+pub fn test_replace_cancel() -> i64 {
+    let e = editor(mem.arena())
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "x\na\nb\nc\nd\ne"
+    doc.load(d, source, length(source))
+    doc.move(d, d.size, false)
+    ed.scroll(e, b, 3)
+    ed.key(e, 'x', ui.ALT)
+    text(e, "replace")
+    if !equal(ed.suggestion(e, 0), "replace") || !equal(ed.suggestion(e, 1), "replace-all") { return 1 }
+    ed.key(e, ui.UP, 0)
+    ed.key(e, 13, 0)
+    text(e, "x")
+    ed.key(e, 13, 0)
+    ed.reveal(e, b)
+    if e.prompt != ed.WITH || b.top != 0 || d.point != 1 { return 2 }
+    ed.key(e, 27, 0)
+    if e.prompt != 0 || d.point != d.size || d.row != 5 || b.top != 6 || b.line != 3 || b.follow { return 3 }
+    ed.run(e, "replace")
+    text(e, "missing")
+    ed.key(e, 13, 0)
+    if !equal(e.notice, "No match") || d.point != d.size || b.query.len != 0 { return 4 }
+    ed.run(e, "replace-all")
+    text(e, "x")
+    ed.key(e, 13, 0)
+    e.paste_id = d.id
+    ed.key(e, 13, 0)
+    if e.prompt != ed.WITH || d.index != 0 { return 5 }
+    let long = mem.alloc(e.temp, 4096)
+    for i in 0..4096 { long[i] = 'a' }
+    ed.event(e, ui.Clipboard(long, 4096))
+    ed.key(e, 13, 0)
+    if e.prompt_error == null || d.index != 0 || !contents(d, source) { return 6 }
+    ed.key(e, 'u', ui.CTRL)
+    if e.prompt_error != null || e.input.len != 0 { return 7 }
+    e.paste_id = d.id
+    ed.event(e, ui.Clipboard(null, 0))
+    ed.key(e, 13, 0)
+    if e.prompt_error == null || d.index != 0 || !contents(d, source) { return 10 }
+    ed.key(e, 'u', ui.CTRL)
+    text(e, "new")
+    ed.key(e, 'g', ui.CTRL)
+    if e.prompt != 0 || !contents(d, source) || d.point != d.size { return 8 }
+    ed.run(e, "replace")
+    text(e, "x")
+    ed.key(e, 13, 0)
+    text(e, "new")
+    doc.insert(d, "late", 4)
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || !contents(d, "late\na\nb\nc\nd\ne") || d.point != 4 ||
+        !has_prefix(e.notice, "Buffer changed") || d.index != 1 { return 9 }
+    finish(e)
+    0
+}
+
 // Keep image buffers read-only across commands, IME, late paste, tab switches and close.
 pub fn test_images(ctx: *Context) -> i64 {
     let a = mem.arena()
@@ -129,12 +263,18 @@ pub fn test_images(ctx: *Context) -> i64 {
     ed.key(e, 's', ui.CTRL)
     ed.key(e, 13, ui.CTRL)
     ed.run(e, "undo")
+    ed.key(e, 'h', ui.CTRL)
+    ed.key(e, 'h', ui.CTRL | ui.SHIFT)
     if e.prompt != 0 || e.pending.len != 0 || e.paste_id != 0 || ws.modified(b) || b.d.size != 0 ||
        !equal(e.notice, "Image buffers are read-only") { return 3 }
     if ws.save(w, b, path, e.temp) == null || ws.save(w, scratch, path, e.temp) == null { return 4 }
     ed.key(e, 'p', ui.CTRL)
     text(e, "save")
     if !equal(ed.suggestion(e, 0), "save-all-buffers") || ed.suggestion(e, 1) != null { return 5 }
+    ed.key(e, 27, 0)
+    ed.key(e, 'p', ui.CTRL)
+    text(e, "replace")
+    if ed.suggestion(e, 0) != null { return 10 }
     ed.key(e, 27, 0)
     ed.key(e, '1', 0)
     ed.select_buffer(e, scratch)

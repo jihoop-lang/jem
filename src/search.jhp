@@ -1,0 +1,148 @@
+// A match preview temporarily selects text. Keep its query independent
+// of the buffer's last search until the replacement succeeds.
+struct Replacement {
+    query: *mem.Buffer, info: *mem.Buffer, all: bool, start: i64
+    id: i64, version: i64, point: i64, mark: i64, goal: i64
+    top: i64, line: i64, left: i64, follow: bool
+}
+
+fn remember(query: *mem.Buffer, input: *mem.Buffer) {
+    query.len = 0
+    mem.append(query, input.data, input.len)
+}
+
+fn locate_match(e: *Editor, query: *mem.Buffer, previous: bool) -> bool {
+    let d = &e.buffers.active.d
+    mem.reset_arena(e.temp)
+    if previous { doc.find_previous(d, query.data, query.len, e.temp) }
+    else { doc.find(d, query.data, query.len, e.temp) }
+}
+
+fn repeat_find(e: *Editor, previous: bool) {
+    let b = e.buffers.active
+    if b.query.len == 0 { e.notice = "Use Ctrl+F to find text first"; return }
+    if locate_match(e, b.query, previous) { b.follow = true }
+    else { e.notice = "No match" }
+}
+
+fn preview_current(e: *Editor) -> bool {
+    let r = &e.replacement
+    let d = &e.buffers.active.d
+    d.id == r.id && d.version == r.version && d.mark == r.start && d.point == r.start + r.query.len
+}
+
+fn restore_selection(e: *Editor) {
+    let b = e.buffers.active
+    let r = &e.replacement
+    doc.move(&b.d, r.point, false)
+    b.d.mark = r.mark
+    b.d.goal = r.goal
+    b.top = r.top
+    b.line = r.line
+    b.left = r.left
+    b.follow = r.follow
+}
+
+fn preview_replacement(e: *Editor) {
+    let b = e.buffers.active
+    let r = &e.replacement
+    let d = &b.d
+    r.all = e.prompt == REPLACE_ALL
+    remember(r.query, e.input)
+    r.id = d.id
+    r.version = d.version
+    r.point = d.point
+    r.mark = d.mark
+    r.goal = d.goal
+    r.top = b.top
+    r.line = b.line
+    r.left = b.left
+    r.follow = b.follow
+    var count = 0
+    if r.all {
+        mem.reset_arena(e.temp)
+        count = doc.preview_all(d, r.query.data, r.query.len, e.temp)
+    } else {
+        // Include a match already selected by Find, in either direction.
+        doc.move(d, doc.first(d), false)
+        if locate_match(e, r.query, false) { count = 1 }
+    }
+    if count == 0 {
+        restore_selection(e)
+        prompt(e, 0)
+        e.notice = "No match"
+        return
+    }
+    r.start = d.mark
+    r.info.len = 0
+    mem.append_int(r.info, count)
+    mem.append_string(r.info, if count == 1 { " match" } else { " matches" })
+    prompt(e, WITH)
+    b.follow = true
+}
+
+fn apply_replacement(e: *Editor) {
+    let b = e.buffers.active
+    let r = &e.replacement
+    let q = r.query
+    let text = e.input.data
+    let n = e.input.len
+    // Restore the original cursor before recording history. A late worker
+    // edit invalidates both the preview and the saved cursor positions.
+    let current = preview_current(e)
+    prompt(e, 0)
+    if !current { e.notice = "Buffer changed. Start the replacement again."; return }
+    if n == q.len && equal_bytes(q.data, text, n) { e.notice = "No change"; return }
+    mem.reset_arena(e.temp)
+    let count = if r.all { doc.replace_all(&b.d, q.data, q.len, text, n, e.temp) }
+    else if doc.replace(&b.d, r.start, r.start + q.len, text, n) { 1 } else { -1 }
+    if count < 0 { e.notice = "Replacement would exceed 8 MiB"; return }
+    remember(b.query, q)
+    b.follow = true
+    r.info.len = 0
+    mem.append_string(r.info, "Replaced ")
+    mem.append_int(r.info, count)
+    mem.append_string(r.info, if count == 1 { " match" } else { " matches" })
+    e.notice = mem.as_c_string(r.info)
+}
+
+fn search_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
+    if mods == ui.CTRL && c == 'u' {
+        e.input.len = 0
+        e.pending.len = 0
+        e.paste_id = 0
+        e.prompt_error = null
+        return true
+    }
+    if e.prompt_error != null { return true }
+    if code == 8 && e.input.len >= 2 && e.input.data[e.input.len - 2] == '\r' &&
+        e.input.data[e.input.len - 1] == '\n' { e.input.len -= 2; return true }
+    if c == 'h' && e.prompt != WITH && (mods == ui.CTRL || mods == (ui.CTRL | ui.SHIFT)) {
+        e.prompt = if mods == ui.CTRL { REPLACE } else { REPLACE_ALL }
+        return true
+    }
+    let repeat_key = code == ui.F1 + 2 && (mods == 0 || mods == ui.SHIFT)
+    if repeat_key && e.prompt == WITH && !e.replacement.all {
+        if preview_current(e) && locate_match(e, e.replacement.query, mods == ui.SHIFT) {
+            e.replacement.start = e.buffers.active.d.mark
+            e.buffers.active.follow = true
+        }
+        return true
+    }
+    if code != 13 && !(repeat_key && e.prompt == FIND) { return false }
+    if e.paste_id != 0 || e.pending.len != 0 { return true }
+    if e.prompt == WITH {
+        if mods == 0 { apply_replacement(e) }
+    } else if repeat_key && e.input.len == 0 {
+        prompt(e, 0)
+        repeat_find(e, mods == ui.SHIFT)
+    } else if e.input.len == 0 {
+        prompt(e, 0)
+        e.notice = "Enter text to find"
+    } else if e.prompt == FIND {
+        remember(e.buffers.active.query, e.input)
+        prompt(e, 0)
+        repeat_find(e, mods == ui.SHIFT)
+    } else if mods == 0 { preview_replacement(e) }
+    true
+}
