@@ -21,6 +21,12 @@ Follow a file from the first run to a review, or open a picture alongside its so
 
 The example binds Alt+R to run the current file. [Get started →](start.md)
 
+### Fix a comparison
+
+![The compiler explains why a condition needs ==](@/quick-fix.png)
+
+Press Ctrl+. to review the reason and the proposed edit. [Try a quick fix →](editing.md#try-a-quick-fix)
+
 ### Review changes
 
 ![Jem showing worktrees and a Korean diff](@/git.png)

@@ -1,4 +1,4 @@
-# Jem 0.2.0
+# Jem 0.3.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhps) · [Test plan](build.jbuild)
 
@@ -8,20 +8,24 @@ while a build or an agent runs. Change commands and key bindings
 with Jihoop Script while you work. The editor uses gui for Wayland,
 Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
+Learning Jihoop? [Try a quick fix](#try-a-quick-fix) to see why a line
+failed and review the compiler's suggestion before changing it.
+
 ![Two files and a terminal running hello.jhp in Jem](examples/terminal.png)
 
 ## Install with jpm
 
-On x86-64 or AArch64 Linux with Wayland, install Jihoop Script for extensions
-and Jem for the editor and built-in terminal.
+On x86-64 or AArch64 Linux with Wayland, install Jihoop for native programs,
+Jihoop Script for extensions and language tools, and Jem for editing.
 
 ```sh
-jpm install jihoop-script --tag v0.3.0
-jpm install jem --tag v0.2.0
+jpm install jihoop --tag v0.19.0
+jpm install jihoop-script --tag v0.5.0
+jpm install jem --tag v0.3.0
 jem
 ```
 
-The [release](https://github.com/jihoop-lang/jem/releases/tag/v0.2.0)
+The [release](https://github.com/jihoop-lang/jem/releases/tag/v0.3.0)
 includes the default extensions and Nanum Gothic fonts. To edit without a
 Script runtime, run `jem --safe-mode`.
 
@@ -30,7 +34,7 @@ Script runtime, run `jem --safe-mode`.
 From the Jihoop Project workspace with the sibling builds available, run
 
 ```sh
-export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out:$PWD/jihoop/out:$PATH"
+export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out/bin:$PWD/jihoop/out:$PATH"
 (cd jem && jihoop fetch --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jbuild -C jem build
 jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
@@ -42,7 +46,7 @@ Press **Alt+R** to run it in a panel below the source. This binding comes
 from the example. **Alt+T** hides the panel and **F5** drops the temporary
 configuration.
 
-Use Jihoop 0.17.0, Jihoop Script 0.3.0 and jbuild 0.2.0 on Linux x86-64
+Use Jihoop 0.19.0, Jihoop Script 0.5.0 and jbuild 0.2.1 on Linux x86-64
 or AArch64 with glibc 2.34+, libxkbcommon, Vulkan 1.1 and a Wayland session. The fetch
 command above resolves the release tags in [jihoop.jihoop](jihoop.jihoop)
 from sibling repositories using the exact commits in [jihoop.lock](jihoop.lock).
@@ -215,13 +219,16 @@ and keeps processing output in the background.
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | F12, F1, Ctrl+Space | [Go to definition, inspect a name, complete a symbol](#jihoop-language-server) |
+| Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
 | Ctrl+G, Escape | Stop a busy script, dismiss a prompt or selection |
 
 Mouse selection and wheel scrolling work in the text area. IME preedit
 stays outside undo history. The editor uses tui's common cluster boundaries
 for Hangul, accents and joined emoji. Font coverage and complex shaping
 follow gui. Only Jihoop (`.jhp`) and Jihoop Script (`.jhps`) files receive
-syntax highlighting by default. Other text files open as plain text.
+syntax highlighting by default. Highlighting includes `for` and `in`, proof
+keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
+`ensures`. Other text files open as plain text.
 
 Jem accepts regular UTF-8 files up to 8 MiB without NUL. It inserts LF.
 Open and save use synchronous local file I/O. Saving compares the original
@@ -277,11 +284,11 @@ busy VM. Reload with F5.
 
 ## Jihoop language server
 
-Build Jem and Jihoop Script 0.3.0 or later. From the
-workspace root, try the example with the local builds.
+Use Jihoop 0.19.0 and Jihoop Script 0.5.0. From the workspace root,
+try the example with the local builds.
 
 ```sh
-export JIHOOP_SCRIPT="$PWD/jihoop-script/out/jihoop-script"
+export JIHOOP_SCRIPT="$PWD/jihoop-script/out/bin/jihoop-script"
 jem/out/jem --lsp jihoop-script/examples/script/native.jhps
 ```
 
@@ -290,7 +297,7 @@ to read its signature or **F12** (`goto-definition`) to visit its declaration
 in `math.jhp`. **Ctrl+Tab** cycles back to the script. Type `pri` on a new
 line and press **Ctrl+Space** (`complete-symbol`). Filter by typing or use
 the arrow keys, then press Enter to accept or Escape to cancel. **Ctrl+Z**
-undoes the completion. All three commands are available through Alt+X.
+undoes the completion. The commands are also available through Alt+X.
 
 `--lsp` enables live diagnostics on startup. The first language command
 also enables them. Jem underlines the first error and displays its message
@@ -302,8 +309,33 @@ integration. If the runtime fails, check `JIHOOP_SCRIPT` and press F1 to retry.
 
 The worker synchronizes up to 128 files and 32 MiB in total. It sends only
 changed text after the first check. A job times out after 20 seconds. Jem
-discards stale results when a file changes and cancels pending navigation
-or completion when you move the cursor or switch buffers.
+discards stale results when a file changes and cancels pending navigation,
+completion and quick fixes when you move the cursor or switch buffers.
+
+### Try a quick fix
+
+Open a new file with `jem --lsp first.jhp`. Type this example with a single
+`=` on line 2 to see why a comparison needs `==`.
+
+```jihoop
+let answer = 42
+if answer = 42 {
+    println("Correct!")
+}
+```
+
+Press **Ctrl+.** (Control and period) or use **Alt+X** → `quick-fix`.
+Jem looks for a fix to the first underlined error wherever your cursor is.
+Read **Why**, **Before** and **After**, then press **Enter** to apply or
+**Esc** to cancel. **Ctrl+Z** undoes the edit. Save separately with **Ctrl+S**.
+
+![Jem explaining the comparison and previewing the change from = to ==](examples/quick-fix.png)
+
+The preview shows the line that will change. For an assignment to an
+immutable variable, that may be the earlier `let` declaration. Jem accepts
+one short replacement on one line of the active `.jhp` file. It ignores
+commands, edits to other files and multi-edit suggestions. A quick fix
+never runs the program or writes to disk.
 
 ## Responsiveness and LSP input
 
@@ -333,10 +365,10 @@ method and field names.
 
 ## Focused verification
 
-With a Script build that supports `lsp`, run `jbuild test lsp` for
-cross-language navigation, stale replies, completion and recovery. Run
-`jbuild test lsp-ui/edit` with jway and Vulkan to check the underline,
-F12 and completion in a private display.
+Run `jbuild test lsp extensions/quickfix` for cross-language navigation,
+stale replies, completion and safe quick fixes. With jway and Vulkan,
+`jbuild test lsp-ui/edit lsp-ui/fix` checks the underline, F12,
+completion and quick fix preview in a private display.
 
 `jbuild test input/version compile/linux` checks the version without opening
 a window and verifies the CPU and code segment for both Linux builds.

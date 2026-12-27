@@ -50,11 +50,13 @@ Mouse selection and wheel scrolling work in the text area. IME preedit
 stays outside undo history. The editor uses tui's common cluster boundaries
 for Hangul, accents and joined emoji. Font coverage and complex shaping
 follow gui. Only Jihoop (`.jhp`) and Jihoop Script (`.jhps`) files receive
-syntax highlighting by default. Other text files open as plain text.
+syntax highlighting by default. Highlighting includes `for` and `in`, proof
+keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
+`ensures`. Other text files open as plain text.
 
 ## Jihoop and Script language tools
 
-Start `jem --lsp example.jhps` with Jihoop Script 0.3.0 or later.
+Use Jihoop 0.19.0 and Jihoop Script 0.5.0. Start `jem --lsp example.jhps`.
 Set `JIHOOP_SCRIPT` to its path if necessary.
 The first language command can also start the server. Safe mode disables it.
 Jem underlines the first compiler error and shows the reason in the footer.
@@ -66,9 +68,35 @@ files. It leaves the script's top-level code unexecuted.
 | F12 | `goto-definition` | Open a declaration, including a native Jihoop function imported into Script |
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Space | `complete-symbol` | Filter candidates and confirm one with Enter |
+| Ctrl+. | `quick-fix` | Review a correction for the first underlined error in a `.jhp` file |
 
 For example, type `pri` in a script, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
+
+## Try a quick fix
+
+Run `jem --lsp first.jhp`. Enter this example with a single `=` in the
+condition so the compiler can explain the mistake.
+
+```jihoop
+let answer = 42
+if answer = 42 {
+    println("Correct!")
+}
+```
+
+Press **Ctrl+.** (Control and period) or use **Alt+X** → `quick-fix`.
+Read **Why** and compare **Before** with **After**. Here `==` checks
+equality. Press **Enter** to accept or **Esc** to cancel. Undo with
+**Ctrl+Z** and save separately with **Ctrl+S**.
+
+![The quick fix preview explains when to use ==](@/quick-fix.png)
+
+The line number shows where the edit goes. An error at an assignment may
+lead to a fix at an earlier declaration, changing `let` to `var`. Jem
+checks the active file, cursor, selection and open document versions again
+before applying the suggestion. Only one short, single-line replacement in
+the active `.jhp` is supported. No commands run and no files are saved.
 
 ## File size and conflicts
 

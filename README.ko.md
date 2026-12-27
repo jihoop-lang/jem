@@ -1,4 +1,4 @@
-# Jem 0.2.0
+# Jem 0.3.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhps) · [테스트 계획](build.jbuild)
 
@@ -8,20 +8,24 @@ Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 텍스
 Jihoop Script로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
 Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당합니다.
 
+Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 써 보세요.
+오류가 난 이유를 읽고 컴파일러가 제안한 변경을 적용 전에 확인할 수 있습니다.
+
 ![Jem에서 두 파일을 열고 아래 터미널에서 hello.jhp를 실행한 화면](examples/terminal.png)
 
 ## jpm으로 설치하기
 
-Wayland를 사용하는 Linux x86-64 또는 AArch64에서 확장 기능에 필요한
-Jihoop Script와 내장 터미널이 있는 편집기 Jem을 설치합니다.
+Wayland를 사용하는 Linux x86-64 또는 AArch64에서 네이티브 프로그램용
+Jihoop, 확장 기능과 언어 도구용 Jihoop Script, 편집기 Jem을 설치합니다.
 
 ```sh
-jpm install jihoop-script --tag v0.3.0
-jpm install jem --tag v0.2.0
+jpm install jihoop --tag v0.19.0
+jpm install jihoop-script --tag v0.5.0
+jpm install jem --tag v0.3.0
 jem
 ```
 
-[배포본](https://github.com/jihoop-lang/jem/releases/tag/v0.2.0)에는 기본 확장과
+[배포본](https://github.com/jihoop-lang/jem/releases/tag/v0.3.0)에는 기본 확장과
 나눔고딕 글꼴이 들어 있습니다. Script 없이 편집하려면 `jem --safe-mode`로
 실행하세요.
 
@@ -30,7 +34,7 @@ jem
 형제 프로젝트가 빌드된 Jihoop Project 루트에서 실행합니다.
 
 ```sh
-export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out:$PWD/jihoop/out:$PATH"
+export PATH="$PWD/jbuild/out:$PWD/jihoop-script/out/bin:$PWD/jihoop/out:$PATH"
 (cd jem && jihoop fetch --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jbuild -C jem build
 jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
@@ -42,7 +46,7 @@ jem/out/jem jem/examples/init.jhps jem/examples/hello.jhp
 이 단축키는 예제 설정에 들어 있습니다. **Alt+T**로 패널을 숨길 수 있고
 **F5**로 임시 설정을 해제할 수 있습니다.
 
-Jihoop 0.17.0, Jihoop Script 0.3.0, jbuild 0.2.0, Linux x86-64 또는 AArch64, glibc
+Jihoop 0.19.0, Jihoop Script 0.5.0, jbuild 0.2.1, Linux x86-64 또는 AArch64, glibc
 2.34 이상, libxkbcommon, Vulkan 1.1과 Wayland 세션이 필요합니다.
 위의 fetch 명령은 [jihoop.jihoop](jihoop.jihoop)에 지정한 릴리스 태그에 해당하는
 커밋을 [jihoop.lock](jihoop.lock)에서 읽어 이웃한 Git 저장소에서 가져옵니다.
@@ -222,13 +226,16 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
 | F12, F1, Ctrl+Space | [정의로 이동, 이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
+| Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
 | Ctrl+G, Escape | 실행 중인 스크립트 중단, 입력창 닫기 또는 선택 해제 |
 
 마우스 드래그로 선택하고 휠로 스크롤할 수 있습니다. 한글 조합 중인
 글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자, 이어진 이모지의
 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
 따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)과 Jihoop Script(`.jhps`)에만
-적용합니다. 그 밖의 텍스트 파일은 일반 텍스트로 엽니다.
+적용합니다. 반복문의 `for`와 `in`, 증명에 쓰이는 `def`, `theorem`, `by`,
+계약을 나타내는 `requires`와 `ensures`도 강조합니다. 그 밖의 텍스트 파일은
+일반 텍스트로 엽니다.
 
 NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 열며 새 줄에는 LF를 넣습니다.
 파일 열기와 저장은 동기식입니다. 저장 전 디스크와 원본을 비교한 뒤
@@ -282,11 +289,11 @@ VM이 없으면 회색입니다. 한 번에 명령 하나를 처리합니다. �
 
 ## Jihoop 언어 서버
 
-Jem과 Jihoop Script 0.3.0 이상을 빌드하세요. 작업 공간
+Jihoop 0.19.0과 Jihoop Script 0.5.0을 사용하세요. 작업 공간
 최상위 디렉터리에서 로컬 빌드로 예제를 열 수 있습니다.
 
 ```sh
-export JIHOOP_SCRIPT="$PWD/jihoop-script/out/jihoop-script"
+export JIHOOP_SCRIPT="$PWD/jihoop-script/out/bin/jihoop-script"
 jem/out/jem --lsp jihoop-script/examples/script/native.jhps
 ```
 
@@ -295,7 +302,7 @@ jem/out/jem --lsp jihoop-script/examples/script/native.jhps
 **Ctrl+Tab**으로 스크립트에 돌아와 새 줄에 `pri`를 입력하고 **Ctrl+Space**
 (`complete-symbol`)를 누르세요. 이어서 글자를 입력하거나 방향키로 후보를 골라
 Enter로 확정하고 Escape로 취소할 수 있습니다. **Ctrl+Z**로 자동 완성을 되돌립니다.
-세 명령 모두 Alt+X에서 실행할 수 있습니다.
+이 명령들은 Alt+X에서도 실행할 수 있습니다.
 
 `--lsp`로 시작하거나 처음으로 언어 명령을 실행하면 실시간 진단이 켜집니다.
 Jem은 첫 오류에 밑줄을 긋고 하단에 설명을 표시합니다. [클라이언트](extensions/lsp.jhps)는
@@ -306,7 +313,34 @@ Jem은 첫 오류에 밑줄을 긋고 하단에 설명을 표시합니다. [클�
 
 최대 128개 파일, 합계 32 MiB까지 동기화합니다. 처음 검사한 뒤에는 바뀐 파일의
 내용만 보냅니다. 요청당 제한 시간은 20초입니다. 파일이 바뀌면 이전 결과를 버리고
-커서를 옮기거나 버퍼를 전환하면 대기 중인 정의 이동과 자동 완성을 취소합니다.
+커서를 옮기거나 버퍼를 전환하면 대기 중인 정의 이동, 자동 완성, 빠른 수정을
+취소합니다.
+
+### 빠른 수정 체험하기
+
+`jem --lsp first.jhp`로 새 파일을 여세요. 아래 예제처럼 두 번째 줄에
+`=`를 하나만 입력해 보세요. 값을 비교할 때 왜 `==`가 필요한지 알 수 있습니다.
+
+```jihoop
+let answer = 42
+if answer = 42 {
+    println("Correct!")
+}
+```
+
+**Ctrl+.**(Ctrl과 마침표)를 누르거나 **Alt+X**에서 `quick-fix`를 실행하세요.
+커서 위치와 관계없이 밑줄이 그어진 첫 오류에 대한 제안을 보여 줍니다.
+**Why**에서 이유를 읽고 **Before**와 **After**를 비교하세요.
+**Enter**로 적용하거나 **Esc**로 취소할 수 있습니다. **Ctrl+Z**는 변경을
+되돌립니다. 저장하려면 **Ctrl+S**를 누르세요.
+
+![Jem이 비교 연산자를 설명하고 =를 ==로 바꾸는 모습을 보여 주는 화면](examples/quick-fix.png)
+
+미리 보기에는 실제로 바뀔 줄 번호가 표시됩니다. 예를 들어 값을 바꿀 수 없는
+변수에 대입했다면 앞에서 `let`으로 선언한 줄을 고칠 수 있습니다.
+현재 `.jhp` 파일의 한 줄에서 짧은 부분 하나만 바꿀 수 있습니다. 명령 실행,
+다른 파일의 편집, 여러 곳을 한꺼번에 바꾸는 제안은 무시합니다.
+빠른 수정은 프로그램을 실행하거나 파일을 저장하지 않습니다.
 
 ## 응답성과 LSP 입력
 
@@ -333,9 +367,10 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 
 ## 검증
 
-`lsp`를 지원하는 Script 빌드에서 `jbuild test lsp`로 두 언어 간 이동, 오래된
-응답 무시, 자동 완성과 오류 복구를 검사하세요. jway와 Vulkan이 있다면
-`jbuild test lsp-ui/edit`으로 비공개 화면에서 밑줄, F12와 자동 완성을 확인할 수 있습니다.
+`jbuild test lsp extensions/quickfix`로 두 언어 간 이동, 오래된 응답 무시,
+자동 완성과 빠른 수정의 안전성을 검사하세요. jway와 Vulkan이 있다면
+`jbuild test lsp-ui/edit lsp-ui/fix`로 비공개 화면에서 밑줄, F12, 자동 완성,
+빠른 수정 미리 보기를 확인할 수 있습니다.
 
 `jbuild test input/version compile/linux`는 창을 열지 않고 버전을 확인하고
 두 Linux 아키텍처용 실행 파일을 빌드해 CPU와 코드 영역을 검사합니다.
