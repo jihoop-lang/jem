@@ -20,6 +20,7 @@ import std.path
 
 pub const SYNC = 83 // S
 pub const DEFINITION = 68 // D
+pub const TYPE_DEFINITION = 84 // T
 pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
@@ -46,13 +47,14 @@ pub struct Location { path: *u8, line: i64, column: i64 }
 pub struct Choice { label: *u8, detail: *u8, target: *Location }
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
-    ok: bool, error: *u8, row: i64, start: i64, end: i64
-    hover: *u8
+    ok: bool, can_type_definition: bool
+    error: *u8, row: i64, start: i64, end: i64, hover: *u8
     choices: [128]Choice, offered: i64, fix: Fix
 }
 
 pub struct Client {
-    enabled: bool, runtime: *u8, entries: **u8, sequence: i64, can_fix: bool
+    enabled: bool, runtime: *u8, entries: **u8, sequence: i64
+    can_fix: bool, can_type_definition: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -324,9 +326,11 @@ pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
     &r.choices[c.signature_index]
 }
 
+pub fn is_definition(kind: i64) -> bool { kind == DEFINITION || kind == TYPE_DEFINITION }
+
 pub fn definition(c: *Client, w: *ws.Workspace, prefix: *u8, index: i64) -> *Location {
     let r = report(c, w)
-    if r == null || !r.ok || r.action.kind != DEFINITION || !same_cursor(c, w, &r.action) { return null }
+    if r == null || !r.ok || !is_definition(r.action.kind) || !same_cursor(c, w, &r.action) { return null }
     let item = choice(c, prefix, index)
     if item == null { null } else { item.target }
 }

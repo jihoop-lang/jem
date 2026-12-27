@@ -1,0 +1,4 @@
+struct Point { x: i64 }
+let x = 42
+let point = Point { x }
+println(point.x)

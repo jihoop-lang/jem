@@ -458,7 +458,8 @@ fn footer(e: *Editor) -> bool {
                 return label(e, 94, y, "Ctrl+.  Fix", MINT) && clipped(e, 211, y, right - 219, hint, color)
             }
         } else if r != null && !e.language.busy {
-            hint = "LSP    F1  Info    F12  Definition    Ctrl Space  Complete"
+            hint = if r.can_type_definition { "LSP   F1  Info   F12  Definition   Ctrl F12  Type   Ctrl Space  Complete" }
+                else { "LSP    F1  Info    F12  Definition    Ctrl Space  Complete" }
         }
         return clipped(e, 94, y, right - 102, hint, color)
     }

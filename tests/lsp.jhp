@@ -238,6 +238,54 @@ fn definitions(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn type_definition(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let lib = mem.join(w.arena, root, "/점 #%.jhp")
+    if !ed.visit(e, lib) { return 1 }
+    let points = w.active
+    let record = "// draft\r\npub struct 좌표 { x: i64 }\r\npub fn make() = 좌표 { x: 42 }\r\n"
+    let code = "import \"점 #%.jhp\" { make }\r\nlet 위치 = make()\r\nprintln(\"🌱\", 위치.x)\r\n"
+    doc.insert(&points.d, record, length(record))
+    ed.select_buffer(e, src)
+    let d = &src.d
+    doc.insert(d, code, length(code))
+    if !lsp.jump(d, 2, length("println(\"🌱\", 위")) { return 2 }
+    let point = d.point
+    // Start the server from the shortcut, before capabilities are known.
+    ed.key(e, ui.F12, ui.CTRL)
+    if !settle(e) || e.language.last == null || !e.language.last.ok || e.language.last.error[0] != 0 { return 3 }
+    let pid = e.language.child.pid
+    let supported = e.language.last.can_type_definition
+    let unavailable = "This server does not support type definitions. Use F12 for the symbol."
+    if supported {
+        if w.active != points || points.d.point != length("// draft\r\npub struct ") { return 4 }
+        ed.select_buffer(e, src)
+    } else if w.active != src || e.notice == null || !equal(e.notice, unavailable) { return 5 }
+    if e.prompt != 0 || d.point != point || pid <= 0 { return 6 }
+    // F12 still visits the binding, including on 0.20.1.
+    ed.key(e, ui.F12, 0)
+    if !settle(e) || w.active != src || d.row != 1 || doc.column(d) != 4 || e.language.child.pid != pid { return 7 }
+    // The field is an i64, with no user-defined type to visit.
+    if !lsp.jump(d, 2, length("println(\"🌱\", 위치.")) { return 8 }
+    let field = d.point
+    ed.key(e, 'x', ui.ALT)
+    mem.append_string(e.input, "goto-type")
+    let name = ed.suggestion(e, 0)
+    if name == null || !equal(name, "goto-type-definition") || ed.suggestion(e, 1) != null { return 9 }
+    ed.key(e, 13, 0)
+    let expected = if supported { "No type definition at cursor" } else { unavailable }
+    if !settle(e) || e.notice == null || !equal(e.notice, expected) || d.point != field || w.active != src { return 10 }
+    doc.move(d, point, false)
+    ed.key(e, ui.F12, ui.CTRL)
+    if ed.poll_language(e, os_millis()) < 0 { return 11 }
+    ed.key(e, 27, 0)
+    if !settle(e) || e.notice != null || e.prompt != 0 || w.active != src || d.point != point { return 12 }
+    if e.language.child.pid != pid || w.count != 2 || !matches(d, code) || !matches(&points.d, record) ||
+        os_file_info(lib, false).status != -2 || os_file_info(src.file.path, false).status != -2 { return 13 }
+    0
+}
+
 fn fix(e: *ed.Editor, root: *u8) -> i64 {
     let w = &e.buffers
     ed.key(e, '.', ui.CTRL)
@@ -502,6 +550,9 @@ fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
         e.language.enabled || e.language.busy { return 4 }
     ed.key(e, ui.F12, 0)
     if e.notice == null || e.language.enabled || e.language.busy { return 1 }
+    ed.key(e, ui.F12, ui.CTRL)
+    if e.notice == null || !equal(e.notice, "Language server disabled in safe mode") ||
+        e.language.enabled || e.language.busy { return 6 }
     e.safe = false
     let runtime = e.language.runtime
     e.language.runtime = "/no-such-jem-runtime"
@@ -535,6 +586,9 @@ pub fn test_bridge(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", bridge) 
 
 // Choose either definition of a shorthand field across two unsaved files.
 pub fn test_definitions(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", definitions) }
+
+// Visit a value's inferred type across unsaved imports or keep F12 working on older servers.
+pub fn test_type_definition(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", type_definition) }
 
 // Pick and undo a completion next to Unicode text and respect grapheme boundaries.
 pub fn test_complete(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", complete) }

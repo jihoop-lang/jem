@@ -222,7 +222,8 @@ and keeps processing output in the background.
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
-| F12, F1, Ctrl+Space | [Go to definition, inspect a name, complete a symbol](#jihoop-language-server) |
+| F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
+| F1, Ctrl+Space | [Inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
@@ -364,6 +365,17 @@ You can also ask from an unfinished call. If a generic call has several
 inferred signatures, press the shortcut again to cycle through them.
 Press Escape or move the cursor to dismiss the hint.
 
+Open [points.jhp](examples/points.jhp) and put the cursor on `point` in
+`println(point.x)`. **F12** takes you to `let point`. From the same use,
+**Ctrl+F12** (`goto-type-definition`) takes you to `struct Point`.
+Jem can follow an inferred struct or enum type into an unsaved import.
+Built-in types such as `i64` have no declaration to visit.
+
+**Ctrl+F12** requires a Jihoop language server that advertises
+`typeDefinitionProvider`. Set `JIHOOP` to a supporting development build
+before starting Jem. With Jihoop 0.20.1, Jem shows a notice and keeps
+your cursor in place. **F12** still works.
+
 On the `x` in `Point { x }`, **F12** offers both the local variable and the
 field declaration. The **Go to** list shows each file, line and UTF-8 byte
 column, starting at 1. Filter by filename or use ↑ and ↓, then press Enter.
@@ -465,8 +477,10 @@ buffer and worker tests at both optimization levels, language server tests
 and checks for both Linux targets with `jihoop ci`. Select display groups separately.
 
 Run `jihoop test lsp extensions/quickfix` for cross-module navigation,
-stale replies, parameter hints, completion and safe quick fixes. With jway
-and Vulkan, `jihoop test lsp_ui` checks the underline, F12 and its picker,
+stale replies, parameter hints, completion and safe quick fixes.
+`jihoop test lsp/type_definition` checks the type jump or the notice
+on older servers. With jway and Vulkan, `jihoop test lsp_ui` checks
+the underline, F12, Ctrl+F12, the definition picker,
 parameter hints, completion and both quick fix previews in a private display.
 
 `jihoop test input/version compile/linux` checks the version without opening

@@ -140,6 +140,47 @@ pub fn test_edit(ctx: *Context) {
     finish(w)
 }
 
+// Distinguish a value's type from its binding, retaining F12 on older servers.
+pub fn test_type_definition(ctx: *Context) {
+    let file = "points.jhp"
+    let code = read(ctx, "examples/points.jhp")
+    let d = desktop(ctx, 980, 660)
+    write(ctx, file, code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    // Put the caret on point in println(point.x).
+    let mint: str = "\xc0\xe1\x73\xff"
+    let edit: str = "\x3e\x3e\x20\xff"
+    way.motion(w, 161, 145)
+    way.click(w)
+    way.wait_pixels(w, fn img => pixel(img, 160, 145) == mint && pixel(img, 20, 640) == edit)
+    way.key_down(w, "Ctrl")
+    definition(w)
+    way.key_up(w, "Ctrl")
+    // A server without typeDefinition leaves the caret in place and
+    // replaces the EDIT badge with a notice.
+    let img = way.wait_pixels(w, fn img => pixel(img, 150, 70) == mint ||
+        (pixel(img, 160, 145) == mint && pixel(img, 20, 640) != edit))
+    screenshot(d, "lsp-type")
+    if pixel(img, 150, 70) == mint {
+        way.key(w, "Shift+End")
+        way.key(w, "Ctrl+c")
+        way.sync(w)
+        expect_equal(way.clipboard_get(d), "Point { x: i64 }")
+        way.click(w)
+    }
+    definition(w)
+    way.wait_pixels(w, fn img => pixel(img, 120, 120) == mint)
+    way.key(w, "Shift+End")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "point = Point { x }")
+    expect_equal(read(ctx, file), code)
+    way.request_close(w)
+    finish(w)
+}
+
 // Follow the field alternative from the two-row definition picker.
 pub fn test_definitions(ctx: *Context) {
     let d = desktop(ctx, 980, 660)

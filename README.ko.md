@@ -229,7 +229,8 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
-| F12, F1, Ctrl+Space | [정의로 이동, 이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
+| F12, Ctrl+F12 | [심벌 정의로 이동, 타입 정의로 이동](#jihoop-언어-서버) |
+| F1, Ctrl+Space | [이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
 | Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
@@ -372,6 +373,17 @@ jem/out/jem --lsp jem/examples/square.jhp
 추론된 시그니처가 여러 개라면 같은 단축키를 다시 눌러 차례로 확인하세요.
 Escape를 누르거나 커서를 옮기면 안내가 사라집니다.
 
+[points.jhp](examples/points.jhp)를 열고 `println(point.x)`의 `point`에
+커서를 놓으세요. **F12**를 누르면 `let point`로 이동합니다. 같은 위치에서
+**Ctrl+F12**(`goto-type-definition`)를 누르면 `struct Point`로 이동합니다.
+추론된 구조체나 열거형이 아직 저장하지 않은 모듈에 정의되어 있어도
+찾아갑니다. `i64` 같은 내장 타입에는 이동할 선언이 없습니다.
+
+**Ctrl+F12**를 사용하려면 Jihoop 언어 서버가 `typeDefinitionProvider`를
+지원해야 합니다. Jem을 시작하기 전에 `JIHOOP`을 이 기능이 있는 개발 버전의
+실행 파일 경로로 설정하세요. Jihoop 0.20.1에서는 안내 문구가 나타나고
+커서는 그대로 유지됩니다. **F12**는 계속 쓸 수 있습니다.
+
 `Point { x }`의 `x`에서 **F12**를 누르면 지역 변수와 필드 선언 중 하나를
 고를 수 있습니다. **Go to** 목록에는 파일 이름과 1부터 세는 줄 번호,
 UTF-8 바이트 기준 열 번호가 표시됩니다. 파일 이름을 입력해 목록을 좁히거나
@@ -476,8 +488,10 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 빌드 검사를 실행합니다. 화면 검사는 해당 그룹을 직접 선택하세요.
 
 `jihoop test lsp extensions/quickfix`로 모듈 사이의 이동, 오래된 응답 무시,
-매개변수 안내, 자동 완성과 빠른 수정의 안전성을 검사하세요. jway와 Vulkan이
-있다면 `jihoop test lsp_ui`로 비공개 화면에서 밑줄, F12 이동과 정의 선택 목록,
+매개변수 안내, 자동 완성과 빠른 수정의 안전성을 검사하세요.
+`jihoop test lsp/type_definition`은 타입 정의로 이동하거나 구버전 서버에서
+안내 문구를 표시하는지 검사합니다. jway와 Vulkan이 있다면
+`jihoop test lsp_ui`로 비공개 화면에서 밑줄, F12와 Ctrl+F12 이동, 정의 선택 목록,
 매개변수 안내, 자동 완성과 두 가지 빠른 수정 미리 보기를 확인할 수 있습니다.
 
 `jihoop test input/version compile/linux`는 창을 열지 않고 버전을 확인하고

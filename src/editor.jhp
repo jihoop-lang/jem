@@ -364,15 +364,16 @@ pub fn run(e: *Editor, name: *u8) {
     let config = equal(name, "reload-config")
     if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
-    let fix = equal(name, "quick-fix")
-    let signature = equal(name, "show-signature")
-    if fix || signature || equal(name, "goto-definition") || equal(name, "show-hover") || equal(name, "complete-symbol") {
+    let action = if equal(name, "quick-fix") { lsp.FIX }
+        else if equal(name, "show-signature") { lsp.SIGNATURE }
+        else if equal(name, "goto-definition") { lsp.DEFINITION }
+        else if equal(name, "goto-type-definition") { lsp.TYPE_DEFINITION }
+        else if equal(name, "show-hover") { lsp.HOVER }
+        else if equal(name, "complete-symbol") { lsp.COMPLETE } else { 0 }
+    if action != 0 {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
-        if fix && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
+        if action == lsp.FIX && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
         if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
-        let action = if fix { lsp.FIX } else if signature { lsp.SIGNATURE }
-            else if equal(name, "goto-definition") { lsp.DEFINITION }
-            else if equal(name, "show-hover") { lsp.HOVER } else { lsp.COMPLETE }
         if action == lsp.COMPLETE && d.point != d.mark { e.notice = "Clear the selection first"; return }
         lsp.request(&e.language, w, action)
         return
@@ -595,7 +596,10 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             run(e, if mods == ui.SHIFT { "find-previous" } else { "find-next" })
             return
         }
-        if code == ui.F12 && mods == 0 { run(e, "goto-definition"); return }
+        if code == ui.F12 && (mods == 0 || mods == ui.CTRL) {
+            run(e, if mods == ui.CTRL { "goto-type-definition" } else { "goto-definition" })
+            return
+        }
         if code == ui.F1 && mods == 0 { run(e, "show-hover"); return }
         if e.host.busy && e.host.reload && (mods & (ui.CTRL | ui.ALT)) != 0 && c >= 'a' && c <= 'z' {
             e.notice = "Loading commands. Try the shortcut again."
@@ -817,9 +821,13 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
         e.dirty = true
         let r = c.last
         if e.prompt == 0 && e.confirm == 0 {
-            if action == lsp.DEFINITION {
-                if r.offered == 0 { e.notice = "No definition at cursor" }
-                else if r.offered == 1 { follow_definition(e, "", 0) }
+            if lsp.is_definition(action) {
+                if action == lsp.TYPE_DEFINITION && !r.can_type_definition {
+                    e.notice = "This server does not support type definitions. Use F12 for the symbol."
+                } else if r.offered == 0 {
+                    e.notice = if action == lsp.TYPE_DEFINITION { "No type definition at cursor" }
+                        else { "No definition at cursor" }
+                } else if r.offered == 1 { follow_definition(e, "", 0) }
                 else { prompt(e, DEFINITIONS) }
             } else if action == lsp.HOVER {
                 if r.hover == null || length(r.hover) > 2048 { e.notice = "No information at cursor" }

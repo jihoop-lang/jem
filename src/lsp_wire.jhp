@@ -126,6 +126,9 @@ fn initialize(c: *Client) -> bool {
     let encoding = json.get(caps, "positionEncoding")
     if encoding == null || !equal(encoding, "utf-8") { return false }
     c.can_fix = json.enabled(caps, "codeActionProvider")
+    let types = json.field(caps, "typeDefinitionProvider")
+    c.can_type_definition = json.enabled(caps, "typeDefinitionProvider") ||
+        (types != null && types.kind == json.OBJECT)
     let ready = begin(c, "initialized", false)
     mem.append_string(ready, "{}")
     send(c, ready)
@@ -148,6 +151,7 @@ fn position(b: *mem.Buffer, row: i64, col: i64) {
 
 fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> *json.Value {
     let method = if kind == DEFINITION { "textDocument/definition" }
+    else if kind == TYPE_DEFINITION { "textDocument/typeDefinition" }
     else if kind == SIGNATURE { "textDocument/signatureHelp" }
     else if kind == COMPLETE { "textDocument/completion" } else { "textDocument/hover" }
     let b = document(c, method, uri, true)
@@ -155,6 +159,13 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> *json.Value {
     position(b, row, col)
     mem.push(b, 125)
     call(c, b)
+}
+
+// A position query normally drains the active file's diagnostics. A fix
+// needs them first, and an older server must not receive a type query.
+fn queries_position(r: *Result) -> bool {
+    let kind = r.action.kind
+    kind != FIX && (kind != TYPE_DEFINITION || r.can_type_definition)
 }
 
 fn changed(c: *Client, i: i64) -> bool {
@@ -175,9 +186,8 @@ fn changed(c: *Client, i: i64) -> bool {
         mem.append_string(b, if opening { "}}" } else { "}]}" })
     }
     if !send(c, b) { return false }
-    // The server checks synchronously. Drain the response before writing
-    // another large snapshot, and before a fix reads the diagnostic range.
-    if c.job.active == i && c.next.action.kind != FIX { return true }
+    // Drain the response before writing another large snapshot.
+    if c.job.active == i && queries_position(c.next) { return true }
     query(c, file.uri, SYNC, 0, 0) != null
 }
 
@@ -286,7 +296,7 @@ fn answer(r: *Result, result: *json.Value) -> bool {
     if result == null { return false }
     if result.kind == json.NIL { return true }
     let kind = r.action.kind
-    if kind == DEFINITION { return definitions(r, result) }
+    if is_definition(kind) { return definitions(r, result) }
     if kind == SIGNATURE { return signatures(r, result) }
     if kind == HOVER {
         r.hover = clean(r.storage, json.field(json.field(result, "contents"), "value"), 500)
@@ -312,6 +322,8 @@ fn answer(r: *Result, result: *json.Value) -> bool {
 fn synchronize(c: *Client) -> bool {
     let job = c.job
     let r = c.next
+    // The UI reads this snapshot, even while a new worker starts a server.
+    r.can_type_definition = c.can_type_definition
     let cwd = path.cwd(job.arena)
     if cwd == null { return false }
     for i in 0..r.count {
@@ -337,7 +349,7 @@ fn synchronize(c: *Client) -> bool {
     let file = &r.files[job.active]
     if r.action.kind == FIX {
         if !quick_fix(c, file) { return false }
-    } else if !answer(r, query(c, file.uri, r.action.kind, job.row, job.col)) { return false }
+    } else if queries_position(r) && !answer(r, query(c, file.uri, r.action.kind, job.row, job.col)) { return false }
     let err = &file.issue
     r.error = err.text
     r.row = err.row
