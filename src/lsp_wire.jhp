@@ -56,7 +56,11 @@ fn read(c: *Client) -> *json.Value {
         if n <= 0 { return null }
         let data = mem.alloc(a, n)
         if !transfer(c, data, n, false) { return null }
-        return json.parse(a, data, n)
+        let msg = json.parse(a, data, n)
+        if msg == null && c.next.action.kind == REFERENCES {
+            c.next.reference_error = "Invalid or oversized references reply. Press F1 to reconnect."
+        }
+        return msg
     }
     null
 }
@@ -110,7 +114,7 @@ fn call(c: *Client, b: *mem.Buffer) -> *json.Value {
     while true {
         let msg = read(c)
         if msg == null { return null }
-        if json.integer(json.field(msg, "id")) == c.sequence { return json.field(msg, "result") }
+        if json.integer(json.field(msg, "id")) == c.sequence { return msg }
         let method = json.get(msg, "method")
         if method != null && equal(method, "textDocument/publishDiagnostics") &&
             !diagnostics(c.next, json.field(msg, "params")) { return null }
@@ -118,17 +122,21 @@ fn call(c: *Client, b: *mem.Buffer) -> *json.Value {
     null
 }
 
+fn provider(caps: *json.Value, name: *u8) -> bool {
+    let options = json.field(caps, name)
+    json.enabled(caps, name) || (options != null && options.kind == json.OBJECT)
+}
+
 fn initialize(c: *Client) -> bool {
     c.sequence = 0
     let init = begin(c, "initialize", true)
     mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]}}}`)
-    let caps = json.field(call(c, init), "capabilities")
+    let caps = json.field(json.field(call(c, init), "result"), "capabilities")
     let encoding = json.get(caps, "positionEncoding")
     if encoding == null || !equal(encoding, "utf-8") { return false }
     c.can_fix = json.enabled(caps, "codeActionProvider")
-    let types = json.field(caps, "typeDefinitionProvider")
-    c.can_type_definition = json.enabled(caps, "typeDefinitionProvider") ||
-        (types != null && types.kind == json.OBJECT)
+    c.can_type_definition = provider(caps, "typeDefinitionProvider")
+    c.can_references = provider(caps, "referencesProvider")
     let ready = begin(c, "initialized", false)
     mem.append_string(ready, "{}")
     send(c, ready)
@@ -149,23 +157,35 @@ fn position(b: *mem.Buffer, row: i64, col: i64) {
     mem.push(b, 125)
 }
 
-fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> *json.Value {
+fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
     let method = if kind == DEFINITION { "textDocument/definition" }
     else if kind == TYPE_DEFINITION { "textDocument/typeDefinition" }
+    else if kind == REFERENCES { "textDocument/references" }
     else if kind == SIGNATURE { "textDocument/signatureHelp" }
     else if kind == COMPLETE { "textDocument/completion" } else { "textDocument/hover" }
     let b = document(c, method, uri, true)
     mem.append_string(b, `},"position":`)
     position(b, row, col)
+    if kind == REFERENCES { mem.append_string(b, `,"context":{"includeDeclaration":false}`) }
     mem.push(b, 125)
-    call(c, b)
+    let reply = call(c, b)
+    // A refused query (for example, too many references) leaves the
+    // synchronized files and the stdio session usable for the next request.
+    if kind == REFERENCES && json.field(reply, "error") != null {
+        c.next.reference_error = "Server could not list references. Try fewer open files."
+        return true
+    }
+    let result = json.field(reply, "result")
+    if kind == SYNC { return result != null }
+    answer(c.next, result)
 }
 
 // A position query normally drains the active file's diagnostics. A fix
-// needs them first, and an older server must not receive a type query.
+// needs them first. Skip queries the server did not advertise.
 fn queries_position(r: *Result) -> bool {
     let kind = r.action.kind
-    kind != FIX && (kind != TYPE_DEFINITION || r.can_type_definition)
+    kind != FIX && (kind != TYPE_DEFINITION || r.can_type_definition) &&
+        (kind != REFERENCES || r.can_references)
 }
 
 fn changed(c: *Client, i: i64) -> bool {
@@ -188,7 +208,7 @@ fn changed(c: *Client, i: i64) -> bool {
     if !send(c, b) { return false }
     // Drain the response before writing another large snapshot.
     if c.job.active == i && queries_position(c.next) { return true }
-    query(c, file.uri, SYNC, 0, 0) != null
+    query(c, file.uri, SYNC, 0, 0)
 }
 
 fn quick_fix(c: *Client, file: *Revision) -> bool {
@@ -202,17 +222,19 @@ fn quick_fix(c: *Client, file: *Revision) -> bool {
     mem.append_string(b, `,"end":`)
     position(b, err.last, err.end)
     mem.append_string(b, `},"context":{"diagnostics":[],"only":["quickfix"]}}`)
-    let actions = call(c, b)
+    let actions = json.field(call(c, b), "result")
     if actions == null { return false }
     let fix = fixes.replacement(c.next.storage, file.uri, actions)
     if fix != null { c.next.fix = *fix }
     true
 }
 
-// A shorthand initializer can name both a local binding and a record
-// field. Keep the server's order and retain paths past the frame reset.
-fn definitions(r: *Result, result: *json.Value) -> bool {
+// Keep the server's order and retain paths past the frame reset. Only
+// count the remainder if a references list exceeds the picker's limits.
+fn locations(r: *Result, result: *json.Value) -> bool {
     let list = result.kind == json.ARRAY
+    let refs = r.action.kind == REFERENCES
+    if refs && !list { return false }
     var item = if list { result.first } else { result }
     var total = 0
     while item != null && r.offered < r.choices.len {
@@ -227,7 +249,7 @@ fn definitions(r: *Result, result: *json.Value) -> bool {
             return false
         }
         let label = mem.buffer(r.storage)
-        mem.append_string(label, path.base(name))
+        mem.append_string(label, if refs { name } else { path.base(name) })
         mem.push(label, ':')
         mem.append_int(label, line + 1)
         mem.push(label, ':')
@@ -240,6 +262,10 @@ fn definitions(r: *Result, result: *json.Value) -> bool {
         r.offered += 1
         if !list { break }
         item = item.next
+    }
+    r.locations = r.offered
+    if refs {
+        while item != null { r.locations += 1; item = item.next }
     }
     true
 }
@@ -296,7 +322,7 @@ fn answer(r: *Result, result: *json.Value) -> bool {
     if result == null { return false }
     if result.kind == json.NIL { return true }
     let kind = r.action.kind
-    if is_definition(kind) { return definitions(r, result) }
+    if is_location(kind) { return locations(r, result) }
     if kind == SIGNATURE { return signatures(r, result) }
     if kind == HOVER {
         r.hover = clean(r.storage, json.field(json.field(result, "contents"), "value"), 500)
@@ -324,6 +350,7 @@ fn synchronize(c: *Client) -> bool {
     let r = c.next
     // The UI reads this snapshot, even while a new worker starts a server.
     r.can_type_definition = c.can_type_definition
+    r.can_references = c.can_references
     let cwd = path.cwd(job.arena)
     if cwd == null { return false }
     for i in 0..r.count {
@@ -336,7 +363,7 @@ fn synchronize(c: *Client) -> bool {
             if previous(r, old.id, old.name) != null { continue }
             let close = document(c, "textDocument/didClose", old.uri, false)
             mem.append_string(close, "}}")
-            if !send(c, close) || query(c, old.uri, SYNC, 0, 0) == null { return false }
+            if !send(c, close) || !query(c, old.uri, SYNC, 0, 0) { return false }
         }
     }
     // Open unsaved dependencies before their active importer.
@@ -349,7 +376,7 @@ fn synchronize(c: *Client) -> bool {
     let file = &r.files[job.active]
     if r.action.kind == FIX {
         if !quick_fix(c, file) { return false }
-    } else if queries_position(r) && !answer(r, query(c, file.uri, r.action.kind, job.row, job.col)) { return false }
+    } else if queries_position(r) && !query(c, file.uri, r.action.kind, job.row, job.col) { return false }
     let err = &file.issue
     r.error = err.text
     r.row = err.row

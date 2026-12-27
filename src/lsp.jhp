@@ -17,10 +17,13 @@ pub import "quickfix.jhp" { Fix }
 import std.json
 import std.utf8
 import std.path
+import std.string { from_c }
+import std.text { contains }
 
 pub const SYNC = 83 // S
 pub const DEFINITION = 68 // D
 pub const TYPE_DEFINITION = 84 // T
+pub const REFERENCES = 82 // R
 pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
@@ -47,14 +50,14 @@ pub struct Location { path: *u8, line: i64, column: i64 }
 pub struct Choice { label: *u8, detail: *u8, target: *Location }
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
-    ok: bool, can_type_definition: bool
+    ok: bool, can_type_definition: bool, can_references: bool
     error: *u8, row: i64, start: i64, end: i64, hover: *u8
-    choices: [128]Choice, offered: i64, fix: Fix
+    choices: [128]Choice, offered: i64, locations: i64, reference_error: *u8, fix: Fix
 }
 
 pub struct Client {
     enabled: bool, runtime: *u8, entries: **u8, sequence: i64
-    can_fix: bool, can_type_definition: bool
+    can_fix: bool, can_type_definition: bool, can_references: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -304,17 +307,35 @@ pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
 
 pub fn choice(c: *Client, prefix: *u8, index: i64) -> *Choice {
     if c.last == null { return null }
+    if prefix[0] == 0 {
+        return if index >= 0 && index < c.last.offered { &c.last.choices[index] } else { null }
+    }
+    let refs = c.last.action.kind == REFERENCES
+    let filter = str(from_c(prefix))
     var i = 0
     var n = 0
     while i < c.last.offered {
         let item = &c.last.choices[i]
-        if has_prefix(item.label, prefix) {
+        let matches = if refs { contains(str(from_c(item.label)), filter) } else { has_prefix(item.label, prefix) }
+        if matches {
             if n == index { return item }
             n += 1
         }
         i += 1
     }
     null
+}
+
+pub fn reference_count(c: *Client, text: *u8) -> i64 {
+    let r = c.last
+    if r == null || r.action.kind != REFERENCES { return 0 }
+    if text[0] == 0 { return r.offered }
+    let filter = str(from_c(text))
+    var count = 0
+    for i in 0..r.offered {
+        if contains(str(from_c(r.choices[i].label)), filter) { count += 1 }
+    }
+    count
 }
 
 // Borrow only for the current frame. A new report releases these strings.
@@ -326,13 +347,14 @@ pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
     &r.choices[c.signature_index]
 }
 
-pub fn is_definition(kind: i64) -> bool { kind == DEFINITION || kind == TYPE_DEFINITION }
+pub fn is_location(kind: i64) -> bool {
+    kind == DEFINITION || kind == TYPE_DEFINITION || kind == REFERENCES
+}
 
-pub fn definition(c: *Client, w: *ws.Workspace, prefix: *u8, index: i64) -> *Location {
+pub fn locations_current(c: *Client, w: *ws.Workspace, references: bool) -> bool {
     let r = report(c, w)
-    if r == null || !r.ok || !is_definition(r.action.kind) || !same_cursor(c, w, &r.action) { return null }
-    let item = choice(c, prefix, index)
-    if item == null { null } else { item.target }
+    r != null && r.ok && is_location(r.action.kind) && (r.action.kind == REFERENCES) == references &&
+        same_cursor(c, w, &r.action)
 }
 
 pub fn close(c: *Client) {

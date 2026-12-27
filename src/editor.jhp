@@ -39,6 +39,7 @@ pub const DEFINITIONS = 11
 pub const REPLACE = 12
 pub const REPLACE_ALL = 13
 pub const WITH = 14
+pub const REFERENCES = 15
 pub const DIVIDER = 32
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -320,7 +321,14 @@ fn paste(e: *Editor) {
 }
 
 pub fn lists_choices(mode: i64) -> bool {
-    mode == COMMAND || mode == BUFFERS || mode == COMPLETE || mode == DEFINITIONS
+    mode == COMMAND || mode == BUFFERS || mode == COMPLETE || mode == DEFINITIONS || mode == REFERENCES
+}
+
+// The list grows upward from the footer. Page movement and hit testing
+// use the same visible row count as drawing, even in a short window.
+pub fn menu_rows(e: *Editor) -> i64 {
+    let visible = (e.window.height - 33 - TOP) / 30
+    if visible > 5 { 5 } else { visible }
 }
 
 pub fn search_prompt(mode: i64) -> bool {
@@ -329,7 +337,7 @@ pub fn search_prompt(mode: i64) -> bool {
 
 pub fn suggestion(e: *Editor, index: i64) -> *u8 {
     let prefix = mem.as_c_string(e.input)
-    if e.prompt == COMPLETE || e.prompt == DEFINITIONS {
+    if e.prompt == COMPLETE || e.prompt == DEFINITIONS || e.prompt == REFERENCES {
         let item = lsp.choice(&e.language, prefix, index)
         return if item == null { null } else { item.label }
     }
@@ -377,6 +385,7 @@ pub fn run(e: *Editor, name: *u8) {
         else if equal(name, "show-signature") { lsp.SIGNATURE }
         else if equal(name, "goto-definition") { lsp.DEFINITION }
         else if equal(name, "goto-type-definition") { lsp.TYPE_DEFINITION }
+        else if equal(name, "find-references") { lsp.REFERENCES }
         else if equal(name, "show-hover") { lsp.HOVER }
         else if equal(name, "complete-symbol") { lsp.COMPLETE } else { 0 }
     if action != 0 {
@@ -444,7 +453,7 @@ fn accept(e: *Editor) {
     let text = mem.as_c_string(e.input)
     let n = e.input.len
     if mode == MESSAGE { accept_message(e, text, n); return }
-    if mode == DEFINITIONS { follow_definition(e, text, e.menu); return }
+    if mode == DEFINITIONS || mode == REFERENCES { follow_location(e, text, e.menu); return }
     if mode == COMPLETE {
         let name = suggestion(e, e.menu)
         let ok = name != null && lsp.complete(&e.language, &e.buffers, name)
@@ -498,6 +507,7 @@ fn insert(e: *Editor, s: *u8, n: i64) {
 
 fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
     if search_prompt(e.prompt) && search_key(e, code, mods, c) { return }
+    if e.prompt == REFERENCES && reference_key(e, code, mods, c) { return }
     if code == 13 { accept(e); return }
     if code == 8 {
         e.input.len = tui.previous(e.input.data, e.input.len)
@@ -603,6 +613,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             run(e, if mods == ui.CTRL { "goto-type-definition" } else { "goto-definition" })
             return
         }
+        if code == ui.F12 && mods == ui.SHIFT { run(e, "find-references"); return }
         if code == ui.F1 && mods == 0 { run(e, "show-hover"); return }
         if e.host.busy && e.host.reload && (mods & (ui.CTRL | ui.ALT)) != 0 && c >= 'a' && c <= 'z' {
             e.notice = "Loading commands. Try the shortcut again."
@@ -672,7 +683,7 @@ fn click(e: *Editor, x: i64, y: i64) {
     if e.prompt != 0 {
         let row = (e.window.height - 43 - y) / 30
         if lists_choices(e.prompt) && y < e.window.height - 42 &&
-           row >= 0 && row < 5 && e.window.height - 32 - (row+1)*30 > TOP &&
+           row >= 0 && row < menu_rows(e) &&
            suggestion(e, e.menu + row) != null {
             e.menu += row
             accept(e)
@@ -820,17 +831,25 @@ pub fn event(e: *Editor, ev: ui.Event) {
 pub fn poll_language(e: *Editor, now: i64) -> i64 {
     let c = &e.language
     let action = lsp.poll(c, &e.buffers)
+    if e.prompt == REFERENCES && e.pending.len == 0 && !lsp.locations_current(c, &e.buffers, true) {
+        expired_references(e)
+    }
     if action != 0 {
         e.dirty = true
         let r = c.last
         if e.prompt == 0 && e.confirm == 0 {
-            if lsp.is_definition(action) && e.pending.len == 0 {
-                if action == lsp.TYPE_DEFINITION && !r.can_type_definition {
+            if lsp.is_location(action) && e.pending.len == 0 {
+                if action == lsp.REFERENCES {
+                    if !r.can_references { e.notice = "This server does not support finding references" }
+                    else if r.reference_error != null { e.notice = r.reference_error }
+                    else if r.offered == 0 { e.notice = "No references in checked files" }
+                    else { prompt(e, REFERENCES) }
+                } else if action == lsp.TYPE_DEFINITION && !r.can_type_definition {
                     e.notice = "This server does not support type definitions. Use F12 for the symbol."
                 } else if r.offered == 0 {
                     e.notice = if action == lsp.TYPE_DEFINITION { "No type definition at cursor" }
                         else { "No definition at cursor" }
-                } else if r.offered == 1 { follow_definition(e, "", 0) }
+                } else if r.offered == 1 { follow_location(e, "", 0) }
                 else { prompt(e, DEFINITIONS) }
             } else if action == lsp.HOVER {
                 if r.hover == null || length(r.hover) > 2048 { e.notice = "No information at cursor" }

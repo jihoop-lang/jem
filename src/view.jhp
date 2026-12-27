@@ -227,7 +227,7 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64, resul
 
 // Show pasted line breaks and tabs explicitly in a single-line prompt.
 fn prompt_value(e: *Editor) -> *u8 {
-    if search_prompt(e.prompt) {
+    if search_prompt(e.prompt) || e.prompt == REFERENCES {
         for i in 0..e.input.len {
             if e.input.data[i] < 32 {
                 let quoted = mem.buffer(e.temp)
@@ -256,29 +256,54 @@ fn search_hint(e: *Editor, room: i64) -> *u8 {
     mem.join(e.temp, action, navigation)
 }
 
+fn reference_hint(e: *Editor, room: i64) -> *u8 {
+    let b = mem.buffer(e.temp)
+    let r = e.language.last
+    let count = lsp.reference_count(&e.language, mem.as_c_string(e.input))
+    if count == 0 { mem.append_string(b, "No matches") }
+    else {
+        mem.append_int(b, e.menu + 1)
+        mem.push(b, '/')
+        mem.append_int(b, count)
+    }
+    if r != null && r.locations > r.offered {
+        mem.append_string(b, "   First ")
+        mem.append_int(b, r.offered)
+        mem.append_string(b, " of ")
+        mem.append_int(b, r.locations)
+    }
+    let help = if count == 0 { "   Ctrl+U Clear" }
+        else if e.input.len == 0 { "   Type to filter   PgUp PgDn   Enter Open   Esc Cancel" }
+        else { "   Ctrl+U Clear   PgUp PgDn   Enter Open   Esc Cancel" }
+    if b.len + length(help) <= room { mem.append_string(b, help) }
+    mem.as_c_string(b)
+}
+
 fn menu(e: *Editor, y: i64) -> bool {
     let w = &e.window
     if e.prompt_error != null { return clipped(e, 19, y, w.width - 38, e.prompt_error, GOLD) }
     let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" }
         else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
         else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
+        else if e.prompt == REFERENCES { "References" }
         else if e.prompt == REPLACE { "Replace" } else if e.prompt == REPLACE_ALL { "Replace all" }
         else if e.prompt == WITH { if e.replacement.all { "All with" } else { "With" } }
         else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
     let text = prompt_value(e)
     let cols = tui.width(text, length(text))
-    let left = if e.prompt == REPLACE_ALL { 136 } else { 104 }
+    let left = if e.prompt == REPLACE_ALL || e.prompt == REFERENCES { 136 } else { 104 }
     let offset = if left + 26 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { left }
     if !label(e, 19, y, title, MINT) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
        !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * 9, y) || !ui.unclip(w) { return false }
-    if e.pending.len == 0 && search_prompt(e.prompt) {
-        let hint = search_hint(e, (w.width - offset - 54) / 9 - cols)
+    if e.pending.len == 0 && (search_prompt(e.prompt) || e.prompt == REFERENCES) {
+        let room = (w.width - offset - 54) / 9 - cols
+        let hint = if e.prompt == REFERENCES { reference_hint(e, room) } else { search_hint(e, room) }
         let x = w.width - 18 - length(hint) * 9
         if x >= offset + cols * 9 + 36 && !label(e, x, y, hint, MUTED) { return false }
     }
     if lists_choices(e.prompt) {
         var i = 0
-        while i < 5 && y - (i + 1) * 30 > TOP {
+        while i < menu_rows(e) {
             let b = if e.prompt == BUFFERS { ws.choice(&e.buffers, text, e.menu + i) } else { null }
             let name = suggestion(e, e.menu + i)
             if name == null { break }
@@ -293,6 +318,11 @@ fn menu(e: *Editor, y: i64) -> bool {
                 let title = tabs.shorten(e.temp, name, (split - 90) / 9, false)
                 let hint = tabs.shorten(e.temp, path, (w.width - split - 12) / 9, true)
                 if !label(e, 74, top + 2, title, color) || !label(e, split, top + 2, hint, MUTED) { return false }
+            } else if e.prompt == REFERENCES {
+                let number = mem.int_string(e.temp, e.menu + i + 1)
+                let title = tabs.shorten(e.temp, name, (w.width - 92) / 9, true)
+                if !label(e, 54 - length(number) * 9, top + 2, number, if i == 0 { MINT } else { FAINT }) ||
+                    !label(e, 74, top + 2, title, color) { return false }
             } else if e.prompt == COMPLETE || e.prompt == DEFINITIONS {
                 let item = lsp.choice(&e.language, text, e.menu + i)
                 let split = if w.width > 700 { 330 } else { w.width - 10 }
@@ -444,7 +474,8 @@ fn footer(e: *Editor) -> bool {
         var color = MUTED
         if e.language.issue != null { hint = e.language.issue; color = GOLD }
         else if r != null && !r.ok {
-            hint = "LSP unavailable. Check JIHOOP and retry with F1."
+            hint = if r.reference_error != null { r.reference_error }
+                else { "LSP unavailable. Check JIHOOP and retry with F1." }
             color = GOLD
         } else if r != null && r.error[0] != 0 {
             b.len = 0
@@ -458,8 +489,11 @@ fn footer(e: *Editor) -> bool {
                 return label(e, 94, y, "Ctrl+.  Fix", MINT) && clipped(e, 211, y, right - 219, hint, color)
             }
         } else if r != null && !e.language.busy {
-            hint = if r.can_type_definition { "LSP   F1  Info   F12  Definition   Ctrl F12  Type   Ctrl Space  Complete" }
-                else { "LSP    F1  Info    F12  Definition    Ctrl Space  Complete" }
+            hint = if r.can_type_definition && r.can_references {
+                "LSP  F1 Info  F12 Def  Ctrl F12 Type  Shift F12 Refs  Ctrl Space Complete"
+            } else if r.can_references { "LSP   F1 Info   F12 Definition   Shift F12 Refs   Ctrl Space Complete" }
+            else if r.can_type_definition { "LSP   F1 Info   F12 Definition   Ctrl F12 Type   Ctrl Space Complete" }
+            else { "LSP    F1  Info    F12  Definition    Ctrl Space  Complete" }
         }
         return clipped(e, 94, y, right - 102, hint, color)
     }

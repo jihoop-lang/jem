@@ -188,6 +188,52 @@ pub fn test_type_definition(ctx: *Context) {
     finish(w)
 }
 
+// Browse and filter references to a function, then return from its caller.
+pub fn test_references(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let lib = "math.jhp"
+    let file = "한 글 #%.jhp"
+    let source: str = "pub fn square(x: i64) -> i64 { x*x }\r\n"
+    let code: str = "import \"math.jhp\" { square }\r\nprintln(square(4))\r\nprintln(square(5))\r\n"
+    write(ctx, lib, source)
+    write(ctx, file, code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", lib, file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let mint: str = "\xc0\xe1\x73\xff"
+    let selected: str = "\x78\x4f\x34\xff"
+    let row: str = "\x2b\x1e\x18\xff"
+    way.motion(w, 151, 70)
+    way.click(w)
+    way.key_down(w, "Shift")
+    definition(w)
+    way.key_up(w, "Shift")
+    way.wait_pixels(w, fn img => pixel(img, 15, 595) == selected && pixel(img, 15, 535) == row)
+    screenshot(d, "lsp-references")
+    way.key(w, "Escape")
+    way.wait_pixels(w, fn img => pixel(img, 150, 70) == mint)
+    way.key(w, "Alt+x")
+    way.type_text(w, "find-references")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => pixel(img, 15, 595) == selected && pixel(img, 15, 535) == row)
+    way.type_text(w, ":3:")
+    way.wait_pixels(w, fn img => pixel(img, 15, 595) == selected && pixel(img, 15, 565) != row)
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => pixel(img, 160, 120) == mint)
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => pixel(img, 150, 70) == mint)
+    way.key(w, "Alt+Right")
+    way.wait_pixels(w, fn img => pixel(img, 160, 120) == mint)
+    way.key(w, "Shift+End")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "square(5))")
+    expect_equal(read(ctx, lib), source)
+    expect_equal(read(ctx, file), code)
+    way.request_close(w)
+    finish(w)
+}
+
 // Follow the field alternative from the two-row definition picker.
 pub fn test_definitions(ctx: *Context) {
     let d = desktop(ctx, 980, 660)

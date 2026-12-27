@@ -223,7 +223,8 @@ and keeps processing output in the background.
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
-| Alt+Left, Alt+Right | [Go back or forward through definition jumps](#jihoop-language-server) |
+| Shift+F12 | [Find references in checked files](#jihoop-language-server) |
+| Alt+Left, Alt+Right | [Go back or forward through definitions and references](#jihoop-language-server) |
 | F1, Ctrl+Space | [Inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
@@ -361,6 +362,22 @@ or **F12** (`goto-definition`) to visit its declaration in
 [math.jhp](examples/math.jhp). Press **Alt+Left** (`go-back`) to return
 to the call or **Alt+Right** (`go-forward`) to revisit the declaration.
 
+To see where `square` is used, press **Shift+F12** (`find-references`) on
+its name. Jem lists uses in the files checked by the server, including
+open unsaved buffers and imports. The declaration itself is excluded.
+Open other callers in Jem to include them in the check.
+
+Each row shows the path, line and UTF-8 byte column, starting at 1.
+Type part of a path or position such as `square.jhp:3:` to narrow the
+list. The filter is case-sensitive. **Ctrl+U** clears it. Use ↑ and ↓,
+Page Up and Page Down, or Home and End. Press Enter or click a row
+to visit it. Escape cancels without moving.
+
+Jem keeps the first 128 locations or 60,000 bytes of paths and labels,
+whichever limit comes first. The footer shows when the list is cut short.
+Filtering searches the retained rows. If an older server sends a reply
+too large to read, press **F1** to reconnect.
+
 Place the cursor just before the `4` in `square(4)`. **Ctrl+Shift+Space**
 (`show-signature`) highlights `x: i64` in the footer next to the signature.
 You can also ask from an unfinished call. If a generic call has several
@@ -384,7 +401,7 @@ column, starting at 1. Filter by filename or use ↑ and ↓, then press Enter.
 You can also click a row or press Escape to stay where you are.
 
 Jem remembers the last 64 jumps, including jumps within one file and
-choices from **Go to**. After going back, another successful jump replaces
+choices from **Go to** or **References**. After going back, another successful jump replaces
 the forward history. Moving the cursor, changing tabs and cancelling a
 lookup leave that history intact. Closed buffers are skipped, even if you
 reopen the same path.
@@ -494,8 +511,10 @@ stale replies, parameter hints, completion and safe quick fixes.
 `jihoop test lsp/type_definition` checks the type jump or the notice
 on older servers. Run `jihoop test lsp/navigation lsp/closed_locations lsp/navigation_limit`
 for Back and Forward across edits and closed buffers.
+Use `jihoop test lsp/references lsp/single_reference lsp/reference_limit lsp/large_references`
+for unsaved callers, filtering, result limits and recovery.
 With jway and Vulkan, `jihoop test lsp_ui` checks the underline, F12,
-Ctrl+F12, Back and Forward, the definition picker,
+Ctrl+F12, Shift+F12, Back and Forward, the definition picker,
 parameter hints, completion and both quick fix previews in a private display.
 
 `jihoop test input/version compile/linux` checks the version without opening

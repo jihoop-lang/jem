@@ -14,12 +14,22 @@ fn remember_jump(h: *Navigation, source: doc.Bookmark, target: *doc.Doc) {
     h.count = h.index
 }
 
-fn follow_definition(e: *Editor, prefix: *u8, index: i64) {
+fn expired_references(e: *Editor) {
+    prompt(e, 0)
+    e.notice = "References changed. Press Shift+F12 to retry."
+}
+
+fn follow_location(e: *Editor, filter: *u8, index: i64) {
     if e.pending.len != 0 { return }
     let w = &e.buffers
-    let target = lsp.definition(&e.language, w, prefix, index)
+    let refs = e.prompt == REFERENCES
+    let valid = lsp.locations_current(&e.language, w, refs)
+    if refs && !valid { expired_references(e); return }
+    let item = if valid { lsp.choice(&e.language, filter, index) } else { null }
+    if refs && item == null { return }
     prompt(e, 0)
-    if target == null { e.notice = "No matching definition"; return }
+    if item == null || item.target == null { e.notice = "No matching definition"; return }
+    let target = item.target
     let count = w.count
     let b = open_buffer(e, target.path)
     if b == null { return }
@@ -29,7 +39,7 @@ fn follow_definition(e: *Editor, prefix: *u8, index: i64) {
     if !ws.editable(b) || (w.count != count && !b.file.exists) ||
         !lsp.jump(&b.d, target.line, target.column) {
         if w.count != count { ws.remove(w, b) }
-        e.notice = "Definition location has changed"
+        e.notice = if refs { "Reference location has changed" } else { "Definition location has changed" }
         return
     }
     if source.id == b.d.id && source.point == b.d.point {
@@ -38,6 +48,25 @@ fn follow_definition(e: *Editor, prefix: *u8, index: i64) {
     } else { remember_jump(&e.navigation, source, &b.d) }
     select_buffer(e, b)
     b.follow = true
+}
+
+fn reference_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
+    if mods == ui.CTRL && c == 'u' {
+        e.input.len = 0
+        e.paste_id = 0
+        e.menu = 0
+        return true
+    }
+    if code != ui.HOME && code != ui.END && code != ui.PAGE_UP && code != ui.PAGE_DOWN { return false }
+    let count = lsp.reference_count(&e.language, mem.as_c_string(e.input))
+    if count == 0 { return true }
+    if code == ui.HOME { e.menu = 0 }
+    else if code == ui.END { e.menu = count - 1 }
+    else {
+        let next = e.menu + if code == ui.PAGE_UP { menu_rows(e) } else { -menu_rows(e) }
+        e.menu = if next < 0 { 0 } else if next >= count { count - 1 } else { next }
+    }
+    true
 }
 
 fn navigate(e: *Editor, forward: bool) {
