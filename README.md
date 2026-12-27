@@ -348,7 +348,9 @@ You can also click a row or press Escape to stay where you are.
 
 Type `pri` on a new line and press **Ctrl+Space** (`complete-symbol`).
 Filter by typing or use the arrow keys. Press Enter to accept or Escape to
-cancel. **Ctrl+Z** undoes the completion. Alt+X also lists these commands.
+cancel. **Ctrl+Z** undoes the edit. Choosing the name already under the
+cursor moves to its end and keeps your undo and redo history intact.
+Alt+X also lists these commands.
 
 `--lsp` enables live diagnostics on startup. The first language command
 also enables them. Jem underlines the first error and displays its message

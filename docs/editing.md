@@ -87,6 +87,7 @@ call. Press Escape or move the cursor to dismiss the hint.
 
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
+If the name already matches, Jem moves to its end and keeps your redo history.
 
 ## Try a quick fix
 

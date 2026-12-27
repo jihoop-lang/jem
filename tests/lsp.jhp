@@ -91,6 +91,37 @@ fn complete(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn unchanged_completion(e: *ed.Editor, root: *u8) -> i64 {
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "let 점수 = 42\r\nprintln(점수)\r\n"
+    if !doc.load(d, source, length(source)) { return 1 }
+    let value = length("let 점수 = ")
+    doc.replace(d, value, value + 2, "43", 2)
+    doc.undo(d)
+    let version = d.version
+    let end = d.size - 3
+    doc.move(d, end - length("수"), false)
+    ed.key(e, 32, ui.CTRL)
+    if !settle(e) || e.prompt != ed.COMPLETE { return 2 }
+    ed.key(e, 13, 0)
+    if e.prompt != 0 || d.point != end || d.mark != end || !matches(d, source) { return 3 }
+    if ws.modified(b) || d.version != version { return 4 }
+    ed.key(e, 'z', ui.CTRL | ui.SHIFT)
+    let changed = "let 점수 = 43\r\nprintln(점수)\r\n"
+    if !matches(d, changed) { return 5 }
+    // A matching prefix and byte count alone do not imply a matching suffix.
+    doc.replace(d, end - length("수"), end, "심", length("심"))
+    doc.move(d, end - length("심"), false)
+    ed.key(e, 32, ui.CTRL)
+    if !settle(e) || e.prompt != ed.COMPLETE { return 6 }
+    ed.key(e, 13, 0)
+    if !matches(d, changed) { return 7 }
+    doc.undo(d)
+    if !matches(d, "let 점수 = 43\r\nprintln(점심)\r\n") { return 8 }
+    0
+}
+
 fn signature(e: *ed.Editor, root: *u8) -> i64 {
     let d = &e.buffers.active.d
     let code = "fn add(a: i64, b: i64) -> i64 { a + b }\r\nlet 값 = 20\r\n값 |> add(2)"
@@ -507,6 +538,9 @@ pub fn test_definitions(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", def
 
 // Pick and undo a completion next to Unicode text and respect grapheme boundaries.
 pub fn test_complete(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", complete) }
+
+// Finish an existing name without marking the file modified or losing redo.
+pub fn test_unchanged_completion(ctx: *Context) -> i64 { exercise(ctx, "/score.jhp", unchanged_completion) }
 
 // Follow a definition across CRLF and reject positions inside line endings.
 pub fn test_crlf(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", crlf) }

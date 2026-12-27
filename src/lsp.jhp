@@ -447,5 +447,11 @@ pub fn complete(c: *Client, w: *ws.Workspace, name: *u8) -> bool {
     while end < d.size && identifier(*doc.at(d, end)) { end += 1 }
     let n = length(name)
     if d.mark != d.point || n < d.point - start || !equal_bytes(doc.at(d, start), name, d.point - start) { return false }
+    // Accepting the existing name still advances the cursor. It must not
+    // mark the buffer modified or discard edits waiting in the redo stack.
+    if n == end - start && equal_bytes(doc.at(d, start), name, n) {
+        doc.move(d, end, false)
+        return true
+    }
     doc.replace(d, start, end, name, n)
 }
