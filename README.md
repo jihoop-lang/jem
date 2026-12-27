@@ -332,10 +332,16 @@ Read **Why**, **Before** and **After**, then press **Enter** to apply or
 ![Jem explaining the comparison and previewing the change from = to ==](examples/quick-fix.png)
 
 The preview shows the line that will change. For an assignment to an
-immutable variable, that may be the earlier `let` declaration. Jem accepts
-one short replacement on one line of the active `.jhp` file. It ignores
-commands, edits to other files and multi-edit suggestions. A quick fix
-never runs the program or writes to disk.
+immutable variable, that may be the earlier `let` declaration.
+
+To try a missing import, put `println(sum([14, 28]))` in a new `scores.jhp`
+file. Press **Ctrl+.** and review **Add**. **Enter** inserts
+`import std.slice { sum }` above the program. Save with **Ctrl+S**, then
+run `jihoop run scores.jhp` in a terminal to see `42`.
+
+Jem accepts one short replacement or one selective standard library import
+in the active `.jhp` file. It ignores commands, edits to other files and
+multi-edit suggestions. A quick fix never runs the program or writes to disk.
 
 ## Responsiveness and LSP input
 
@@ -367,8 +373,8 @@ method and field names.
 
 Run `jbuild test lsp extensions/quickfix` for cross-language navigation,
 stale replies, completion and safe quick fixes. With jway and Vulkan,
-`jbuild test lsp-ui/edit lsp-ui/fix` checks the underline, F12,
-completion and quick fix preview in a private display.
+`jbuild test lsp-ui/edit lsp-ui/fix lsp-ui/import` checks the underline,
+F12, completion and both quick fix previews in a private display.
 
 `jbuild test input/version compile/linux` checks the version without opening
 a window and verifies the CPU and code segment for both Linux builds.

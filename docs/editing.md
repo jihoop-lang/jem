@@ -95,8 +95,22 @@ equality. Press **Enter** to accept or **Esc** to cancel. Undo with
 The line number shows where the edit goes. An error at an assignment may
 lead to a fix at an earlier declaration, changing `let` to `var`. Jem
 checks the active file, cursor, selection and open document versions again
-before applying the suggestion. Only one short, single-line replacement in
-the active `.jhp` is supported. No commands run and no files are saved.
+before applying the suggestion.
+
+## Add a missing import
+
+Open `scores.jhp` and enter `println(sum([14, 28]))`. Press **Ctrl+.**.
+The **Add** row shows `import std.slice { sum }`, which makes `sum` available.
+**Action** shows whether the new line ends with LF or CRLF.
+
+![Jem offering to add the import for sum on line 1](@/quick-import.png)
+
+Press **Enter** to insert the line. **Ctrl+Z** undoes the whole insertion.
+To see `42`, keep the import, save with **Ctrl+S** and run
+`jihoop run scores.jhp` in a terminal.
+
+Each quick fix makes one short replacement or adds one selective standard
+library import to the active `.jhp` file. It never saves or runs the program.
 
 ## File size and conflicts
 

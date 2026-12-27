@@ -26,8 +26,8 @@ struct Action {
 
 pub struct Choice { label: *u8, detail: *u8 }
 pub struct Fix {
-    row: i64, start: i64, end: i64, after: *u8
-    offset: i64, before: *u8
+    row: i64, start: i64, end: i64, text: *u8
+    offset: i64, before: *u8, after: *u8
 }
 
 pub struct Result {
@@ -228,6 +228,32 @@ fn string(reader: *Reader) -> *u8 {
     reader.data + i
 }
 
+fn read_fix(reader: *Reader, a: *mem.Arena, fix: *Fix) -> bool {
+    if reader.size - reader.at < 14 { return false }
+    let data = reader.data + reader.at
+    fix.row = number(data)
+    fix.start = number(data + 4)
+    fix.end = number(data + 8)
+    reader.at += 12
+    fix.text = string(reader)
+    if fix.text == null || length(fix.text) > 256 { return false }
+    if fix.end > fix.start {
+        fix.after = fix.text
+        return fix.end - fix.start <= 256
+    }
+    // Only a selective import can insert a line. Script validates the
+    // grammar. Verify the framing here and show the line ending separately.
+    if fix.start != 0 || fix.end != 0 || !has_prefix(fix.text, "import std.") { return false }
+    let crlf = has_suffix(fix.text, " }\r\n")
+    if !crlf && !has_suffix(fix.text, " }\n") { return false }
+    let n = length(fix.text) - (if crlf { 2 } else { 1 })
+    for i in 0..n {
+        if fix.text[i] < 32 || fix.text[i] > 126 { return false }
+    }
+    fix.after = mem.substring(a, fix.text, n)
+    true
+}
+
 fn receive(c: *Client) -> bool {
     let r = c.next
     var header = zeroed([4]u8)
@@ -254,15 +280,7 @@ fn receive(c: *Client) -> bool {
         r.hover = string(&reader)
         if r.hover == null { return false }
     } else if r.action.kind == FIX {
-        if n - reader.at < 14 { return false }
-        let fix = &r.fix
-        fix.row = number(data + reader.at)
-        fix.start = number(data + reader.at + 4)
-        fix.end = number(data + reader.at + 8)
-        reader.at += 12
-        fix.after = string(&reader)
-        if fix.after == null || length(fix.after) > 256 || fix.start >= fix.end ||
-           fix.end - fix.start > 256 { return false }
+        if !read_fix(&reader, r.storage, &r.fix) { return false }
     } else if r.action.kind == COMPLETE {
         while reader.at < n && r.offered < 128 {
             let choice = &r.choices[r.offered]
@@ -416,13 +434,19 @@ pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
     if fix.before != null { return fix }
     let d = &w.active.d
     let row = line_start(d, fix.row)
-    if row < 0 || fix.end > doc.finish(d, row) - row { return null }
+    let size = fix.end - fix.start
+    let n = length(fix.text)
+    if row < 0 || n > doc.LIMIT - d.size + size { return null }
+    if size == 0 {
+        fix.before = ""
+        fix.offset = row
+        return fix
+    }
+    if fix.end > doc.finish(d, row) - row { return null }
     let pos = row + fix.start
     if boundary(d, row, pos) != pos || boundary(d, pos, row + fix.end) != row + fix.end { return null }
-    let size = fix.end - fix.start
-    let n = length(fix.after)
     let before = doc.at(d, pos)
-    if n > doc.LIMIT - d.size + size || !visible_token(before, size) || !visible_token(fix.after, n) ||
+    if !visible_token(before, size) || !visible_token(fix.after, n) ||
        (n == size && equal_bytes(before, fix.after, n)) { return null }
     fix.before = mem.substring(r.storage, before, size)
     fix.offset = pos

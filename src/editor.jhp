@@ -399,7 +399,7 @@ fn apply_fix(e: *Editor) {
     if !fix_fits(e, fix) { return }
     let b = e.buffers.active
     let end = fix.offset + fix.end - fix.start
-    let ok = doc.replace(&b.d, fix.offset, end, fix.after, length(fix.after))
+    let ok = doc.replace(&b.d, fix.offset, end, fix.text, length(fix.text))
     prompt(e, 0)
     if ok { b.follow = true }
     else { e.notice = "Cannot apply quick fix" }

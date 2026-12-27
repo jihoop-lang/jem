@@ -11,6 +11,41 @@ fn offer(file=uri) {
 }
 
 assert(replacement(uri, [offer()]) == [3, 9, 10, "=="])
+
+fn insert(text, column=0) {
+    let action = offer()
+    let change = action.edit.changes[uri][0]
+    change.range.start.character = column
+    change.range.end.character = column
+    change.newText = text
+    action
+}
+
+let line = 'import std.option { Some, map, value_or }'
+for ending in ["\n", "\r\n"] {
+    assert(replacement(uri, [insert(line + ending)]) == [3, 0, 0, line + ending])
+}
+assert(replacement(uri, [insert(line + "\n", 1)]) == null)
+let cross = insert(line + "\n")
+cross.edit.changes[other] = cross.edit.changes[uri]
+assert(replacement(uri, [cross]) == null)
+let multiline = insert(line + "\n")
+multiline.edit.changes[uri][0].range.end.line = 4
+assert(replacement(uri, [multiline]) == null)
+let large = 'import std.option { ' + "x" * 256 + ' }' + "\n"
+assert(replacement(uri, [insert(large)]) == null)
+for text in [line, line + "\r", line + "\n\n", line + "\r\n" + line + "\n",
+             line + "\nprintln(1)\n", "println(1)\n", "import std.option *\n"] {
+    assert(replacement(uri, [insert(text)]) == null)
+}
+for text in ['import "local.jhp" { Some }', 'import std.other.option { Some }',
+             'import std.option { Some as item }', 'import std.option { * }',
+             'import std.option { Some, Some }', 'import std.option { 0name }',
+             'import std.option {  }', 'import std.option { Some }; run()',
+             'import std.option { Some, }', 'import std.option { Some' + "\n" + ' }'] {
+    assert(replacement(uri, [insert(text + "\n")]) == null)
+}
+
 for items in [null, [], [null], [offer(), offer()], [offer(other)], [{"command": "run"}]] {
     assert(replacement(uri, items) == null)
 }

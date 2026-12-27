@@ -305,13 +305,18 @@ fn fix_preview(e: *Editor, y: i64) -> bool {
     if fix == null { return label(e, 18, y, "Quick fix expired. Esc  Close", GOLD) }
     if !fix_fits(e, fix) { return label(e, 18, y, "Enlarge window to review. Esc  Cancel", GOLD) }
     let line = mem.join(e.temp, "Line ", mem.int_string(e.temp, fix.row + 1))
+    let insert = fix.end == 0
+    let description = if !insert { fix.before }
+        else if has_suffix(fix.text, "\r\n") { "Insert a new line (CRLF)" } else { "Insert a new line (LF)" }
     ui.fill(w, ui.rect(0, y - 99, w.width, 30), BAR) &&
-        ui.fill(w, ui.rect(0, y - 69, w.width, 30), 0x342530) &&
+        ui.fill(w, ui.rect(0, y - 69, w.width, 30), if insert { ACTIVE } else { 0x342530 }) &&
         ui.fill(w, ui.rect(0, y - 39, w.width, 30), 0x193532) &&
         label(e, 18, y - 97, "Why", GOLD) &&
         clipped(e, 108, y - 97, w.width - 126, e.language.last.error, TEXT) &&
-        label(e, 18, y - 67, "Before", ERROR) && label(e, 108, y - 67, fix.before, TEXT) &&
-        label(e, 18, y - 37, "After", MINT) && label(e, 108, y - 37, fix.after, TEXT) &&
+        label(e, 18, y - 67, if insert { "Action" } else { "Before" }, if insert { BLUE } else { ERROR }) &&
+        label(e, 108, y - 67, description, TEXT) &&
+        label(e, 18, y - 37, if insert { "Add" } else { "After" }, MINT) &&
+        label(e, 108, y - 37, fix.after, TEXT) &&
         label(e, 18, y, "Quick fix", MINT) && label(e, 108, y, line, TEXT) &&
         label(e, w.width - 225, y, "Enter Apply  Esc Cancel", TEXT)
 }

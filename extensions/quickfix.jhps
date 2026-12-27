@@ -1,5 +1,31 @@
+// The compiler emits ASCII standard module and member names. Use the
+// spelling of its selective imports, with no paths, aliases or wildcards.
+fn identifier(name) {
+    let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    if len(name) == 0 || !(name[0] in letters) { return false }
+    for c in name {
+        if !(c in letters) && !(c in "0123456789_") { return false }
+    }
+    true
+}
+
+fn standard_import(text) {
+    let prefix = "import std."
+    if !text.starts_with(prefix) || !text.ends_with("\n") { return false }
+    let line = if text.ends_with("\r\n") { text[:-2] } else { text[:-1] }
+    if !line.ends_with(' }') { return false }
+    let parts = line[len(prefix):-2].split(' { ')
+    if len(parts) != 2 || !identifier(parts[0]) || parts[0] != parts[0].lower() { return false }
+    let seen = {}
+    for name in parts[1].split(", ") {
+        if !identifier(name) || name in seen { return false }
+        seen[name] = true
+    }
+    len(seen) > 0
+}
+
 // Keep workspace edits and commands out of the editor protocol. Accept one
-// short, single-line replacement for the exact URI sent by this client.
+// short replacement or import line for the exact URI sent by this client.
 pub fn replacement(uri, actions) {
     if !uri.starts_with("file:///") || !uri.ends_with(".jhp") ||
        type(actions) != "list" || len(actions) != 1 { return null }
@@ -16,7 +42,7 @@ pub fn replacement(uri, actions) {
     if type(change) != "dict" || len(change) != 2 { return null }
     let text = get(change, "newText", null)
     if type(text) != "str" || len(text) == 0 || len(text) > 256 || len(bytes(text)) > 256 ||
-       "\0" in text || "\n" in text || "\r" in text { return null }
+       "\0" in text { return null }
     let span = get(change, "range", null)
     if type(span) != "dict" { return null }
     let start = get(span, "start", null)
@@ -27,7 +53,9 @@ pub fn replacement(uri, actions) {
             if type(n) != "int" || n < 0 || n > 8388608 { return null }
         }
     }
-    if start.line != end.line || end.character <= start.character ||
-       end.character - start.character > 256 { return null }
+    if start.line != end.line || end.character - start.character > 256 { return null }
+    if start.character == 0 && end.character == 0 {
+        if !standard_import(text) { return null }
+    } else if end.character <= start.character || "\n" in text || "\r" in text { return null }
     [start.line, start.character, end.character, text]
 }

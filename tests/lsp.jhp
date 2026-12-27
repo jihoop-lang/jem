@@ -183,6 +183,62 @@ fn fix_stale(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn fix_import(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let path = mem.join(w.arena, root, "/first #%.jhp")
+    if !ed.visit(e, path) { return 1 }
+    let d = &w.active.d
+    let code = "// Ticket\r\nprintln(\"🎟\", Some(21) |> map(fn n => n * 2) |> value_or(0))\r\n"
+    let line = "import std.option { Some, map, value_or }"
+    let addition = mem.join(w.arena, line, "\r\n")
+    doc.insert(d, code, length(code))
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != ed.FIX || !matches(d, code) { return 2 }
+    let change = lsp.preview(&e.language, w)
+    if change == null || change.row != 0 || change.offset != 0 || change.end != 0 ||
+        !equal(change.text, addition) || !equal(change.after, line) || change.before[0] != 0 { return 3 }
+    doc.insert(d, " ", 1)
+    ed.key(e, 13, 0)
+    if !matches(d, mem.join(w.arena, code, " ")) { return 4 }
+    doc.undo(d)
+    ed.run(e, "quick-fix")
+    if !settle(e) || e.prompt != ed.FIX { return 5 }
+    ed.key(e, 13, 0)
+    if !matches(d, mem.join(w.arena, addition, code)) || d.point != length(addition) ||
+       !settle(e) || e.language.last.error[0] != 0 { return 6 }
+    ed.key(e, 'z', ui.CTRL)
+    if !matches(d, code) || d.point != d.size || os_file_info(path, false).status != -2 { return 7 }
+    // A hint that would not type-check must not become an edit.
+    let incompatible = "println(sum(false))"
+    doc.replace(d, 0, d.size, incompatible, length(incompatible))
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != 0 || !matches(d, incompatible) { return 8 }
+    // An existing module alias should produce a qualified name.
+    let alias = "import std.slice as numbers\nprintln(sum([14, 28]))"
+    doc.replace(d, 0, d.size, alias, length(alias))
+    ed.run(e, "quick-fix")
+    if !settle(e) || e.prompt != ed.FIX { return 9 }
+    ed.key(e, 13, 0)
+    if !matches(d, "import std.slice as numbers\nprintln(numbers.sum([14, 28]))") { return 10 }
+    0
+}
+
+fn fix_proof(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    if !ed.visit(e, mem.join(w.arena, root, "/identity.jhp")) { return 1 }
+    let d = &w.active.d
+    let code = "theorem identity(value: Bool) -> Bool { vlaue }"
+    doc.insert(d, code, length(code))
+    ed.run(e, "quick-fix")
+    if !settle(e) || e.prompt != ed.FIX { return 2 }
+    ed.key(e, 13, 0)
+    if !matches(d, "theorem identity(value: Bool) -> Bool { value }") ||
+       !settle(e) || e.language.last.error[0] != 0 { return 3 }
+    ed.key(e, 'z', ui.CTRL)
+    if !matches(d, code) { return 4 }
+    0
+}
+
 fn stale(e: *ed.Editor) -> i64 {
     let d = &e.buffers.active.d
     let source = "let name = 3\nprintln(name)"
@@ -242,6 +298,8 @@ fn main(argc: i64, argv: **u8) -> i64 {
         else if equal(argv[1], "complete") { complete(e) }
         else if equal(argv[1], "fix") { fix(e, argv[2]) }
         else if equal(argv[1], "fix-stale") { fix_stale(e, argv[2]) }
+        else if equal(argv[1], "fix-import") { fix_import(e, argv[2]) }
+        else if equal(argv[1], "fix-proof") { fix_proof(e, argv[2]) }
         else if equal(argv[1], "stale") { stale(e) }
         else { unavailable(e) }
     lsp.close(&e.language)
