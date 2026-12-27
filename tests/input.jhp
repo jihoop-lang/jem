@@ -1,5 +1,6 @@
 import std.task { Context, run, unset_env, set_env, cd, write, output }
 import "../testing/binary.jhp" as app
+import "../project.jhp" as manifest
 import std.testing { expect, expect_equal }
 import std.text { contains }
 
@@ -17,7 +18,8 @@ pub fn test_version(ctx: *Context) {
     set_env(ctx, "JIHOOP", format(ctx.mem, f"{ctx.tmp}/missing"))
     let version = output(ctx, [binary, "--version"])
     expect_equal(version.code, 0)
-    expect_equal(version.stdout, "jem 0.3.0\n")
+    let release = manifest.project().version
+    expect_equal(version.stdout, format(ctx.mem, f"jem {release}\n"))
     expect_equal(version.stderr, "")
 }
 
