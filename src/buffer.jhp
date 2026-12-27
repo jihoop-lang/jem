@@ -12,7 +12,7 @@ const STEPS = 32768
 
 struct Change {
     start: i64, removed: i64, added: i64, offset: i64
-    point: i64, mark: i64, before: i64, after: i64
+    point: i64, mark: i64, destination: i64, before: i64, after: i64
 }
 
 pub struct Doc {
@@ -209,6 +209,13 @@ fn splice(d: *Doc, p: i64, removed: i64, data: *u8, n: i64) {
 }
 
 pub fn replace(d: *Doc, p: i64, end: i64, s: *u8, n: i64) -> bool {
+    replace_to(d, p, end, s, n, n)
+}
+
+// A single edit can cover several occurrences. Place the caret at the
+// chosen byte in the replacement and restore that position on redo.
+pub fn replace_to(d: *Doc, p: i64, end: i64, s: *u8, n: i64, caret: i64) -> bool {
+    if caret < 0 || caret > n { return false }
     if p < 0 || p > end || end > d.size || n < 0 || n > LIMIT - d.size + end - p || !valid(s, n) { return false }
     if p == end && n == 0 { return true }
     var offset = 0
@@ -228,6 +235,8 @@ pub fn replace(d: *Doc, p: i64, end: i64, s: *u8, n: i64) -> bool {
     copy(d, p, end, d.log + offset)
     copy_bytes(d.log + (offset + c.removed), s, n)
     splice(d, p, c.removed, d.log + (offset + c.removed), n)
+    if caret != n { move(d, match_boundary(d, start(d, p + caret), p + caret), false) }
+    c.destination = d.point
     c.after = d.version
     d.state = c.after
     d.index += 1
@@ -260,6 +269,7 @@ pub fn redo(d: *Doc) {
     if d.index == d.count { return }
     let c = &d.changes[d.index]
     splice(d, c.start, c.removed, d.log + (c.offset + c.removed), c.added)
+    move(d, c.destination, false)
     d.state = c.after
     d.index += 1
 }

@@ -147,6 +147,34 @@ pub fn test_history() -> i64 {
     0
 }
 
+// Restore the chosen caret within a batch edit on redo, without splitting a cluster.
+pub fn test_edit_destination() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "let x = 1\r\nprintln(x)"
+    let change = "합 = 1\r\nprintln(합"
+    let result = "let 합 = 1\r\nprintln(합)"
+    doc.load(&d, text, length(text))
+    doc.move(&d, 5, false)
+    doc.move(&d, 4, true)
+    let n = length(change)
+    if doc.replace_to(&d, 4, d.size - 1, change, n, n + 1) || !same(&d, text) || d.index != 0 { return 1 }
+    if !doc.replace_to(&d, 4, d.size - 1, change, n, 3) ||
+        d.row != 0 || d.point != 7 || d.mark != 7 || !same(&d, result) { return 2 }
+    doc.undo(&d)
+    if !same(&d, text) || d.point != 4 || d.mark != 5 || d.state != d.saved { return 3 }
+    doc.redo(&d)
+    if !same(&d, result) || d.point != 7 || d.row != 0 || d.index != 1 { return 4 }
+    if !doc.replace_to(&d, 0, d.size, "é\r\n한", 8, 1) || d.point != 3 { return 5 }
+    if !doc.replace_to(&d, 0, d.size, "b\r\nb", 4, 2) || d.point != 3 || d.row != 1 { return 6 }
+    doc.undo(&d)
+    doc.redo(&d)
+    if !same(&d, "b\r\nb") || d.point != 3 || d.mark != 3 || d.row != 1 { return 7 }
+    mem.release(a)
+    0
+}
+
 // Round trip UTF-8 and refuse to overwrite external changes.
 pub fn test_disk(ctx: *Context) -> i64 {
     let a = mem.arena()
