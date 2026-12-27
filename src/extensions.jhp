@@ -11,7 +11,7 @@ import std.atomic
 import libjihoop.linux *
 import libjihoop.numbers { LINUX_NR_KILL, LINUX_NR_LSEEK }
 import "buffer.jhp" as doc
-import "../extensions/packet.jhp" { field, number }
+import "../extensions/packet.jhp" { field, number, SELECTED, CRLF }
 
 const MAX_TEXT = 65536
 const MAX_OUTPUT = MAX_TEXT + 5
@@ -266,14 +266,14 @@ fn worker(h: *Host) {
         if !configure(h, b) { h.notice = "Could not load extensions. Check stderr and JIHOOP." }
     } else {
         mem.push(b, length(h.name))
-        mem.push(b, if h.mark == h.point { 0 } else { 1 })
+        let selection = if h.mark == h.point { 0 } else { SELECTED }
+        mem.push(b, if h.crlf { selection | CRLF } else { selection })
         field(b, h.line)
         field(b, length(h.path))
         field(b, h.size)
         field(b, h.buffer_id)
         field(b, h.buffer_id >> 32)
         mem.push(b, if h.modified { 1 } else { 0 })
-        mem.push(b, if h.crlf { 1 } else { 0 })
         mem.append_string(b, h.name)
         mem.append_string(b, h.path)
         mem.append(b, h.input, h.size)

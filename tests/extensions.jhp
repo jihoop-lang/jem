@@ -142,11 +142,14 @@ bind(jem, "C-d", "shout")`
 }
 
 fn crlf(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
-    let source = `command(jem, "bracket", fn c => edit(format(c.mem, f"[{c.text}]")))`
+    let source = `command(jem, "bracket", fn c => edit(format(c.mem, f"[{c.text}]")))
+command(jem, "snapshot", fn c => message(format(c.mem, f"{c.selected} {c.modified}{c.newline}")))`
     doc.load(d, source, length(source))
+    doc.move(d, d.size, true)
     if !ext.submit(h, d, "", "", true, true) || !equal(wait(h, d), "Extensions ready") { return 1 }
     let text = "한\r\nend"
     doc.load(d, text, length(text))
+    if !ext.submit(h, d, "snapshot", "", false, false) || !equal(wait(h, d), "false false\r\n") { return 10 }
     if !ext.submit(h, d, "bracket", "", false, false) || !equal(wait(h, d), "Applied command") { return 2 }
     if d.size != 10 || d.point != 5 || !equal_bytes(d.data, "[한]\r\n", 7) { return 3 }
     if !ext.submit(h, d, "duplicate-line", "", false, false) || !equal(wait(h, d), "Applied command") { return 4 }
@@ -156,8 +159,26 @@ fn crlf(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
     if !ext.submit(h, d, "duplicate-line", "", false, false) || !equal(wait(h, d), "Applied command") { return 6 }
     if d.size != 15 || !equal_bytes(d.data, "[한]\r\nend\r\nend", d.size) { return 7 }
     doc.move(d, 0, true)
+    if !ext.submit(h, d, "snapshot", "", false, false) || !equal(wait(h, d), "true true\r\n") { return 11 }
     if !ext.submit(h, d, "bracket", "", false, false) || !equal(wait(h, d), "Applied command") { return 8 }
     if d.size != 17 || !equal_bytes(d.data, "[[한]\r\nend\r\nend]", d.size) { return 9 }
+    0
+}
+
+fn config(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
+    h.config = "examples/init.jhp"
+    let path = h.config
+    for i in 0..2 {
+        if !ext.submit(h, d, "", path, true, false) || !equal(wait(h, d), "Extensions ready") { return 1 }
+        if !equal(ext.lookup(&h.active, "C-b"), "bracket") { return 2 }
+        let text = if i == 0 { "한\nend" } else { "한\r\nend" }
+        doc.load(d, text, length(text))
+        if !ext.submit(h, d, "greet", path, false, false) || !equal(wait(h, d), "안녕하세요, 한") { return 3 }
+        if !ext.submit(h, d, "bracket", path, false, false) || !equal(wait(h, d), "Applied command") { return 4 }
+        if d.size != length(text) + 2 || !equal_bytes(d.data, "[한]", 5) { return 5 }
+        if !ext.submit(h, d, "run-jihoop", path, false, false) || !equal(wait(h, d), "Save the file first") ||
+           h.argc != 0 { return 6 }
+    }
     0
 }
 
@@ -199,6 +220,9 @@ pub fn test_defaults(ctx: *Context) { exercise(ctx, defaults) }
 
 // Omit the line ending from c.text and preserve it when duplicating a CRLF line.
 pub fn test_crlf(ctx: *Context) { exercise(ctx, crlf) }
+
+// Invoke the 0.4.0 example commands before and after a configuration reload.
+pub fn test_config(ctx: *Context) { exercise(ctx, config) }
 
 // Re-evaluate a saved init file with named functions without duplicating declarations.
 pub fn test_evaluate(ctx: *Context) { exercise(ctx, evaluate) }

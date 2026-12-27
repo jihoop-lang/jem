@@ -1,6 +1,12 @@
 // Counted byte fields shared by the editor and its extension process.
 import std.arena as mem
 
+// Version 0.4.0 sends 0 or 1 at byte 1. Keep the fixed header size so
+// a running editor can reload updated extensions from a development tree.
+pub const REQUEST_BYTES = 23
+pub const SELECTED = 1
+pub const CRLF = 2
+
 pub fn field(b: *mem.Buffer, n: i64) {
     var i = 0
     while i < 4 { mem.push(b, (n >> (8 * i)) & 255); i += 1 }
