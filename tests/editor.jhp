@@ -68,6 +68,62 @@ pub fn test_crlf() -> i64 {
     0
 }
 
+// Track a bookmark through edits, undo and redo without moving the undo cursor.
+pub fn test_bookmark() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    d.id = 7
+    let source = "a\r\n값😀\r\nend"
+    doc.load(&d, source, length(source))
+    doc.move(&d, 10, false)
+    doc.move(&d, 6, true)
+    d.goal = 12
+    var original = doc.bookmark(&d)
+    doc.replace(&d, 0, 0, "한\r\n", 5)
+    doc.replace(&d, 11, 11, "!", 1)
+    let version = d.version
+    if !doc.restore(&d, &original) || d.point != 12 || d.mark != 12 || d.row != 2 || d.goal != -1 ||
+        d.index != 2 || d.version != version { return 1 }
+    var later = doc.bookmark(&d)
+    doc.undo(&d)
+    doc.undo(&d)
+    if !doc.restore(&d, &later) || d.point != 6 || d.mark != 6 || d.row != 1 || d.index != 0 { return 2 }
+    if !doc.restore(&d, &original) || d.point != 6 || d.mark != 10 || d.goal != 12 || !same(&d, source) { return 3 }
+    doc.redo(&d)
+    if !doc.restore(&d, &original) || d.point != 11 || d.mark != 11 || d.row != 2 { return 4 }
+    doc.redo(&d)
+    if !doc.restore(&d, &original) || d.point != 12 || d.mark != 12 || d.index != 2 { return 5 }
+    d.id = 8
+    doc.move(&d, 0, false)
+    if doc.restore(&d, &later) || d.point != 0 { return 6 }
+    mem.release(a)
+    0
+}
+
+// Snap joined CRLF pairs and clamp the saved visual column on a discarded redo branch.
+pub fn test_bookmark_boundaries() -> i64 {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    doc.load(&d, "a\rx\nb", 5)
+    doc.move(&d, 2, false)
+    var middle = doc.bookmark(&d)
+    doc.erase(&d, false)
+    doc.move(&d, 0, false)
+    if !doc.restore(&d, &middle) || d.point != 3 || d.row != 1 || !same(&d, "a\r\nb") { return 1 }
+    doc.insert(&d, "123", 3)
+    var discarded = doc.bookmark(&d)
+    doc.undo(&d)
+    doc.insert(&d, "👩‍💻한", length("👩‍💻한"))
+    if !doc.restore(&d, &discarded) || d.row != 1 || d.point != length("a\r\n👩‍💻") ||
+        doc.column(&d) != 2 || d.mark != d.point { return 2 }
+    doc.load(&d, "z", 1)
+    if !doc.restore(&d, &discarded) || d.point != 1 || d.mark != 1 || d.row != 0 { return 3 }
+    mem.release(a)
+    0
+}
+
 // Restore multi-line selections and discard redo after a new edit.
 pub fn test_history() -> i64 {
     let a = mem.arena()

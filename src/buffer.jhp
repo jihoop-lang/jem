@@ -23,6 +23,12 @@ pub struct Doc {
     changes: *Change, log: *u8, index: i64, count: i64
 }
 
+// Navigation outlives edits and even the arena holding this document.
+pub struct Bookmark {
+    id: i64, state: i64, index: i64, point: i64, mark: i64, goal: i64
+    row: i64, column: i64
+}
+
 pub fn init(d: *Doc, a: *mem.Arena) {
     d.data = mem.alloc(a, LIMIT + 1)
     d.changes = mem.alloc_array(Change, a, STEPS)
@@ -256,6 +262,52 @@ pub fn redo(d: *Doc) {
     splice(d, c.start, c.removed, d.log + (c.offset + c.removed), c.added)
     d.state = c.after
     d.index += 1
+}
+
+pub fn bookmark(d: *Doc) -> Bookmark {
+    Bookmark { id: d.id, state: d.state, index: d.index, point: d.point, mark: d.mark,
+        goal: d.goal, row: d.row, column: column(d) }
+}
+
+// Follow the original text across an insertion at the caret. If the text
+// itself was replaced, stop at the beginning of the replacement.
+fn adjusted(pos: i64, start: i64, removed: i64, added: i64) -> i64 {
+    if pos < start { pos } else if pos < start + removed { start } else { pos - removed + added }
+}
+
+pub fn restore(d: *Doc, place: *Bookmark) -> bool {
+    if d.id != place.id { return false }
+    if d.state == place.state {
+        move(d, place.point, false)
+        d.mark = place.mark
+        d.goal = place.goal
+        return true
+    }
+    // An edit can discard the redo branch or retire the oldest undo log.
+    // Use its index only if the recorded state still belongs to this log.
+    var i = place.index
+    if d.count > 0 && d.changes[0].before == place.state { i = 0 }
+    else if i == 0 || i > d.count || d.changes[i - 1].after != place.state {
+        d.goal = place.column
+        vertical(d, place.row - d.row, false)
+        d.goal = -1
+        return true
+    }
+    var pos = place.point
+    while i < d.index {
+        let c = &d.changes[i]
+        pos = adjusted(pos, c.start, c.removed, c.added)
+        i += 1
+    }
+    while i > d.index {
+        i -= 1
+        let c = &d.changes[i]
+        pos = adjusted(pos, c.start, c.added, c.removed)
+    }
+    // Edits can join two clusters or form a CRLF. Never restore a stale
+    // selection across changed text.
+    move(d, match_boundary(d, start(d, pos), pos), false)
+    true
 }
 
 struct Pattern { text: *u8, n: i64, prefix: *i64 }
