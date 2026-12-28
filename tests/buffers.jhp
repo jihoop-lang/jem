@@ -148,44 +148,46 @@ pub fn test_shortcuts() {
 }
 
 // Keep CRLF intact across End, selection, scrolling, clicks and Enter.
-pub fn test_crlf() -> i64 {
+pub fn test_crlf() {
     let e = editor(mem.arena())
     let b = e.buffers.active
     let d = &b.d
     let source = "a\r\nb\n한\r\nz"
     doc.load(d, source, length(source))
     ed.key(e, ui.END, 0)
-    if d.point != 1 || doc.column(d) != 1 { return 1 }
+    expect(d.point == 1 && doc.column(d) == 1)
     ed.key(e, ui.RIGHT, ui.SHIFT)
-    if d.mark != 1 || d.point != 3 || d.row != 1 { return 2 }
+    expect(d.mark == 1 && d.point == 3 && d.row == 1)
     ed.key(e, 13, 0)
-    if d.point != 3 || d.size != length(source) || !equal_bytes(d.data, "a\r\n", 3) { return 3 }
+    expect(d.point == 3 && d.size == length(source))
+    expect(equal_bytes(d.data, "a\r\n", 3))
     ed.key(e, ui.END, 0)
     ed.key(e, 13, 0)
-    if d.point != 5 || d.row != 2 || !equal_bytes(d.data, "a\r\nb\n\n", 6) { return 4 }
+    expect(d.point == 5 && d.row == 2)
+    expect(equal_bytes(d.data, "a\r\nb\n\n", 6))
     ed.key(e, 'z', ui.CTRL)
     ed.key(e, ui.HOME, ui.CTRL)
     ed.scroll(e, b, 1)
-    if b.top != 3 || b.line != 1 { return 5 }
+    expect(b.top == 3 && b.line == 1)
     ed.event(e, ui.Click(300, ed.TOP + ed.CH + 4))
-    if d.point != 8 || d.row != 2 || doc.column(d) != 2 { return 6 }
+    expect(d.point == 8 && d.row == 2 && doc.column(d) == 2)
     ed.key(e, ui.END, ui.CTRL)
     ed.key(e, 13, 0)
-    if d.row != 4 || d.size != length(source) + 2 || !equal_bytes(d.data + length(source), "\r\n", 2) { return 7 }
+    expect(d.row == 4 && d.size == length(source) + 2)
+    expect(equal_bytes(d.data + length(source), "\r\n", 2))
     doc.load(d, "a\r\nb", 4)
     ed.key(e, ui.END, 0)
     ed.key(e, ui.DELETE, 0)
     ed.key(e, 13, 0)
-    if d.size != 4 || !equal_bytes(d.data, "a\r\nb", 4) { return 8 }
+    expect(d.size == 4 && equal_bytes(d.data, "a\r\nb", 4))
     ed.key(e, 'n', ui.CTRL)
     ed.key(e, 13, 0)
-    if e.buffers.active.d.size != 1 || e.buffers.active.d.data[0] != '\n' { return 9 }
+    expect(e.buffers.active.d.size == 1 && e.buffers.active.d.data[0] == '\n')
     finish(e)
-    0
 }
 
 // Repeat exact text in either direction and keep each buffer's last search.
-pub fn test_find() -> i64 {
+pub fn test_find() {
     let e = editor(mem.arena())
     let b = e.buffers.active
     let d = &b.d
@@ -196,37 +198,39 @@ pub fn test_find() -> i64 {
     ed.event(e, ui.Preedit("하", 3, 0, 3))
     text(e, "한")
     ed.key(e, 13, ui.SHIFT)
-    if e.prompt != 0 || d.mark != 12 || d.point != 15 || d.row != 1 || !b.follow { return 1 }
+    expect(e.prompt == 0 && b.follow)
+    expect(d.mark == 12 && d.point == 15 && d.row == 1)
     ed.key(e, f3, 0)
-    if d.mark != 0 || d.point != 3 || d.row != 0 { return 2 }
+    expect(d.mark == 0 && d.point == 3 && d.row == 0)
     ed.key(e, f3, 0)
-    if d.mark != 3 || d.point != 6 { return 3 }
+    expect(d.mark == 3 && d.point == 6)
     ed.key(e, 'f', ui.CTRL)
     text(e, "끝")
     ed.key(e, 27, 0)
     ed.key(e, f3, ui.SHIFT)
-    if d.mark != 0 || d.point != 3 { return 4 }
+    expect(d.mark == 0 && d.point == 3)
     ed.run(e, "new-buffer")
     text(e, "한글")
     ed.key(e, f3, 0)
-    if e.notice == null || e.buffers.active.d.mark != 6 { return 5 }
+    expect(e.notice != null && e.buffers.active.d.mark == 6)
     ed.run(e, "find")
     text(e, "글")
     ed.key(e, 13, 0)
-    if e.buffers.active.d.mark != 3 { return 6 }
+    expect_equal(e.buffers.active.d.mark, 3)
     ed.select_buffer(e, b)
     ed.key(e, 'x', ui.ALT)
     text(e, "find-")
-    if !equal(ed.suggestion(e, 0), "find-next") || !equal(ed.suggestion(e, 1), "find-previous") { return 7 }
+    expect_equal(ed.suggestion(e, 0), "find-next")
+    expect_equal(ed.suggestion(e, 1), "find-previous")
     ed.key(e, ui.UP, 0)
     ed.key(e, 13, 0)
-    if d.mark != 12 || d.point != 15 || d.row != 1 || ws.modified(b) || d.index != 0 { return 8 }
+    expect(d.mark == 12 && d.point == 15 && d.row == 1)
+    expect(!ws.modified(b) && d.index == 0)
     finish(e)
-    0
 }
 
 // Choose a single occurrence during a Hangul replacement and restore a backward selection on undo.
-pub fn test_replace() -> i64 {
+pub fn test_replace() {
     let e = editor(mem.arena())
     let d = &e.buffers.active.d
     let source = "한 한\r\n한!"
@@ -236,35 +240,39 @@ pub fn test_replace() -> i64 {
     ed.key(e, 'h', ui.CTRL)
     text(e, "한")
     ed.key(e, 13, 0)
-    if e.prompt != ed.WITH || d.mark != 4 || d.point != 7 || d.index != 0 { return 1 }
+    expect_equal(e.prompt, ed.WITH)
+    expect(d.mark == 4 && d.point == 7 && d.index == 0)
     ed.event(e, ui.Preedit("그", 3, 3, 3))
     ed.key(e, 13, 0)
-    if e.prompt != ed.WITH || !contents(d, source) { return 2 }
+    expect(e.prompt == ed.WITH && contents(d, source))
     text(e, "글")
     ed.key(e, ui.F1 + 2, 0)
-    if d.mark != 9 || d.point != 12 || d.row != 1 || e.input.len != 3 { return 3 }
+    expect(d.mark == 9 && d.point == 12 && d.row == 1)
+    expect_equal(e.input.len, 3)
     ed.key(e, ui.F1 + 2, ui.SHIFT)
     ed.key(e, 13, 0)
-    if !contents(d, "한 글\r\n한!") || !equal(e.notice, "Replaced 1 match") ||
-        d.point != 7 || d.mark != 7 || d.row != 0 || d.index != 1 { return 4 }
+    expect(contents(d, "한 글\r\n한!"))
+    expect_equal(e.notice, "Replaced 1 match")
+    expect(d.point == 7 && d.mark == 7 && d.row == 0 && d.index == 1)
     ed.key(e, 'z', ui.CTRL)
-    if !contents(d, source) || d.mark != 7 || d.point != 4 || d.state != d.saved { return 5 }
+    expect(contents(d, source))
+    expect(d.mark == 7 && d.point == 4 && d.state == d.saved)
     ed.run(e, "replace")
     text(e, "한")
     ed.key(e, 13, 0)
     text(e, "한")
     ed.key(e, 13, 0)
-    if !equal(e.notice, "No change") || d.index != 0 || d.mark != 7 || d.point != 4 { return 6 }
+    expect_equal(e.notice, "No change")
+    expect(d.index == 0 && d.mark == 7 && d.point == 4)
     ed.key(e, 'y', ui.CTRL)
-    if !contents(d, "한 글\r\n한!") || d.point != 7 || d.mark != 7 { return 7 }
+    expect(contents(d, "한 글\r\n한!") && d.point == 7 && d.mark == 7)
     ed.key(e, ui.F1 + 2, 0)
-    if d.mark != 9 || d.point != 12 { return 8 }
+    expect(d.mark == 9 && d.point == 12)
     finish(e)
-    0
 }
 
 // Count pasted multiline matches, delete them together and undo or redo the whole batch.
-pub fn test_replace_batch() -> i64 {
+pub fn test_replace_batch() {
     let e = editor(mem.arena())
     let d = &e.buffers.active.d
     let source = "한\r\n글 / 한\r\n글\nend"
@@ -274,31 +282,34 @@ pub fn test_replace_batch() -> i64 {
     e.paste_id = d.id
     ed.event(e, ui.Clipboard("한\r\n글", 8))
     ed.key(e, 13, 0)
-    if e.prompt != ed.WITH || !has_prefix(mem.as_c_string(e.replacement.info), "2 matches") ||
-        d.mark != 0 || d.point != 8 || d.index != 0 { return 1 }
+    expect_equal(e.prompt, ed.WITH)
+    expect(has_prefix(mem.as_c_string(e.replacement.info), "2 matches"))
+    expect(d.mark == 0 && d.point == 8 && d.index == 0)
     text(e, "\r\n")
     ed.key(e, 8, 0)
     ed.key(e, 13, 0)
-    if !contents(d, " / \nend") || d.point != 3 || d.row != 0 || !equal(e.notice, "Replaced 2 matches") { return 2 }
+    expect(contents(d, " / \nend") && d.point == 3 && d.row == 0)
+    expect_equal(e.notice, "Replaced 2 matches")
     ed.key(e, 'z', ui.CTRL)
-    if !contents(d, source) || d.point != d.size || d.row != 3 || d.state != d.saved { return 3 }
+    expect(contents(d, source))
+    expect(d.point == d.size && d.row == 3 && d.state == d.saved)
     ed.key(e, 'z', ui.CTRL | ui.SHIFT)
-    if !contents(d, " / \nend") || d.point != 3 { return 4 }
+    expect(contents(d, " / \nend") && d.point == 3)
     ed.key(e, 'f', ui.CTRL)
     text(e, "/")
     ed.key(e, 'h', ui.CTRL)
     ed.key(e, 'h', ui.CTRL | ui.SHIFT)
-    if e.prompt != ed.REPLACE_ALL || e.input.len != 1 { return 5 }
+    expect(e.prompt == ed.REPLACE_ALL && e.input.len == 1)
     ed.key(e, 13, 0)
     text(e, "🙂")
     ed.key(e, 13, 0)
-    if !contents(d, " 🙂 \nend") || !equal(e.notice, "Replaced 1 match") { return 6 }
+    expect(contents(d, " 🙂 \nend"))
+    expect_equal(e.notice, "Replaced 1 match")
     finish(e)
-    0
 }
 
 // Cancel a preview, refuse incomplete or oversized input and discard stale replacements.
-pub fn test_replace_cancel() -> i64 {
+pub fn test_replace_cancel() {
     let e = editor(mem.arena())
     let b = e.buffers.active
     let d = &b.d
@@ -308,54 +319,56 @@ pub fn test_replace_cancel() -> i64 {
     ed.scroll(e, b, 3)
     ed.key(e, 'x', ui.ALT)
     text(e, "replace")
-    if !equal(ed.suggestion(e, 0), "replace") || !equal(ed.suggestion(e, 1), "replace-all") { return 1 }
+    expect_equal(ed.suggestion(e, 0), "replace")
+    expect_equal(ed.suggestion(e, 1), "replace-all")
     ed.key(e, ui.UP, 0)
     ed.key(e, 13, 0)
     text(e, "x")
     ed.key(e, 13, 0)
     ed.reveal(e, b)
-    if e.prompt != ed.WITH || b.top != 0 || d.point != 1 { return 2 }
+    expect(e.prompt == ed.WITH && b.top == 0 && d.point == 1)
     ed.key(e, 27, 0)
-    if e.prompt != 0 || d.point != d.size || d.row != 5 || b.top != 6 || b.line != 3 || b.follow { return 3 }
+    expect(e.prompt == 0 && d.point == d.size && d.row == 5)
+    expect(b.top == 6 && b.line == 3 && !b.follow)
     ed.run(e, "replace")
     text(e, "missing")
     ed.key(e, 13, 0)
-    if !equal(e.notice, "No match") || d.point != d.size || b.query.len != 0 { return 4 }
+    expect_equal(e.notice, "No match")
+    expect(d.point == d.size && b.query.len == 0)
     ed.run(e, "replace-all")
     text(e, "x")
     ed.key(e, 13, 0)
     e.paste_id = d.id
     ed.key(e, 13, 0)
-    if e.prompt != ed.WITH || d.index != 0 { return 5 }
+    expect(e.prompt == ed.WITH && d.index == 0)
     let long = mem.alloc(e.temp, 4096)
     for i in 0..4096 { long[i] = 'a' }
     ed.event(e, ui.Clipboard(long, 4096))
     ed.key(e, 13, 0)
-    if e.prompt_error == null || d.index != 0 || !contents(d, source) { return 6 }
+    expect(e.prompt_error != null && d.index == 0 && contents(d, source))
     ed.key(e, 'u', ui.CTRL)
-    if e.prompt_error != null || e.input.len != 0 { return 7 }
+    expect(e.prompt_error == null && e.input.len == 0)
     e.paste_id = d.id
     ed.event(e, ui.Clipboard(null, 0))
     ed.key(e, 13, 0)
-    if e.prompt_error == null || d.index != 0 || !contents(d, source) { return 10 }
+    expect(e.prompt_error != null && d.index == 0 && contents(d, source))
     ed.key(e, 'u', ui.CTRL)
     text(e, "new")
     ed.key(e, 'g', ui.CTRL)
-    if e.prompt != 0 || !contents(d, source) || d.point != d.size { return 8 }
+    expect(e.prompt == 0 && contents(d, source) && d.point == d.size)
     ed.run(e, "replace")
     text(e, "x")
     ed.key(e, 13, 0)
     text(e, "new")
     doc.insert(d, "late", 4)
     ed.key(e, 13, 0)
-    if e.prompt != 0 || !contents(d, "late\na\nb\nc\nd\ne") || d.point != 4 ||
-        !has_prefix(e.notice, "Buffer changed") || d.index != 1 { return 9 }
+    expect(e.prompt == 0 && contents(d, "late\na\nb\nc\nd\ne") && d.point == 4)
+    expect(has_prefix(e.notice, "Buffer changed") && d.index == 1)
     finish(e)
-    0
 }
 
 // Keep image buffers read-only across commands, IME, late paste, tab switches and close.
-pub fn test_images(ctx: *Context) -> i64 {
+pub fn test_images(ctx: *Context) {
     let a = mem.arena()
     let e = editor(a)
     let w = &e.buffers
@@ -363,10 +376,11 @@ pub fn test_images(ctx: *Context) -> i64 {
     text(e, "keep")
     e.paste_id = scratch.d.id
     let path = "tests/data/rgba.png"
-    if !ed.visit(e, path) { return 1 }
+    expect(ed.visit(e, path))
     let b = w.active
-    if ws.editable(b) || b.image == null || b.d.data != null || b.d.id == scratch.d.id ||
-       b.image.width != 2 || b.image.height != 2 || b.image.animated || !equal(ws.name(b), "rgba.png") { return 2 }
+    expect(!ws.editable(b) && b.image != null && b.d.data == null && b.d.id != scratch.d.id)
+    expect(b.image.width == 2 && b.image.height == 2 && !b.image.animated)
+    expect_equal(ws.name(b), "rgba.png")
     ed.event(e, ui.Clipboard("late", 4))
     ed.event(e, ui.Preedit("한", 3, 0, 3))
     text(e, "글")
@@ -379,80 +393,83 @@ pub fn test_images(ctx: *Context) -> i64 {
     ed.run(e, "undo")
     ed.key(e, 'h', ui.CTRL)
     ed.key(e, 'h', ui.CTRL | ui.SHIFT)
-    if e.prompt != 0 || e.pending.len != 0 || e.paste_id != 0 || ws.modified(b) || b.d.size != 0 ||
-       !equal(e.notice, "Image buffers are read-only") { return 3 }
-    if ws.save(w, b, path, e.temp) == null || ws.save(w, scratch, path, e.temp) == null { return 4 }
+    expect(e.prompt == 0 && e.pending.len == 0 && e.paste_id == 0)
+    expect(!ws.modified(b) && b.d.size == 0)
+    expect_equal(e.notice, "Image buffers are read-only")
+    expect(ws.save(w, b, path, e.temp) != null)
+    expect(ws.save(w, scratch, path, e.temp) != null)
     ed.key(e, 'p', ui.CTRL)
     text(e, "save")
-    if !equal(ed.suggestion(e, 0), "save-all-buffers") || ed.suggestion(e, 1) != null { return 5 }
+    expect_equal(ed.suggestion(e, 0), "save-all-buffers")
+    expect(ed.suggestion(e, 1) == null)
     ed.key(e, 27, 0)
     ed.key(e, 'p', ui.CTRL)
     text(e, "replace")
-    if ed.suggestion(e, 0) != null { return 10 }
+    expect(ed.suggestion(e, 0) == null)
     ed.key(e, 27, 0)
     ed.key(e, '1', 0)
     ed.select_buffer(e, scratch)
     ed.key(e, 'o', ui.CTRL)
     text(e, "./tests/data/rgba.png")
     ed.key(e, 13, 0)
-    if w.active != b || w.count != 2 || b.image.zoom != 100 || !ws.modified(scratch) { return 6 }
+    expect(w.active == b && w.count == 2 && b.image.zoom == 100 && ws.modified(scratch))
     ed.key(e, 'w', ui.CTRL)
-    if w.active != scratch || w.count != 1 || scratch.d.size != 4 || e.confirm != 0 { return 7 }
+    expect(w.active == scratch && w.count == 1 && scratch.d.size == 4 && e.confirm == 0)
     let fresh = mem.join(a, to_c(a, ctx.tmp), "/new.png")
-    if !ed.visit(e, fresh) || !ws.editable(w.active) { return 8 }
+    expect(ed.visit(e, fresh) && ws.editable(w.active))
     text(e, "hello")
     ed.run(e, "save-all-buffers")
-    if os_file_info(fresh, false).size != 5 { return 9 }
+    expect_equal(os_file_info(fresh, false).size, 5)
     os_unlink(fresh)
     finish(e)
-    0
 }
 
 // Fit, zoom around the pointer, pan to an edge and suspend hidden or paused animations.
-pub fn test_viewport() -> i64 {
+pub fn test_viewport() {
     let e = editor(mem.arena())
     let scratch = e.buffers.active
-    if !ed.visit(e, "tests/data/first.gif") { return 1 }
+    expect(ed.visit(e, "tests/data/first.gif"))
     let b = e.buffers.active
     let p = b.image
-    if p == null || !p.animated || ed.image_wait(e, 10) != 0 { return 2 }
+    expect(p != null && p.animated)
+    expect_equal(ed.image_wait(e, 10), 0)
     ed.key(e, ' ', 0)
-    if !p.paused || ed.image_wait(e, 11) != -1 { return 3 }
+    expect(p.paused && ed.image_wait(e, 11) == -1)
     ed.key(e, ' ', 0)
     ed.select_buffer(e, scratch)
-    if ed.image_wait(e, 12) != -1 || p.paused { return 4 }
+    expect(ed.image_wait(e, 12) == -1 && !p.paused)
     ed.select_buffer(e, b)
     let area = ed.image_area(e)
     let before = picture.bounds(p, area)
-    if before.width != area.height || before.height != area.height ||
-       before.x != (e.window.width - area.height)/2 { return 5 }
+    expect(before.width == area.height && before.height == area.height)
+    expect_equal(before.x, (e.window.width - area.height) / 2)
     ed.event(e, ui.Motion(180, before.y + 4))
     ed.event(e, ui.Scroll(0, -2560))
     let after = picture.bounds(p, area)
-    if after.height <= before.height || after.y != before.y - 1 { return 6 }
+    expect(after.height > before.height && after.y == before.y - 1)
     ed.event(e, ui.Click(180, 110))
     ed.event(e, ui.Motion(180, 60))
     ed.event(e, ui.Release(180, 50))
     let bottom = picture.bounds(p, area)
-    if bottom.y + bottom.height != area.y + area.height || e.dragging { return 7 }
+    expect(bottom.y + bottom.height == area.y + area.height && !e.dragging)
     ed.key(e, ui.UP, 0)
-    if picture.bounds(p, area).y != area.y { return 8 }
+    expect_equal(picture.bounds(p, area).y, area.y)
     ed.key(e, '1', 0)
-    if picture.bounds(p, area).width != 2 || p.dx != 0 || p.dy != 0 { return 9 }
+    expect(picture.bounds(p, area).width == 2 && p.dx == 0 && p.dy == 0)
     e.window.width = 980
     e.window.height = 660
     let r = picture.control(p, ed.status_area(e), picture.FIT)
     ed.event(e, ui.Click(r.x+1, r.y+1))
-    if p.zoom != 0 || picture.bounds(p, ed.image_area(e)).height != ed.image_area(e).height { return 10 }
+    expect_equal(p.zoom, 0)
+    expect_equal(picture.bounds(p, ed.image_area(e)).height, ed.image_area(e).height)
     ed.key(e, '=', 0)
     ed.key(e, '-', 0)
-    if p.zoom == 0 || p.paused || ws.modified(b) { return 11 }
+    expect(p.zoom != 0 && !p.paused && !ws.modified(b))
     finish(e)
-    0
 }
 
 // Keep cursor, selection, viewport and undo history on the right buffer.
-pub fn test_state() -> i64 {
+pub fn test_state() {
     let e = editor(mem.arena())
     let w = &e.buffers
     let first = w.active
@@ -464,93 +481,94 @@ pub fn test_state() -> i64 {
     first.left = 9
     ed.key(e, 'n', ui.CTRL)
     let second = w.active
-    if first == second || equal(ws.name(first), ws.name(second)) || w.count != 2 { return 1 }
+    expect(first != second && !equal(ws.name(first), ws.name(second)) && w.count == 2)
     text(e, "둘")
     ed.run(e, "undo")
     ed.key(e, 9, ui.CTRL | ui.SHIFT)
     ed.reveal(e, first)
-    if w.active != first || first.d.point != 10 || first.d.mark != 4 || first.d.row != 1 { return 2 }
-    if first.top != top || first.line != 3 || first.left != 9 || !ws.modified(first) { return 3 }
+    expect(w.active == first && first.d.point == 10 && first.d.mark == 4 && first.d.row == 1)
+    expect(first.top == top && first.line == 3 && first.left == 9 && ws.modified(first))
     ed.key(e, ui.HOME, ui.CTRL)
     ed.key(e, ui.DOWN, 0)
     ed.key(e, ui.DOWN, 0)
     ed.reveal(e, first)
-    if first.top != 0 || first.line != 0 || first.left != 0 || first.d.row != 2 { return 7 }
+    expect(first.top == 0 && first.line == 0 && first.left == 0 && first.d.row == 2)
     ed.run(e, "undo")
-    if first.d.size != 0 || ws.modified(first) { return 4 }
+    expect(first.d.size == 0 && !ws.modified(first))
     ed.key(e, 9, ui.CTRL)
     ed.run(e, "redo")
-    if w.active != second || second.d.size != 3 || !equal_bytes(second.d.data, "둘", 3) { return 5 }
+    expect(w.active == second && second.d.size == 3 && equal_bytes(second.d.data, "둘", 3))
     ed.key(e, 'b', ui.ALT)
     ed.key(e, 13, 0)
-    if w.active != first || first.d.size != 0 { return 6 }
+    expect(w.active == first && first.d.size == 0)
     finish(e)
-    0
 }
 
 // Revisit paths without reloading and refuse a save into another new file.
-pub fn test_paths(ctx: *Context) -> i64 {
+pub fn test_paths(ctx: *Context) {
     let a = mem.arena()
     let e = editor(a)
     let w = &e.buffers
     let scratch = w.active
     let path = mem.join(a, to_c(a, ctx.tmp), "/buffer")
     let alias = mem.join(a, to_c(a, ctx.tmp), "/./buffer")
-    if !ed.visit(e, path) { return 1 }
+    expect(ed.visit(e, path))
     let file = w.active
     text(e, "kept")
     ed.select_buffer(e, scratch)
     text(e, "other")
-    if ws.save(w, w.active, alias, e.temp) == null || os_file_info(path, false).status != -2 { return 2 }
-    if !ed.visit(e, alias) || w.active != file || file.d.size != 4 || !ws.modified(file) { return 3 }
-    if ed.visit(e, "tests") || w.active != file || w.count != 2 { return 4 }
-    if ws.save(w, w.active, alias, e.temp) != null { return 5 }
+    expect(ws.save(w, w.active, alias, e.temp) != null)
+    expect_equal(os_file_info(path, false).status, -2)
+    expect(ed.visit(e, alias))
+    expect(w.active == file && file.d.size == 4 && ws.modified(file))
+    expect(!ed.visit(e, "tests"))
+    expect(w.active == file && w.count == 2)
+    expect(ws.save(w, w.active, alias, e.temp) == null)
     text(e, "!")
-    if !ed.visit(e, path) || w.count != 2 || file.d.size != 5 || !ws.modified(file) { return 6 }
+    expect(ed.visit(e, path))
+    expect(w.count == 2 && file.d.size == 5 && ws.modified(file))
     ed.select_buffer(e, scratch)
-    if !ws.modified(scratch) || scratch.file.path[0] != 0 || scratch.d.size != 5 { return 7 }
+    expect(ws.modified(scratch) && scratch.file.path[0] == 0 && scratch.d.size == 5)
     os_unlink(path)
     ed.select_buffer(e, file)
-    if ws.save(w, w.active, path, e.temp) == null || !ws.modified(file) { return 8 }
+    expect(ws.save(w, w.active, path, e.temp) != null && ws.modified(file))
     finish(e)
-    0
 }
 
 // Protect hidden edits, cancel a close and keep a scratch buffer after the last close.
-pub fn test_close() -> i64 {
+pub fn test_close() {
     let e = editor(mem.arena())
     let w = &e.buffers
     let id = w.active.d.id
     text(e, "unsaved")
     ed.run(e, "new-buffer")
     ed.request_quit(e)
-    if e.quit || e.confirm == 0 { return 1 }
+    expect(!e.quit && e.confirm != 0)
     ed.key(e, 'w', ui.CTRL)
-    if w.count != 1 || w.active.d.id != id { return 2 }
+    expect(w.count == 1 && w.active.d.id == id)
     ed.key(e, 'w', ui.CTRL)
-    if w.active.d.size != 7 || e.confirm == 0 { return 3 }
+    expect(w.active.d.size == 7 && e.confirm != 0)
     ed.key(e, 27, 0)
     ed.key(e, 'w', ui.CTRL)
-    if w.active.d.id != id { return 4 }
+    expect_equal(w.active.d.id, id)
     ed.key(e, 'w', ui.CTRL)
-    if e.quit || w.count != 1 || w.active.d.id == id || ws.modified(w.active) { return 5 }
-    if !equal(ws.name(w.active), "*scratch*") { return 8 }
+    expect(!e.quit && w.count == 1 && w.active.d.id != id && !ws.modified(w.active))
+    expect_equal(ws.name(w.active), "*scratch*")
     text(e, "ok")
     ed.key(e, 'q', ui.CTRL)
-    if e.quit { return 6 }
+    expect(!e.quit)
     ed.key(e, 'q', ui.CTRL)
-    if !e.quit { return 7 }
+    expect(e.quit)
     finish(e)
-    0
 }
 
 // Filter and cycle past the visible tabs and drop a paste after switching.
-pub fn test_picker() -> i64 {
+pub fn test_picker() {
     let e = editor(mem.arena())
-    if !equal(tabs.shorten(e.temp, "*terminal*<12>", 10, false), "*ter…*<12>") ||
-       !equal(tabs.shorten(e.temp, "/long/이름/한글", 6, true), "…/한글") ||
-       !equal(tabs.shorten(e.temp, "café", 4, false), "café") ||
-       !equal(tabs.shorten(e.temp, "long", 1, false), "…") { return 8 }
+    expect_equal(tabs.shorten(e.temp, "*terminal*<12>", 10, false), "*ter…*<12>")
+    expect_equal(tabs.shorten(e.temp, "/long/이름/한글", 6, true), "…/한글")
+    expect_equal(tabs.shorten(e.temp, "café", 4, false), "café")
+    expect_equal(tabs.shorten(e.temp, "long", 1, false), "…")
     let w = &e.buffers
     let first = w.active
     ed.event(e, ui.Preedit("한", 3, 3, 3))
@@ -559,26 +577,25 @@ pub fn test_picker() -> i64 {
     while i < 10 { ed.run(e, "new-buffer"); i += 1 }
     let last = w.active
     ed.event(e, ui.Clipboard("late", 4))
-    if e.pending.len != 0 || last.d.size != 0 || first.d.size != 0 { return 1 }
+    expect(e.pending.len == 0 && last.d.size == 0 && first.d.size == 0)
     let r = tabs.layout(w, e.window.width)
-    if r.count != 1 || r.start != 10 { return 2 }
+    expect(r.count == 1 && r.start == 10)
     ed.run(e, "switch-buffer")
     text(e, "ATCH*<4")
     ed.key(e, 9, 0)
-    if !equal(mem.as_c_string(e.picker.query.input), "*scratch*<4>") { return 3 }
+    expect_equal(mem.as_c_string(e.picker.query.input), "*scratch*<4>")
     ed.key(e, 13, 0)
-    if w.active != w.items[3] { return 4 }
+    expect(w.active == w.items[3])
     ed.run(e, "switch-buffer")
     text(e, "missing")
     ed.key(e, 13, 0)
-    if w.active != w.items[3] || e.notice == null { return 5 }
+    expect(w.active == w.items[3] && e.notice != null)
     ed.select_buffer(e, last)
     ed.run(e, "next-buffer")
-    if w.active != first { return 6 }
+    expect(w.active == first)
     ed.run(e, "previous-buffer")
-    if w.active != last { return 7 }
+    expect(w.active == last)
     finish(e)
-    0
 }
 
 // Open the picker from the toolbar and release its host on prompt changes and Escape.
@@ -602,7 +619,7 @@ pub fn test_picker_lifetime() {
 }
 
 // Keep display names independent of file paths and stop saving on a conflict.
-pub fn test_save(ctx: *Context) -> i64 {
+pub fn test_save(ctx: *Context) {
     let a = mem.arena()
     let e = editor(a)
     let w = &e.buffers
@@ -610,32 +627,36 @@ pub fn test_save(ctx: *Context) -> i64 {
     text(e, "do not write")
     let path = mem.join(a, to_c(a, ctx.tmp), "/save-group")
     let other = mem.join(a, path, "-second")
-    if !ed.visit(e, path) { return 1 }
+    expect(ed.visit(e, path))
     let first = w.active
     text(e, "one")
     ed.run(e, "rename-buffer")
     text(e, "컴파일")
     ed.key(e, 13, 0)
-    if !equal(ws.name(first), "컴파일") || !equal(first.file.path, path) { return 2 }
-    if !ed.visit(e, other) { return 3 }
+    expect_equal(ws.name(first), "컴파일")
+    expect_equal(first.file.path, path)
+    expect(ed.visit(e, other))
     let second = w.active
     text(e, "two")
-    if ws.rename(w, "컴파일") == null || ws.rename(w, "\n") == null { return 4 }
+    expect(ws.rename(w, "컴파일") != null)
+    expect(ws.rename(w, "\n") != null)
     ed.run(e, "save-all-buffers")
-    if ws.modified(first) || ws.modified(second) || !ws.modified(scratch) || w.active != second { return 5 }
-    if os_file_info(path, false).size != 3 || os_file_info(other, false).size != 3 { return 6 }
+    expect(!ws.modified(first) && !ws.modified(second) && ws.modified(scratch) && w.active == second)
+    expect_equal(os_file_info(path, false).size, 3)
+    expect_equal(os_file_info(other, false).size, 3)
     os_unlink(path)
     text(e, "!")
     ed.select_buffer(e, first)
     text(e, "!")
     ed.select_buffer(e, scratch)
     ed.run(e, "save-all-buffers")
-    if w.active != first || !ws.modified(first) || !ws.modified(second) || e.notice == null { return 7 }
-    if os_file_info(path, false).status != -2 || os_file_info(other, false).size != 3 { return 8 }
+    expect(w.active == first && ws.modified(first) && ws.modified(second) && e.notice != null)
+    expect_equal(os_file_info(path, false).status, -2)
+    expect_equal(os_file_info(other, false).size, 3)
     os_unlink(other)
-    if ws.rename(w, "") != null || equal(ws.name(first), "컴파일") { return 9 }
+    expect(ws.rename(w, "") == null)
+    expect(!equal(ws.name(first), "컴파일"))
     finish(e)
-    0
 }
 
 // Keep the chosen document by ID through a reordered list and cancel a retired press and paste.
