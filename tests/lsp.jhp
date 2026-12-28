@@ -180,6 +180,114 @@ fn selection(e: *ed.Editor, root: *u8) -> i64 {
     expect(d.version == version && matches(d, source) && os_file_info(b.file.path, false).status == -2)
     ed.key(e, 'z', ui.CTRL | ui.SHIFT)
     expect(d.size == length(source) + 1 && *doc.at(d, d.size - 1) == ' ')
+    // A changed document can still offer nested calls while a name is unresolved.
+    let call = "println(square(4))"
+    expect(doc.replace(d, 0, d.size, call, length(call)))
+    doc.move(d, length("println(square("), false)
+    for i in 0..3 { ed.key(e, 'e', ui.CTRL) }
+    expect(settle(e) && d.mark == length("println(") && d.point == d.size - 1)
+    ed.key(e, 'E', ui.CTRL | ui.SHIFT)
+    expect(d.mark == length("println(square") && d.point == d.size - 1)
+    ed.key(e, 'E', ui.CTRL | ui.SHIFT)
+    expect(d.mark == length("println(square(") && d.point == d.size - 2)
+    0
+}
+
+fn selection_changes(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let b = w.active
+    let d = &b.d
+    let source = "println(123)\r\n"
+    expect(doc.insert(d, source, length(source)))
+    expect(ed.visit(e, mem.join(w.arena, root, "/other.jhp")))
+    let other = w.active
+    ed.select_buffer(e, b)
+    ed.run(e, "shrink-selection")
+    expect_equal(e.notice, "No previous selection")
+    expect(!e.language.enabled)
+    let point = length("println(1")
+    for i in 0..7 {
+        doc.move(d, point, false)
+        ed.key(e, 'e', ui.CTRL)
+        expect(ed.poll_language(e, os_millis()) > 0)
+        if i == 0 { ed.key(e, 'E', ui.CTRL | ui.SHIFT) }
+        else if i == 1 { d.mark = point - 1 }
+        else if i == 2 {
+            ed.select_buffer(e, other)
+            ed.select_buffer(e, b)
+        } else if i == 3 {
+            expect(doc.insert(d, "0", 1))
+            doc.undo(d)
+        } else if i == 4 { expect(doc.insert(&other.d, " ", 1)) }
+        else if i == 5 { ed.event(e, ui.Preedit("한", 3, 3, 3)) }
+        else { ed.key(e, 'p', ui.CTRL) }
+        expect(settle(e) && e.language.last != null && e.language.last.ok)
+        if !e.language.last.can_expand { return 0 }
+        expect(d.point == point && d.mark == (if i == 1 { point - 1 } else { point }))
+        if i == 5 {
+            ed.run(e, "expand-selection")
+            expect(e.pending.len == 3 && d.point == point && e.language.pending.kind == 0)
+            ed.event(e, ui.Preedit("", 0, 0, 0))
+        }
+        if i == 6 { expect(e.prompt == ed.COMMAND); ed.key(e, 27, 0) }
+    }
+    ed.run(e, "expand-selection")
+    expect(settle(e) && d.mark == point - 1 && d.point == point + 2)
+    // A change in a different unsaved document also invalidates the cached path.
+    expect(doc.insert(&other.d, " ", 1))
+    ed.run(e, "shrink-selection")
+    expect_equal(e.notice, "No previous selection")
+    expect(d.mark == point - 1 && d.point == point + 2)
+    ed.run(e, "expand-selection")
+    expect(settle(e) && d.mark == point - 2 && d.point == point + 3)
+    ed.key(e, 27, 0)
+    ed.run(e, "shrink-selection")
+    expect_equal(e.notice, "No previous selection")
+    expect(d.mark == d.point && matches(d, source))
+    0
+}
+
+fn selection_replies(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "// 한\ré한x👩‍💻\r\n012345678901234567890123456789012345678901234567\r\n"
+    let line = length("// 한\r")
+    let point = line + length("é한")
+    let next = line + length("é한x👩‍💻\r\n")
+    expect(doc.insert(d, source, length(source)))
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for i in 0..16 {
+        doc.move(d, point, false)
+        if i == 15 { doc.move(d, point + 1, true) }
+        ed.run(e, "expand-selection")
+        if i == 0 {
+            ed.run(e, "expand-selection")
+            expect(ed.poll_language(e, os_millis()) > 0)
+            ed.run(e, "shrink-selection")
+            ed.run(e, "expand-selection")
+        } else if i == 14 {
+            for j in 0..60 { ed.run(e, "expand-selection") }
+        }
+        expect(settle(e) && e.language.last != null && e.language.last.ok)
+        if i == 0 { pid = e.language.child.pid }
+        expect(pid > 0 && pid == e.language.child.pid)
+        if i == 0 || i == 15 {
+            expect(d.mark == line && d.point == next - 2 && d.row == 0)
+            ed.run(e, "shrink-selection")
+            expect(d.mark == point && d.point == point + 1)
+        } else if i == 14 {
+            expect(d.mark == point && d.point == next + 47 && d.row == 1)
+            for j in 0..48 { ed.run(e, "shrink-selection") }
+            expect(d.mark == point && d.point == point && d.row == 0)
+        } else {
+            let message = if i == 11 { "No larger selection" }
+                else if i == 12 { "Server could not expand the selection" } else { "Invalid selection ranges" }
+            expect_equal(e.notice, message)
+            expect(d.mark == point && d.point == point && d.row == 0)
+        }
+        ed.key(e, 27, 0)
+    }
+    expect(matches(d, source))
     0
 }
 
@@ -1230,6 +1338,15 @@ pub fn test_crlf(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", crlf) }
 
 // Expand and shrink an unsaved Unicode call, keeping selection direction, caret and redo.
 pub fn test_selection(ctx: *Context) -> i64 { exercise(ctx, "/선택 #%.jhp", selection) }
+
+// Drop pending and cached ranges on edits, tab switches, cancellation, prompts and preedit.
+pub fn test_selection_changes(ctx: *Context) -> i64 { exercise(ctx, "/draft.jhp", selection_changes) }
+
+// Reject broken parent chains and cluster splits, then reuse the session up to 48 ranges.
+pub fn test_selection_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/selection_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/reply.jhp", selection_replies)
+}
 
 // Show the active parameter after a pipe and in an unfinished call without editing.
 pub fn test_signature(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", signature) }

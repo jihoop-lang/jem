@@ -1,0 +1,60 @@
+// One UTF-8 cursor in a line with a combining mark, Hangul and a joined emoji.
+// Most broken replies start with a valid leaf to catch partial application.
+import "lsp_peer.jhp" { diagnostics, reply, send, serve }
+import std.arena as mem
+import std.json
+import std.text { join }
+
+fn span(a: *mem.Arena, start: i64, line: i64, end: i64, parent: str) -> str {
+    let suffix = if parent.len == 0 { str("") } else { join(a, [`,"parent":`, parent], "") }
+    join(a, [`{"range":{"start":{"line":1,"character":`, format(a, start),
+        `},"end":{"line":`, format(a, line), `,"character":`, format(a, end), "}}", suffix, "}"], "")
+}
+
+fn selections(a: *mem.Arena, id: i64, params: *json.Value, step: i64) -> bool {
+    let points = json.field(params, "positions")
+    let point = json.at(points, 0)
+    if point == null || point.next != null || json.field(params, "position") != null ||
+        json.integer(json.field(point, "line")) != 1 || json.integer(json.field(point, "character")) != 6 {
+        return false
+    }
+    if step == 0 { diagnostics(a, params) }
+    let leaf = span(a, 6, 1, 7, "")
+    var parent = span(a, 0, 1, 18, "")
+    if step == 1 { parent = span(a, 1, 1, 18, "") } // inside e + acute
+    else if step == 2 { parent = span(a, 4, 1, 18, "") } // inside 한
+    else if step == 3 { parent = span(a, 0, 1, 11, "") } // inside 👩‍💻
+    else if step == 4 { parent = span(a, 0, 1, 19, "") } // inside CRLF
+    else if step == 5 { parent = span(a, 0, 4, 0, "") } // beyond EOF
+    else if step == 6 { parent = span(a, 7, 1, 18, "") }
+    else if step == 7 { parent = span(a, 0, 1, 6, "") }
+    else if step == 8 { parent = leaf }
+    else if step == 9 {
+        reply(a, id, join(a, ["[", span(a, 7, 1, 18, ""), "]"], ""))
+        return true
+    } else if step == 10 {
+        reply(a, id, join(a, ["[", leaf, ",", leaf, "]"], ""))
+        return true
+    } else if step == 11 {
+        reply(a, id, "null")
+        return true
+    } else if step == 12 {
+        send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id),
+            `,"error":{"code":-32803,"message":"Server cancelled"}}`], ""))
+        return true
+    } else if step == 13 || step == 14 {
+        var n = if step == 13 { 48 } else { 47 }
+        parent = str("")
+        while n > 0 {
+            parent = span(a, 6, 2, n, parent)
+            n -= 1
+        }
+    }
+    reply(a, id, join(a, ["[", span(a, 6, 1, 7, parent), "]"], ""))
+    true
+}
+
+fn main() -> i64 {
+    serve(`{"capabilities":{"positionEncoding":"utf-8","selectionRangeProvider":{}}}`,
+        "textDocument/selectionRange", selections)
+}
