@@ -295,7 +295,7 @@ fn location_row(e: *Editor, row: i64, y: i64, name: *u8, color: i64) -> bool {
 fn menu(e: *Editor, y: i64) -> bool {
     let w = &e.window
     if e.prompt_error != null { return clipped(e, 19, y, w.width - 38, e.prompt_error, GOLD) }
-    let title = if e.prompt == COMMAND { "M-x" } else if e.prompt == BUFFERS { "Buffer" }
+    let title = if e.prompt == COMMAND { "M-x" }
         else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
         else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
         else if e.prompt == LOCATIONS { if symbol_picker(e) { "Symbols" } else { "References" } }
@@ -317,21 +317,12 @@ fn menu(e: *Editor, y: i64) -> bool {
     if lists_choices(e.prompt) {
         var i = 0
         while i < menu_rows(e) {
-            let b = if e.prompt == BUFFERS { ws.choice(&e.buffers, text, e.menu + i) } else { null }
             let name = suggestion(e, e.menu + i)
             if name == null { break }
             let top = y - 10 - (i + 1) * 30
             let color = if i == 0 { TEXT } else { MUTED }
             if !ui.fill(w, ui.rect(0, top, w.width, 30), if i == 0 { SELECT } else { BAR }) { return false }
-            if b != null {
-                let path = if b.terminal == null { b.file.path } else if b.terminal.ended { "Exited" } else { "Running" }
-                let split = if w.width > 720 { 340 } else { w.width / 2 }
-                if b == e.buffers.active && !label(e, 22, top + 2, ">", MINT) { return false }
-                if ws.modified(b) && !ui.rounded(w, ui.rect(50, top + 11, 8, 8), 4, GOLD) { return false }
-                let title = tabs.shorten(e.temp, name, (split - 90) / 9, false)
-                let hint = tabs.shorten(e.temp, path, (w.width - split - 12) / 9, true)
-                if !label(e, 74, top + 2, title, color) || !label(e, split, top + 2, hint, MUTED) { return false }
-            } else if e.prompt == LOCATIONS {
+            if e.prompt == LOCATIONS {
                 if !location_row(e, i, top + 2, name, color) { return false }
             } else if e.prompt == COMPLETE || e.prompt == DEFINITIONS {
                 let item = lsp.choice(&e.language, text, e.menu + i)
@@ -445,6 +436,7 @@ fn footer(e: *Editor) -> bool {
        !ui.fill(w, ui.rect(0, y - 9, w.width, 1), RULE) { return false }
     if e.prompt == GIT { return git_footer(e, y) }
     if e.prompt == FIX { return fix_preview(e, y) }
+    if e.prompt == BUFFERS { return draw_picker(e) }
     if e.prompt != 0 { return menu(e, y) }
     if e.notice != null && !equal(e.notice, "Extensions ready") {
         return clipped(e, 18, y, w.width - 36, e.notice, if e.confirm != 0 { GOLD } else { TEXT })

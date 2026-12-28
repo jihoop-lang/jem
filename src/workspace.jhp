@@ -206,7 +206,8 @@ fn matches(b: *Buffer, query: *u8) -> bool {
 
 // Prefer an exact name or the previous buffer. Keep the remaining
 // matches in tab order, with the current buffer last.
-pub fn choice(w: *Workspace, query: *u8, at: i64) -> *Buffer {
+pub fn choices(w: *Workspace, query: *u8, arena: *mem.Arena) -> []*Buffer {
+    let rows = mem.alloc_array(*Buffer, arena, w.count + 1)
     var first = other(w)
     var i = 0
     while query[0] != 0 && i < w.count {
@@ -215,20 +216,20 @@ pub fn choice(w: *Workspace, query: *u8, at: i64) -> *Buffer {
     }
     var n = 0
     if first != null && matches(first, query) {
-        if at == 0 { return first }
+        rows[n] = first
         n += 1
     }
     i = 0
     while i < w.count {
         let b = w.items[i]
         if b != first && b != w.active && matches(b, query) {
-            if n == at { return b }
+            rows[n] = b
             n += 1
         }
         i += 1
     }
-    if n == at && w.active != null && w.active != first && matches(w.active, query) { return w.active }
-    null
+    if w.active != null && w.active != first && matches(w.active, query) { rows[n] = w.active; n += 1 }
+    slice_from(rows, n)
 }
 
 fn release(b: *Buffer) {

@@ -139,7 +139,8 @@ From the workspace root, run `jihoop -C jem build` and inspect
 - Use `editor/unicode`, `editor/search`, `editor/history` and `editor/disk`
   for cluster boundaries, search, undo and file safety.
 - Use `buffers/state`, `buffers/paths`, `buffers/close`, `buffers/picker`
-  and `buffers/save` for buffer lifetime and file ownership. Use
+  and `buffers/save` for buffer lifetime and file ownership. Check
+  `buffers/identity` and `workspace/picker` for the embedded gui switcher. Use
   `extensions/buffers` and `extensions/terminal` for worker replies.
 - Use `input/config` and `extensions/evaluate` for trusted init files. Run
   `jem/out/jem --check-config jem/examples/init.jhp` without opening a window.

@@ -1,0 +1,161 @@
+// A short-lived widget host inside the editor's existing window. The
+// editor owns buffer identities, ordering, switching and PTY lifetimes.
+import gui.widgets as widgets
+import std.string { from_c }
+import std.slice { clone }
+import libjihoop.linux { os_millis }
+
+type PickerAction = Filter | Highlight(i64) | Choose(i64) | Dismiss
+
+struct Picker {
+    host: *widgets.Host(PickerAction), query: *widgets.Field, selected: i64
+    refresh: bool, deadline: i64, error: str
+}
+
+fn highlight(id: i64) -> PickerAction { Highlight(id) }
+fn choose_buffer(id: i64) -> PickerAction { Choose(id) }
+
+fn start_picker(e: *Editor) {
+    let p = &e.picker
+    if p.query == null { p.query = widgets.field(e.buffers.arena, 4095) }
+    var theme = widgets.dark()
+    theme.surface = 0x181e2b
+    theme.raised = 0x10141e
+    theme.selected = 0x344f78
+    theme.accent = 0x73e1c0
+    theme.text = 0xe1e7f5
+    theme.radius = 9
+    let w = if e.window.arena == null { null } else { &e.window }
+    p.host = widgets.host(PickerAction, w, e.font.fallback[0], null, theme)
+    p.selected = 0
+    p.refresh = true
+    p.error = ""
+    p.deadline = 0
+}
+
+fn buffer_id(e: *Editor, id: i64) -> *ws.Buffer {
+    for i in 0..e.buffers.count {
+        let b = e.buffers.items[i]
+        if b.d.id == id { return b }
+    }
+    null
+}
+
+fn build_picker(e: *Editor) -> bool {
+    let p = &e.picker
+    let h = p.host
+    widgets.begin(h, os_millis())
+    let matches = ws.choices(&e.buffers, mem.as_c_string(p.query.input), h.frame)
+    let entries = mem.alloc_array(widgets.Item, h.frame, matches.len + 1)
+    var found = false
+    for i, b in matches {
+        // The host can compare two consecutive frames after a document
+        // was renamed or destroyed. Keep copies in the matching frame.
+        var row = widgets.item(b.d.id, str(clone(u8, h.frame, from_c(ws.name(b)))))
+        if b.terminal != null {
+            row.detail = if b.terminal.ended { "Exited" } else { "Running" }
+        } else {
+            row.icon = if b.image != null { widgets.Photo } else { widgets.Document }
+            if b.file.path[0] == 0 { row.detail = "Scratch" }
+            else if equal(b.file.path, ws.name(b)) { row.detail = "Working directory" }
+            else { row.detail = str(clone(u8, h.frame, from_c(b.file.path))) }
+        }
+        if b == e.buffers.active { row.trailing = if ws.modified(b) { "Current •" } else { "Current" } }
+        else if ws.modified(b) { row.trailing = "Modified" }
+        entries[i] = row
+        if row.id == p.selected { found = true }
+    }
+    if !found { p.selected = if matches.len == 0 { 0 } else { entries[0].id } }
+    let input = widgets.text_field(h, 1, p.query, "Filter by name or path", Filter)
+    let rows = widgets.list(h, 2, slice_from(entries, matches.len), p.selected, highlight)
+    widgets.results(input, rows)
+    widgets.on_open(h, rows, choose_buffer)
+    widgets.row_height(rows, if e.window.height < 340 { 32 } else { 48 })
+    let title = widgets.heading(h, "Switch buffer")
+    let count = widgets.muted(widgets.label(h, format(h.frame, f"{matches.len} / {e.buffers.count}")))
+    let top = widgets.row(h, [title, widgets.space(h), count])
+    let results = if matches.len == 0 { widgets.muted(widgets.label(h, "No matching buffer")) } else { rows }
+    let hint = if p.error.len > 0 { p.error } else { "↑ ↓  Navigate       Tab  Complete       Enter  Open       Esc  Cancel" }
+    let body = if e.window.height >= 265 {
+        widgets.column(h, [top, input, widgets.grow(results, 1), widgets.muted(widgets.font(widgets.label(h, hint), 12, false))])
+    } else { widgets.column(h, [input, widgets.grow(results, 1)]) }
+    let width = if e.window.width >= 680 { 632 } else { e.window.width - 32 }
+    let ideal = 132 + 48 * (if e.buffers.count > 7 { 7 } else { e.buffers.count })
+    let height = if e.window.height > ideal + 28 { ideal } else { e.window.height - 28 }
+    let dialog = widgets.size(widgets.panel(h, body), width, height)
+    let root = widgets.dialog(h, 3, widgets.space(h), dialog, Dismiss)
+    p.refresh = false
+    return widgets.layout(h, root, ui.rect(0, 0, e.window.width, e.window.height))
+}
+
+fn open_selected(e: *Editor, id: i64) {
+    let b = buffer_id(e, id)
+    if b != null { select_buffer(e, b) }
+    else { prompt(e, 0); e.notice = "No matching buffer" }
+}
+
+fn picker_event(e: *Editor, ev: ui.Event) {
+    let p = &e.picker
+    if p.refresh && !build_picker(e) { prompt(e, 0); e.notice = "Cannot lay out buffer list"; return }
+    var click = false
+    match ev {
+        ui.Stroke(key, mods) => {
+            if key == 9 && mods == 0 && p.query.pending.len == 0 {
+                let b = buffer_id(e, p.selected)
+                if b != null && widgets.set_value(p.query, str(from_c(ws.name(b)))) {
+                    p.refresh = true
+                    p.error = ""
+                    e.dirty = true
+                }
+                return
+            }
+            if key == 13 && p.query.pending.len == 0 && !p.query.paste && p.selected == 0 {
+                open_selected(e, 0)
+                return
+            }
+            if key == 13 && p.query.paste && !p.query.discard { return }
+        }
+        ui.Release(_, _) => { click = true }
+        _ => {}
+    }
+    let h = p.host
+    let reply = widgets.event(h, ev)
+    if h.redraw { e.dirty = true }
+    match h.last_edit {
+        widgets.InvalidText => { p.error = "Type a single line" }
+        widgets.TooLong => { p.error = "4095 byte limit" }
+        widgets.PasteUnavailable => { p.error = "Clipboard unavailable" }
+        _ => {}
+    }
+    match reply {
+        widgets.Emit(action) => {
+            match action {
+                Filter => { p.refresh = true; p.selected = 0; p.error = "" }
+                Highlight(id) => {
+                    if click { open_selected(e, id) }
+                    else { p.selected = id; p.refresh = true }
+                }
+                Choose(id) => { open_selected(e, id) }
+                Dismiss => { prompt(e, 0) }
+            }
+        }
+        _ => {}
+    }
+}
+
+// A cancelled paste or preedit belongs to the field even if another
+// document has acquired focus by the time the compositor sends the bytes.
+fn intercept_picker(e: *Editor, ev: ui.Event) -> bool {
+    let p = &e.picker
+    if widgets.late_input(p.query, ev) { return true }
+    if e.prompt != BUFFERS { return false }
+    match ev {
+        ui.Stroke(_, _) => { return false }
+        ui.Quit => { return false }
+        ui.Redraw => { p.refresh = true; return false }
+        ui.Focus(_) => { picker_event(e, ev); return false }
+        ui.Wake(_, _) => { return false }
+        ui.Timeout => { return false }
+        _ => { picker_event(e, ev); return true }
+    }
+}

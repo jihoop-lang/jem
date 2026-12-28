@@ -90,7 +90,7 @@ fn loop(e: *ed.Editor) -> i64 {
             ed.sample(e)
             sample = now + 100
         }
-        if ed.image_wait(e, now) == 0 { e.dirty = true }
+        if ed.image_wait(e, now) == 0 || ed.picker_wait(e, now) == 0 { e.dirty = true }
         if e.dirty && now >= frame {
             if !view.draw(e) { return error("Drawing failed") }
             frame = now + 12
@@ -101,6 +101,8 @@ fn loop(e: *ed.Editor) -> i64 {
             e.dirty = false
         }
         var wait = if e.dirty { frame - now } else { ed.image_wait(e, os_millis()) }
+        let picker_wait = ed.picker_wait(e, os_millis())
+        if !e.dirty && picker_wait >= 0 && (wait < 0 || wait > picker_wait) { wait = picker_wait }
         let git_wait = board.timeout(&e.git, e.prompt == ed.GIT, now)
         if git_wait >= 0 && (wait < 0 || wait > git_wait) { wait = git_wait }
         if language_wait >= 0 && (wait < 0 || wait > language_wait) { wait = language_wait }
@@ -177,7 +179,7 @@ fn main(argc: i64, argv: **u8) -> i64 {
     while i < argc {
         let arg = argv[i]
         if flags && equal(arg, "--help") { put(1, usage()); return 0 }
-        if flags && equal(arg, "--version") { println("jem 0.5.0"); return 0 }
+        if flags && equal(arg, "--version") { println("jem 0.6.0"); return 0 }
         if flags && equal(arg, "--") { flags = false }
         else if flags && equal(arg, "--safe-mode") { safe = true }
         else if flags && equal(arg, "--git") { git = true }
@@ -199,6 +201,7 @@ fn main(argc: i64, argv: **u8) -> i64 {
         if e.monitor.fd > 0 { os_close(e.monitor.fd) }
     }
     ext.close(&e.host)
+    ed.release_picker(e)
     ws.close(&e.buffers)
     ui.close(&e.window)
     mem.release(e.temp)

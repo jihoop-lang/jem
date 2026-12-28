@@ -1,6 +1,8 @@
 import std.task { Context }
 import std.string { to_c }
 import gui as ui
+import gui.widgets as widgets
+import std.testing { expect, expect_equal }
 import "../src/buffer.jhp" as doc
 import "../src/editor.jhp" as ed
 import "../src/workspace.jhp" as ws
@@ -21,6 +23,7 @@ fn editor(a: *mem.Arena) -> *ed.Editor {
 }
 
 fn finish(e: *ed.Editor) {
+    ed.release_picker(e)
     ws.close(&e.buffers)
     mem.release(e.temp)
     mem.release(e.buffers.arena)
@@ -451,7 +454,7 @@ pub fn test_picker() -> i64 {
     ed.run(e, "switch-buffer")
     text(e, "ATCH*<4")
     ed.key(e, 9, 0)
-    if !equal(mem.as_c_string(e.input), "*scratch*<4>") { return 3 }
+    if !equal(mem.as_c_string(e.picker.query.input), "*scratch*<4>") { return 3 }
     ed.key(e, 13, 0)
     if w.active != w.items[3] { return 4 }
     ed.run(e, "switch-buffer")
@@ -502,4 +505,47 @@ pub fn test_save(ctx: *Context) -> i64 {
     if ws.rename(w, "") != null || equal(ws.name(first), "컴파일") { return 9 }
     finish(e)
     0
+}
+
+// Keep the chosen document by ID through a reordered list and cancel a retired press and paste.
+pub fn test_identity() {
+    let e = editor(mem.arena())
+    let w = &e.buffers
+    let first = w.active
+    ed.run(e, "new-buffer")
+    let second = w.active
+    ed.run(e, "new-buffer")
+    let third = w.active
+    ed.run(e, "new-buffer")
+    let last = w.active
+    ed.run(e, "switch-buffer")
+    ed.key(e, ui.DOWN, 0)
+    expect_equal(e.picker.selected, first.d.id)
+    // A rebuilt result set should still point to the same document.
+    w.items[0] = second
+    w.items[1] = first
+    ed.event(e, ui.Redraw)
+    ed.key(e, 13, 0)
+    expect(w.active == first && e.prompt == 0)
+    ed.run(e, "switch-buffer")
+    text(e, "scratch")
+    ed.key(e, ui.END, 0)
+    let box = widgets.lookup(e.picker.host, 2).bounds
+    let x = box.x + box.width / 2
+    let y = box.y + 16
+    ed.event(e, ui.Click(x, y))
+    ws.remove(w, last)
+    ed.event(e, ui.Redraw)
+    ed.event(e, ui.Release(x, y))
+    expect(e.prompt == ed.BUFFERS && w.active == first && w.count == 3)
+    expect(widgets.focus(e.picker.host, 1))
+    ed.event(e, ui.Preedit("하", 3, 3, 3))
+    expect_equal(e.picker.query.pending.len, 3)
+    e.picker.query.paste = true
+    ed.key(e, 27, 0)
+    ed.select_buffer(e, third)
+    ed.event(e, ui.Clipboard("late", 4))
+    ed.event(e, ui.Commit("한", 3))
+    expect(!e.picker.query.paste && w.active == third && third.d.size == 0)
+    finish(e)
 }

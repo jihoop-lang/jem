@@ -54,7 +54,7 @@ pub struct Editor {
     language: lsp.Client, hover: [2049]u8, navigation: Navigation
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
-    prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
+    picker: Picker, prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
     replacement: Replacement, prompt_error: *u8
     notice: *u8, clip: *u8, paste_id: i64, menu: i64
 }
@@ -137,10 +137,34 @@ fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
     e.dirty = true
 }
 
+include "buffer_picker.jhp"
 include "sessions.jhp"
 include "git_panel.jhp"
 include "search.jhp"
 include "navigation.jhp"
+
+pub fn release_picker(e: *Editor) {
+    let p = &e.picker
+    if p.host == null { return }
+    widgets.retire(p.query)
+    widgets.release(p.host)
+    p.host = null
+    // Preserve the field's pending paste marker until the reply arrives.
+    widgets.set_value(p.query, "");
+}
+
+pub fn draw_picker(e: *Editor) -> bool {
+    if !build_picker(e) || !widgets.paint(e.picker.host) { return false }
+    let delay = widgets.wait_ms(e.picker.host)
+    e.picker.deadline = if delay < 0 { 0 } else { os_millis() + delay }
+    true
+}
+
+pub fn picker_wait(e: *Editor, now: i64) -> i64 {
+    if e.prompt != BUFFERS || e.picker.deadline == 0 { return -1 }
+    if e.picker.deadline <= now { return 0 }
+    e.picker.deadline - now
+}
 
 pub fn split(e: *Editor) -> bool { e.panel && e.window.height >= MIN_SPLIT }
 
@@ -181,7 +205,9 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 
 fn reset_input(e: *Editor, mode: i64) {
     if e.prompt == WITH && preview_current(e) { restore_selection(e) }
+    if e.prompt == BUFFERS { release_picker(e) }
     e.prompt = mode
+    if mode == BUFFERS { start_picker(e) }
     e.prompt_error = null
     e.input.len = 0
     e.menu = 0
@@ -321,7 +347,7 @@ fn paste(e: *Editor) {
 }
 
 pub fn lists_choices(mode: i64) -> bool {
-    mode == COMMAND || mode == BUFFERS || mode == COMPLETE || mode == DEFINITIONS || mode == LOCATIONS
+    mode == COMMAND || mode == COMPLETE || mode == DEFINITIONS || mode == LOCATIONS
 }
 
 pub fn symbol_picker(e: *Editor) -> bool {
@@ -345,10 +371,6 @@ pub fn suggestion(e: *Editor, index: i64) -> *u8 {
     if e.prompt == COMPLETE || e.prompt == DEFINITIONS || e.prompt == LOCATIONS {
         let item = lsp.choice(&e.language, prefix, index)
         return if item == null { null } else { item.label }
-    }
-    if e.prompt == BUFFERS {
-        let choice = ws.choice(&e.buffers, prefix, index)
-        return if choice == null { null } else { ws.name(choice) }
     }
     commands.suggestion(&e.host.active, !ws.editable(e.buffers.active), prefix, index)
 }
@@ -466,12 +488,6 @@ fn accept(e: *Editor) {
         prompt(e, 0)
         if ok { e.buffers.active.follow = true }
         else { e.notice = "No matching completion" }
-        return
-    }
-    if mode == BUFFERS {
-        let choice = ws.choice(&e.buffers, text, e.menu)
-        if choice != null { select_buffer(e, choice) }
-        else { prompt(e, 0); e.notice = "No matching buffer" }
         return
     }
     let command = if mode == COMMAND { suggestion(e, e.menu) } else { null }
@@ -600,6 +616,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         prompt(e, 0)
         return
     }
+    if e.prompt == BUFFERS { picker_event(e, ui.Stroke(code, mods)); return }
     if e.prompt != 0 {
         prompt_key(e, code, mods, c)
         if code == 13 || code == 8 || code == 9 { return }
@@ -764,6 +781,7 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
 }
 
 pub fn event(e: *Editor, ev: ui.Event) {
+    if intercept_picker(e, ev) { return }
     let b = e.buffers.active
     let term = b.terminal != null && e.prompt == 0
     match ev {

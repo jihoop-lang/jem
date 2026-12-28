@@ -26,6 +26,13 @@ empty query returns to the previous buffer. Duplicate names get a suffix
 like `<2>`. Use **Alt+X** → `rename-buffer` to label a file or terminal.
 Submit an empty name to restore the default. Renaming leaves the path alone.
 
+The switcher shows paths, unsaved edits and terminal status. **Ctrl+A**
+selects the query. **Ctrl+U** clears it. **Escape** cancels. Each row
+follows the document's ID if the list changes while the button is held.
+If the document disappears, releasing the button opens nothing.
+
+![The switcher with five files and their paths](@/picker.png)
+
 A gold dot marks unsaved text. `save-all-buffers` saves modified files,
 skips scratch buffers without paths and stops at the first conflict.
 Closing a modified buffer or a live session requires a second close.

@@ -1,4 +1,4 @@
-# Jem 0.5.0
+# Jem 0.6.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
@@ -8,6 +8,9 @@ while a build or an agent runs. Change commands and key bindings
 with Jihoop code while you work. The editor uses gui for Wayland,
 Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
+Press **Alt+B** to [switch buffers](#buffers). The new picker uses a
+gui 1.0 field and list to search open files and terminal sessions.
+
 Learning Jihoop? [Try a quick fix](#try-a-quick-fix) to see why a line
 failed and review the compiler's suggestion before changing it.
 
@@ -16,7 +19,7 @@ failed and review the compiler's suggestion before changing it.
 ## Install with Jihoop
 
 Put Git and [Jihoop 0.21.0 or later](https://jihoop-lang.github.io/jihoop/#install)
-on `PATH` to install or build Jem 0.5.0.
+on `PATH` to install or build Jem 0.6.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
 To install your checkout, run these commands inside it.
@@ -37,7 +40,7 @@ From the Jihoop Project workspace with the sibling builds available, run
 
 ```sh
 export PATH="$PWD/jihoop/out:$PATH"
-(cd jem && jihoop fetch --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
+(cd jem && jihoop fetch --locked --local canvas ../canvas --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jihoop -C jem build --offline
 jem/out/jem --check-config jem/examples/init.jhp
 jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
@@ -84,6 +87,13 @@ and press Enter or click a result. Tab completes the name. Enter with an
 empty query returns to the previous buffer. Duplicate names get a suffix
 like `<2>`. Use **Alt+X** → `rename-buffer` to label a file or terminal.
 Submit an empty name to restore the default. Renaming leaves the path alone.
+
+The switcher shows paths, unsaved edits and terminal status. **Ctrl+A**
+selects the query. **Ctrl+U** clears it. **Escape** cancels. Each row
+follows the document's ID if the list changes while the button is held.
+If the document disappears, releasing the button opens nothing.
+
+![The switcher with five files and their paths](examples/picker.png)
 
 A gold dot marks unsaved text. `save-all-buffers` saves modified files,
 skips scratch buffers without paths and stops at the first conflict.
@@ -282,7 +292,7 @@ batch after 32,768 changes or 16 MiB of change data.
 
 ## Write commands
 
-Jem 0.5.0 keeps the typed callbacks introduced in 0.4.0. If you are
+Jem 0.6.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
 `command(jem, name, callback)`. Use Jihoop 0.21.0 or later to run them.
@@ -578,6 +588,9 @@ sibling jterm test helpers and a private jway display. Try
 `jihoop test workspace/files workspace/panel workspace/example workspace/program` for the
 example and `jihoop test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`
 for PTY input, concurrent output, shutdown and shell errors.
+`jihoop test buffers/identity workspace/picker` covers reordered documents,
+late input, path searches and narrow windows.
+
 `jihoop test workspace/composition` checks that switching between the editor,
 a shell and the buffer picker commits Hangul once and discards unfinished
 composition.

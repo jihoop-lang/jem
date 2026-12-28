@@ -1,4 +1,4 @@
-# Jem 0.5.0
+# Jem 0.6.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhp) · [테스트 계획](tests/main.jhp)
 
@@ -8,6 +8,9 @@ Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 텍스
 Jihoop 코드로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
 Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당합니다.
 
+**Alt+B**로 [버퍼 선택 창](#버퍼)을 엽니다. gui 1.0의 입력란과 목록으로
+열린 문서와 터미널을 찾을 수 있습니다.
+
 Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 써 보세요.
 오류가 난 이유를 읽고 컴파일러가 제안한 변경을 적용 전에 확인할 수 있습니다.
 
@@ -15,7 +18,7 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 
 ## Jihoop으로 설치하기
 
-Jem 0.5.0을 설치하거나 빌드하려면 Git과
+Jem 0.6.0을 설치하거나 빌드하려면 Git과
 [Jihoop 0.21.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
@@ -37,7 +40,7 @@ jem
 
 ```sh
 export PATH="$PWD/jihoop/out:$PATH"
-(cd jem && jihoop fetch --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
+(cd jem && jihoop fetch --locked --local canvas ../canvas --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jihoop -C jem build --offline
 jem/out/jem --check-config jem/examples/init.jhp
 jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
@@ -86,6 +89,13 @@ Noto Emoji와 Symbola를 지원합니다. `jihoop test emoji/terminal`로 전용
 검색어 없이 Enter를 누르면 직전 버퍼로 돌아갑니다. 같은 이름에는 `<2>`처럼
 번호가 붙습니다. **Alt+X**에서 `rename-buffer`를 실행하면 경로를 유지하면서
 파일이나 터미널의 표시 이름을 바꿉니다. 빈 이름을 제출하면 기본값으로 돌아갑니다.
+
+선택 창에는 경로, 저장하지 않은 변경과 터미널 상태가 표시됩니다.
+**Ctrl+A**로 검색어 전체를 선택하고 **Ctrl+U**로 지웁니다. **Escape**로
+취소합니다. 마우스를 누른 채로 목록 순서가 바뀌어도 문서 ID를 따라가며,
+누른 문서가 사라지면 버튼을 떼도 다른 문서가 열리지 않습니다.
+
+![열린 파일 다섯 개를 표시하는 버퍼 선택 창](examples/picker.png)
 
 금색 점은 저장하지 않은 변경을 뜻합니다. `save-all-buffers`는 경로가 있는
 수정 파일을 저장하고 경로가 없는 메모는 남겨 둡니다. 충돌이 발생하면 해당
@@ -291,7 +301,7 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기
 
 ## 명령 만들기
 
-Jem 0.5.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
+Jem 0.6.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
 0.4.0보다 오래된 버전에서 명령을 옮길 때는
 `fn(*Context) -> Reply` 타입의 함수로 작성한 뒤 `command(jem, name, callback)`으로
 등록하세요. 확장 실행에는 Jihoop 0.21.0 이상을 사용하세요.
@@ -588,5 +598,8 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 `jihoop test workspace/files workspace/panel workspace/example workspace/program`으로,
 PTY 입력, 동시 출력, 종료와 셸 오류는
 `jihoop test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`로
-확인하세요. `jihoop test workspace/composition`은 편집기, 셸, 버퍼 선택 창을
+확인하세요. `jihoop test buffers/identity workspace/picker`로 문서 순서가 바뀌거나
+입력이 늦게 도착할 때와 작은 창의 동작을 확인합니다.
+
+`jihoop test workspace/composition`은 편집기, 셸, 버퍼 선택 창을
 오갈 때 한글이 한 번씩만 입력되고 조합 중이던 글자는 남지 않는지 확인합니다.
