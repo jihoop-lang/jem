@@ -23,6 +23,21 @@ pub fn test_version(ctx: *Context) {
     expect_equal(version.stderr, "")
 }
 
+// Show help on stdout and reject unknown or incomplete options before opening a window.
+pub fn test_usage(ctx: *Context) {
+    let binary = headless(ctx)
+    let help = output(ctx, [binary, "--help"])
+    expect_equal(help.code, 0)
+    expect(contains(help.stdout, "Usage: jem"))
+    expect_equal(help.stderr, "")
+    for option in ["--unknown", "--lsp-stream", "--check-config"] {
+        let bad = output(ctx, [binary, option])
+        expect_equal(bad.code, 2)
+        expect_equal(bad.stdout, "")
+        expect_equal(bad.stderr, help.stdout)
+    }
+}
+
 // Load an example without PATH and reject malformed, missing and reserved settings.
 pub fn test_config(ctx: *Context) {
     let binary = headless(ctx)

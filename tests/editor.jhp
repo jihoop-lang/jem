@@ -1,6 +1,7 @@
 import std.task { Context }
 import std.testing { expect }
 import std.string { to_c }
+import std.text { repeat }
 import "../src/buffer.jhp" as doc
 import "../src/syntax.jhp" as syntax
 import "../src/files.jhp" as files
@@ -302,6 +303,21 @@ pub fn test_search() -> i64 {
     if !doc.find(&d, "xé", 4, a) || d.mark != 0 || d.point != 4 { return 4 }
     mem.release(a)
     0
+}
+
+// Fall back through a long repeated prefix and find the exact match ending at EOF.
+pub fn test_search_prefix(ctx: *Context) {
+    let a = ctx.mem
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let run = repeat(a, "a", 4094)
+    let needle = to_c(a, format(a, f"{run}b"))
+    let text = to_c(a, format(a, f"{run}c{run}ab"))
+    doc.load(&d, text, length(text))
+    expect(doc.find(&d, needle, length(needle), a))
+    expect(d.mark == d.size - length(needle) && d.point == d.size)
+    expect(doc.find_previous(&d, needle, length(needle), a))
+    expect(d.mark == d.size - length(needle) && d.point == d.size)
 }
 
 // Search backward across the gap without selecting part of a cluster or CRLF.

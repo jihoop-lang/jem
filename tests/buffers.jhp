@@ -581,6 +581,26 @@ pub fn test_picker() -> i64 {
     0
 }
 
+// Open the picker from the toolbar and release its host on prompt changes and Escape.
+pub fn test_picker_lifetime() {
+    let e = editor(mem.arena())
+    let x = tabs.layout(&e.buffers, e.window.width).buffers + 1
+    ed.event(e, ui.Click(x, 18))
+    ed.event(e, ui.Release(x, 18))
+    expect(e.prompt == ed.BUFFERS && e.picker.host != null)
+    text(e, "filter")
+    expect_equal(e.picker.query.input.len, 6)
+    ed.run(e, "open-file")
+    expect(e.prompt == ed.OPEN && e.picker.host == null)
+    ed.key(e, 27, 0)
+    ed.key(e, 'b', ui.ALT)
+    expect(e.prompt == ed.BUFFERS && e.picker.host != null)
+    expect_equal(e.picker.query.input.len, 0)
+    ed.key(e, 27, 0)
+    expect(e.prompt == 0 && e.picker.host == null)
+    finish(e)
+}
+
 // Keep display names independent of file paths and stop saving on a conflict.
 pub fn test_save(ctx: *Context) -> i64 {
     let a = mem.arena()

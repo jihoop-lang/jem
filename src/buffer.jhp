@@ -320,11 +320,12 @@ pub fn restore(d: *Doc, place: *Bookmark) -> bool {
     true
 }
 
-struct Pattern { text: *u8, n: i64, prefix: *i64 }
+struct Pattern { text: []u8, prefix: []i64 }
 
 // Build one prefix table per search, including its wrapped portion.
-fn pattern(needle: *u8, n: i64, a: *mem.Arena) -> Pattern {
-    let prefix = mem.alloc_array(i64, a, n)
+fn pattern(data: *u8, n: i64, a: *mem.Arena) -> Pattern {
+    let needle = slice_from(data, n)
+    let prefix = slice_from(mem.alloc_array(i64, a, n), n)
     var i = 1
     var k = 0
     while i < n {
@@ -333,7 +334,7 @@ fn pattern(needle: *u8, n: i64, a: *mem.Arena) -> Pattern {
         prefix[i] = k
         i += 1
     }
-    Pattern { text: needle, n, prefix }
+    Pattern { text: needle, prefix }
 }
 
 // ASCII starts its own cluster except for the LF in a CRLF. Jump directly
@@ -351,7 +352,7 @@ fn match_boundary(d: *Doc, p: i64, target: i64) -> i64 {
 // Return the first or last match starting in [from, until). Walk cluster
 // boundaries in parallel so even a match inside a ZWJ is skipped.
 fn search(d: *Doc, q: *Pattern, from: i64, until: i64, backward: bool) -> i64 {
-    let n = q.n
+    let n = q.text.len
     let needle = q.text
     let prefix = q.prefix
     var i = from
@@ -404,12 +405,12 @@ pub fn highlights(a: *mem.Arena, d: *Doc, input: *mem.Buffer, top: i64) -> Highl
 // Positions and limits are cluster boundaries. Scrolling horizontally
 // can skip an arbitrary number of matches before the next visible cell.
 pub fn highlighted(h: *Highlights, d: *Doc, p: i64, limit: i64) -> bool {
-    if h.query.n == 0 { return false }
+    if h.query.text.len == 0 { return false }
     while p >= h.end && h.from < limit {
         let first = search(d, &h.query, h.from, limit, false)
         if first < 0 { h.from = limit; return false }
         h.first = first
-        h.end = first + h.query.n
+        h.end = first + h.query.text.len
         h.from = h.end
     }
     p >= h.first && p < h.end

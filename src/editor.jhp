@@ -228,9 +228,8 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 
 fn reset_input(e: *Editor, mode: i64) {
     if e.prompt == WITH && preview_current(e) { restore_selection(e) }
-    if e.prompt == BUFFERS { release_picker(e) }
+    release_picker(e)
     e.prompt = mode
-    if mode == BUFFERS { start_picker(e) }
     e.prompt_error = null
     e.input.len = 0
     e.menu = 0
@@ -414,7 +413,7 @@ pub fn run(e: *Editor, name: *u8) {
     e.confirm = 0
     if equal(name, "open-file") { prompt(e, OPEN); return }
     if equal(name, "new-buffer") { visit(e, null); return }
-    if equal(name, "switch-buffer") { prompt(e, BUFFERS); return }
+    if equal(name, "switch-buffer") { start_picker(e); return }
     if equal(name, "workspace-git") {
         if e.git.root == null { board.init(&e.git, w.arena, e.entries, ".") }
         if e.git.plan == null { board.refresh(&e.git) }
@@ -728,7 +727,7 @@ fn header_release(e: *Editor, x: i64, y: i64) {
     }
     match button.action {
         tabs.Commands => { prompt(e, COMMAND) }
-        tabs.Buffers => { prompt(e, BUFFERS) }
+        tabs.Buffers => { start_picker(e) }
         tabs.Git => { run(e, "workspace-git") }
         tabs.Terminal => {
             run(e, if (ui.modifiers(&e.window) & ui.SHIFT) != 0 { "toggle-terminal-panel" } else { "terminal" })

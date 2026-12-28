@@ -161,12 +161,9 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
     loop(e)
 }
 
-fn main(argc: i64, argv: **u8) -> i64 {
-    let a = mem.arena()
+fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     if argc == 3 && equal(argv[1], "--check-config") {
-        let rc = check_config(a, argv + argc + 1, argv[2])
-        mem.release(a)
-        return rc
+        return check_config(a, argv + argc + 1, argv[2])
     }
     let paths = mem.alloc_array(*u8, a, argc)
     var count = 0
@@ -205,6 +202,12 @@ fn main(argc: i64, argv: **u8) -> i64 {
     ws.close(&e.buffers)
     ui.close(&e.window)
     mem.release(e.temp)
+    rc
+}
+
+fn main(argc: i64, argv: **u8) -> i64 {
+    let a = mem.arena()
+    let rc = dispatch(a, argc, argv)
     mem.release(a)
     rc
 }

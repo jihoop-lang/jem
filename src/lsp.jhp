@@ -314,6 +314,7 @@ pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
     c.busy = thread.spawn(Client, &c.task, c, worker) > 0
     if c.busy { return 12 }
     mem.release(c.job.arena)
+    c.job = null
     mem.release(c.next.storage)
     c.next = null
     c.issue = "Cannot start language worker"
@@ -326,7 +327,8 @@ fn filtered(r: *Result, text: *u8) -> *Filter {
     let f = &r.filter
     if f.input == null {
         f.input = mem.buffer(r.storage)
-        f.rows = slice_from(mem.alloc_array(i64, r.storage, r.offered), r.offered)
+        let capacity = r.offered
+        f.rows = slice_from(mem.alloc_array(i64, r.storage, capacity), capacity)
     } else if equal(mem.as_c_string(f.input), text) { return f }
     f.input.len = 0
     mem.append_string(f.input, text)

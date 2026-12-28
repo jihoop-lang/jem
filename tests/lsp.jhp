@@ -5,6 +5,7 @@ import "../src/workspace.jhp" as ws
 import "../src/lsp.jhp" as lsp
 import std.arena as mem
 import std.task { Context, environment, jihoop }
+import std.thread
 import std.string { to_c }
 import std.bytes *
 import libjihoop.linux *
@@ -618,7 +619,8 @@ fn reference_limit(e: *ed.Editor, root: *u8) -> i64 {
     if e.menu != 5 { return 5 }
     e.window.height = 180
     ed.key(e, ui.PAGE_UP, 0)
-    if e.menu != 7 { return 9 }
+    // At minimum height three complete rows fit between the tabs and footer.
+    if e.menu != 8 || !has_suffix(ed.suggestion(e, e.menu), "/calls.jhp:10:9") { return 9 }
     ed.event(e, ui.Commit(":141:", 5))
     ed.key(e, 13, 0)
     if e.menu != 0 || e.prompt != ed.LOCATIONS || ed.suggestion(e, 0) != null || d.point != 4 { return 6 }
@@ -1035,6 +1037,23 @@ fn stale(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn occupy(done: *i64) { *done = 1 }
+
+fn retry_worker(e: *ed.Editor, root: *u8) -> i64 {
+    let c = &e.language
+    // A joinable handle makes the next spawn fail even after this thread finishes.
+    var done = 0
+    if thread.spawn(i64, &c.task, &done, occupy) <= 0 { return 1 }
+    ed.run(e, "show-hover")
+    let wait = lsp.tick(c, &e.buffers, os_millis())
+    if thread.join(&c.task) != 0 || done != 1 { return 2 }
+    if wait != -1 || c.issue == null || !equal(c.issue, "Cannot start language worker") { return 3 }
+    if c.busy || c.job != null || c.next != null { return 4 }
+    ed.run(e, "show-hover")
+    if !settle(e) || c.last == null || !c.last.ok || c.issue != null { return 5 }
+    0
+}
+
 fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
     e.safe = true
     ed.key(e, 32, ui.CTRL | ui.SHIFT)
@@ -1174,6 +1193,9 @@ pub fn test_fix_tactic(ctx: *Context) -> i64 { exercise(ctx, "/again.jhp", fix_t
 
 // Ignore stale requests after movement, typing, Escape and switching away and back.
 pub fn test_stale(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", stale) }
+
+// Clear discarded job and result pointers after a failed spawn, then retry the request.
+pub fn test_worker_start(ctx: *Context) -> i64 { exercise(ctx, "/retry.jhp", retry_worker) }
 
 // Keep safe mode offline and retry an unavailable runtime on demand.
 pub fn test_unavailable(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", unavailable) }

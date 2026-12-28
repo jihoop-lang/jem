@@ -18,6 +18,7 @@ fn highlight(id: i64) -> PickerAction { Highlight(id) }
 fn choose_buffer(id: i64) -> PickerAction { Choose(id) }
 
 fn start_picker(e: *Editor) {
+    prompt(e, BUFFERS)
     let p = &e.picker
     if p.query == null { p.query = widgets.field(e.buffers.arena, 4095) }
     let w = if e.window.arena == null { null } else { &e.window }
