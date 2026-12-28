@@ -7,6 +7,7 @@ import "../src/buffer.jhp" as doc
 import "../src/editor.jhp" as ed
 import "../src/workspace.jhp" as ws
 import "../src/tabs.jhp" as tabs
+import "../src/commands.jhp" as commands
 import "../src/picture.jhp" as picture
 import std.arena as mem
 import std.bytes *
@@ -34,6 +35,116 @@ fn text(e: *ed.Editor, s: *u8) { ed.event(e, ui.Commit(s, length(s))) }
 fn contents(d: *doc.Doc, s: *u8) -> bool {
     d.size == length(s) && equal_bytes(d.data, s, d.gap) &&
         equal_bytes(doc.at(d, d.gap), s + d.gap, d.size - d.gap)
+}
+
+// Even at the minimum width, overflow keeps the active document and every action reachable.
+pub fn test_tab_layout() {
+    let a = mem.arena()
+    let e = editor(a)
+    let w = &e.buffers
+    for i in 0..12 { ed.run(e, "new-buffer") }
+    for width in [360, 499, 500, 619, 620, 980, 2560] {
+        e.window.width = width
+        for i in [0, 6, 12] {
+            ed.select_buffer(e, w.items[i])
+            let r = tabs.layout(w, width)
+            expect(r.start <= i && i < r.start + r.count)
+            expect(r.width >= 112 && r.width <= 220)
+            let x = (i - r.start) * r.width
+            expect(tabs.hit(w, r, x, 0).action == tabs.Select)
+            let close = tabs.hit(w, r, x + r.width - 1, tabs.HEIGHT - 1)
+            expect(close.action == tabs.Close && close.id == w.active.d.id)
+            expect(tabs.hit(w, r, r.plus, 1).action == tabs.New)
+            expect(tabs.hit(w, r, r.terminal - 1, 1).action == tabs.Move)
+            expect(tabs.hit(w, r, r.terminal, 1).action == tabs.Terminal)
+            expect(tabs.hit(w, r, r.git, 1).action == tabs.Git)
+            expect(tabs.hit(w, r, r.buffers, 1).action == tabs.Buffers)
+            expect(tabs.hit(w, r, r.commands, 1).action == tabs.Commands)
+            expect(tabs.hit(w, r, width, 1).action == tabs.None)
+            expect(tabs.hit(w, r, 0, tabs.HEIGHT).action == tabs.None)
+        }
+    }
+    expect(ed.text_left(e, w.active) == ed.LEFT)
+    w.active.line = 10000 - ed.rows(e)
+    expect(ed.text_left(e, w.active) == ed.LEFT + tabs.CELL)
+    finish(e)
+}
+
+// A resize keeps the whole cluster under the caret visible and restores the start on expansion.
+pub fn test_horizontal() {
+    let e = editor(mem.arena())
+    let b = e.buffers.active
+    let d = &b.d
+    e.window.width = 640
+    text(e, "123456789012345678901234567山")
+    ed.key(e, ui.LEFT, 0)
+    ed.reveal(e, b)
+    expect(doc.column(d) == 27 && b.left == 0)
+    e.window.width = 360
+    ed.event(e, ui.Redraw)
+    ed.reveal(e, b)
+    expect(b.left == 1)
+    ed.key(e, ui.RIGHT, 0)
+    ed.reveal(e, b)
+    expect(d.point == d.size && b.left == 2)
+    e.window.width = 640
+    ed.event(e, ui.Redraw)
+    ed.reveal(e, b)
+    expect(b.left == 0)
+    finish(e)
+}
+
+// Releasing over a different tab, on another control or after focus loss never closes a buffer.
+pub fn test_header_release() {
+    let a = mem.arena()
+    let e = editor(a)
+    let w = &e.buffers
+    ed.run(e, "new-buffer")
+    let r = tabs.layout(w, e.window.width)
+    let x = r.width - tabs.CLOSE + 2
+    ed.event(e, ui.Click(x, 18))
+    ed.select_buffer(e, w.items[0])
+    ed.event(e, ui.Release(x, 18))
+    expect(w.count == 2)
+    ed.event(e, ui.Click(x, 18))
+    ed.event(e, ui.Release(r.plus + 5, 18))
+    expect(w.count == 2)
+    ed.event(e, ui.Click(x, 18))
+    ed.event(e, ui.Focus(false))
+    ed.event(e, ui.Focus(true))
+    ed.event(e, ui.Release(x, 18))
+    expect(w.count == 2)
+    ed.event(e, ui.Click(x, 18))
+    ed.event(e, ui.Release(x, 18))
+    expect(w.count == 1)
+    finish(e)
+}
+
+// Command help follows the same extension, palette and terminal reservations as key dispatch.
+pub fn test_shortcuts() {
+    let a = mem.arena()
+    let e = editor(a)
+    let m = &e.host.active
+    m.count = 3
+    m.keys[0] = "C-s"
+    m.names[0] = "greet"
+    m.keys[1] = "M-x"
+    m.names[1] = "open-file"
+    m.keys[2] = "M-t"
+    m.names[2] = "new-buffer"
+    expect(equal(commands.binding(a, m, false, "greet"), "Ctrl+S"))
+    expect(equal(commands.binding(a, m, false, "save-buffer"), ""))
+    expect(equal(commands.binding(a, m, true, "open-file"), ""))
+    expect(equal(commands.binding(a, m, true, "greet"), ""))
+    expect(equal(commands.binding(a, m, false, "new-buffer"), "Ctrl+N"))
+    expect(equal(commands.binding(a, m, true, "new-buffer"), "Alt+T"))
+    m.keys[0] = "C-o"
+    expect(equal(commands.binding(a, m, false, "open-file"), ""))
+    m.keys[1] = "M-o"
+    expect(equal(commands.binding(a, m, false, "open-file"), "Alt+O"))
+    expect(equal(commands.binding(a, m, false, "reload-config"), "F5"))
+    expect(equal(commands.binding(a, m, true, "reload-config"), ""))
+    finish(e)
 }
 
 // Keep CRLF intact across End, selection, scrolling, clicks and Enter.
@@ -330,7 +441,7 @@ pub fn test_viewport() -> i64 {
     if picture.bounds(p, area).width != 2 || p.dx != 0 || p.dy != 0 { return 9 }
     e.window.width = 980
     e.window.height = 660
-    let r = picture.control(p, 980, 660, picture.FIT)
+    let r = picture.control(p, ed.status_area(e), picture.FIT)
     ed.event(e, ui.Click(r.x+1, r.y+1))
     if p.zoom != 0 || picture.bounds(p, ed.image_area(e)).height != ed.image_area(e).height { return 10 }
     ed.key(e, '=', 0)

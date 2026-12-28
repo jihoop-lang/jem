@@ -5,11 +5,17 @@ import std.arena as mem
 import std.bytes { length }
 import tui
 
-pub const HEIGHT = 46
-pub const FOOTER = 41
+pub const HEIGHT = 36
+pub const FOOTER = 30
+pub const BUTTON = 36
+pub const CLOSE = 28
+pub const CELL = 8
+
+pub type Action = None | Move | Select | Close | New | Terminal | Git | Buffers | Commands
+pub struct Hit { action: Action, id: i64 }
 
 pub struct Layout {
-    left: i64, width: i64, start: i64, count: i64
+    width: i64, start: i64, count: i64, right: i64
     plus: i64, terminal: i64, git: i64, buffers: i64, commands: i64
 }
 
@@ -40,20 +46,46 @@ pub fn shorten(a: *mem.Arena, text: *u8, cells: i64, path: bool) -> *u8 {
 
 pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
     var r = zeroed(Layout)
-    r.commands = if width >= 700 { width - 180 } else { width }
-    r.buffers = r.commands - (if width >= 520 { 116 } else { 62 })
-    r.terminal = r.buffers - 46
-    r.git = r.buffers
-    if width >= 700 { r.buffers += 50; r.commands += 34 }
-    r.plus = r.terminal - 38
-    r.left = if width >= 600 { 104 } else { 50 }
-    let available = r.plus - 6 - r.left
-    r.count = available / 140
+    r.right = width
+    r.commands = width - (if width >= 620 { 108 } else { BUTTON })
+    r.buffers = r.commands - (if width >= 500 && w.count < 1000 { 58 } else { BUTTON })
+    r.git = r.buffers - BUTTON
+    r.terminal = r.git - BUTTON
+    // Leave draggable space between the new tab and the actions, even
+    // when the strip has overflowed. The window has a 360px minimum.
+    let available = r.terminal - BUTTON - 32
+    r.count = available / 112
     if r.count < 1 { r.count = 1 }
     if r.count > w.count { r.count = w.count }
-    r.width = available / r.count
-    if r.width > 225 { r.width = 225 }
+    if r.count == 0 { return r }
     let active = ws.index(w, w.active)
     if active >= r.count { r.start = active - r.count + 1 }
+    // A shared width keeps close targets in place when focus changes.
+    // Avoid stretching one short filename across an empty window.
+    r.width = 126
+    for i in r.start..r.start + r.count {
+        let name = ws.name(w.items[i])
+        let need = tui.width(name, length(name)) * CELL + CLOSE + 32
+        if need > r.width { r.width = need }
+    }
+    if r.width > 220 { r.width = 220 }
+    if r.width * r.count > available { r.width = available / r.count }
+    if r.width < 1 { r.width = 1 }
+    r.plus = r.width * r.count
     r
+}
+
+// Keep a document ID across press and release. A keyboard command can
+// retire a tab, change the active buffer or resize the strip in between.
+pub fn hit(w: *ws.Workspace, r: Layout, x: i64, y: i64) -> Hit {
+    if x < 0 || x >= r.right || y < 0 || y >= HEIGHT { return zeroed(Hit) }
+    if x < r.plus {
+        let b = w.items[r.start + x / r.width]
+        let close = b == w.active && x % r.width >= r.width - CLOSE
+        return Hit { action: if close { Close } else { Select }, id: b.d.id }
+    }
+    let action = if x >= r.commands { Commands } else if x >= r.buffers { Buffers }
+        else if x >= r.git { Git } else if x >= r.terminal { Terminal }
+        else if x < r.plus + BUTTON { New } else { Move }
+    Hit { action, id: 0 }
 }

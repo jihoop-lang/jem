@@ -1,6 +1,8 @@
 // Every test has its own compositor and private home. Reuse only the
 // compiled programs within a single test invocation.
 import "../../jway/automation.jhp" as way
+import gui.design as design
+import "pixels.jhp" as px
 import "../../jterm/testing/terminal.jhp" { wait_for }
 import "binary.jhp" { binary }
 import std.build { Context, cd, getenv, set_env, unset_env, read, jihoop, mkdir }
@@ -49,10 +51,10 @@ pub fn screenshot(d: *way.Display, name: str) {
     way.screenshot(d, format(ctx.mem, f"{ctx.root}/out/{name}.bmp"))
 }
 
-// The logo turns mint once the extension process installs the command table.
+// The footer marks the installed map, including in terminal and image buffers.
 pub fn ready(w: *way.Window) {
-    let offset = (20 * way.info(w).width + 23) * 4
-    way.wait_pixels(w, fn img => img[offset..offset + 4] == "\xc0\xe1\x73\xff");
+    let info = way.info(w)
+    way.wait_pixels(w, fn img => px.worker(img, info.width, info.height) == design.GREEN)
 }
 
 pub fn reaped(ctx: *Context, path: str) {

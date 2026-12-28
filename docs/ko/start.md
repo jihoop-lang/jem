@@ -5,7 +5,7 @@ Linux x86-64 또는 AArch64에서 Vulkan 1.1, glibc 2.34 이상과 libxkbcommon�
 
 ## Jihoop으로 설치하기
 
-Jem 0.6.0을 설치하거나 빌드하려면 Git과
+Jem 0.7.0을 설치하거나 빌드하려면 Git과
 [Jihoop 0.21.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
@@ -17,7 +17,7 @@ export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-나눔고딕 글꼴과 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
+IBM Plex Mono와 IBM Plex Sans, 나눔고딕, 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
 실행합니다. 둘 다 끄려면 `jem --safe-mode`를 사용하세요. 특정 컴파일러를
 사용하려면 `JIHOOP`에 실행 파일 경로를 지정하세요.
 
@@ -36,7 +36,7 @@ out/jem --check-config examples/init.jhp
 out/jem examples/init.jhp examples/hello.jhp
 ```
 
-`init.jhp`에서 **Ctrl+A**와 **Ctrl+Enter**를 차례로 누릅니다. J가 민트색으로
+`init.jhp`에서 **Ctrl+A**와 **Ctrl+Enter**를 차례로 누릅니다. 왼쪽 아래 점이 초록색으로
 바뀌면 **Ctrl+Tab**으로 이동한 뒤 **Alt+R**을 누르세요. 소스 아래에 실행
 결과가 나타납니다. **Alt+T**로 패널을 숨깁니다.
 

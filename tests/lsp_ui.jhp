@@ -1,3 +1,6 @@
+import "../src/view.jhp" { ADDED, REMOVED }
+import "../testing/pixels.jhp" as px
+import gui.design as design
 import "../../jway/automation.jhp" as way
 import "../../jterm/testing/terminal.jhp" { wait_file }
 import "../testing/window.jhp" { desktop, ready, screenshot, finish }
@@ -5,10 +8,6 @@ import std.task { Context, getenv, read, write }
 import std.testing { expect_equal }
 import std.text { replace }
 
-fn pixel(img: str, x: i64, y: i64) -> str {
-    let start = 4 * (980 * y + x)
-    img[start..start + 4]
-}
 
 fn definition(w: *way.Window) {
     // Linux KEY_F12.
@@ -17,8 +16,8 @@ fn definition(w: *way.Window) {
 }
 
 fn preview(img: str, adding: bool) -> bool {
-    let row: str = if adding { "\x35\x24\x1a\xff" } else { "\x30\x25\x34\xff" }
-    pixel(img, 6, 570) == row && pixel(img, 6, 600) == "\x32\x35\x19\xff"
+    let row = if adding { design.CONTROL } else { REMOVED }
+    px.at(img, 980, 6, 587) == row && px.at(img, 980, 6, 615) == ADDED
 }
 
 fn quickfix(ctx: *Context, adding: bool) {
@@ -28,25 +27,25 @@ fn quickfix(ctx: *Context, adding: bool) {
     else { "let answer = 42\nif answer = 42 {\n    println(\"Correct!\")\n}\n" }
     let corrected = if adding { "import std.slice { sum }\nprintln(sum([14, 28]))\n" }
     else { replace(ctx.mem, source, "if answer =", "if answer ==") }
-    let x = if adding { 164 } else { 184 }
-    let y = if adding { 81 } else { 106 }
+    let x = if adding { 146 } else { 166 }
+    let y = if adding { 68 } else { 92 }
     write(ctx, file, source)
     let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
     let w = way.window(d, "Jem", app)
     ready(w)
-    let red: str = "\x89\x89\xff\xff"
-    way.wait_pixels(w, fn img => pixel(img, x, y) == red)
+    let red = design.RED
+    way.wait_pixels(w, fn img => px.at(img, 980, x, y) == red)
     way.key(w, "Ctrl+.")
     way.wait_pixels(w, fn img => preview(img, adding))
     screenshot(d, if adding { "lsp-import" } else { "lsp-fix" })
     way.key(w, "Escape")
-    way.wait_pixels(w, fn img => !preview(img, adding) && pixel(img, x, y) == red)
+    way.wait_pixels(w, fn img => !preview(img, adding) && px.at(img, 980, x, y) == red)
     way.key(w, "Alt+x")
     way.type_text(w, "quick-fix")
     way.key(w, "Return")
     way.wait_pixels(w, fn img => preview(img, adding))
     way.key(w, "Return")
-    way.wait_pixels(w, fn img => !preview(img, adding) && pixel(img, x, y) != red)
+    way.wait_pixels(w, fn img => !preview(img, adding) && px.at(img, 980, x, y) != red)
     expect_equal(read(ctx, file), source)
     way.key(w, "Ctrl+s")
     wait_file(file, corrected)
@@ -74,17 +73,16 @@ pub fn test_signature(ctx: *Context) {
     ready(w)
     way.key(w, "Ctrl+End")
     way.key(w, "Ctrl+Shift+Space")
-    let badge: str = "\x32\x35\x19\xff"
-    way.wait_pixels(w, fn img => pixel(img, 110, 631) == badge)
+    way.wait_pixels(w, fn img => px.at(img, 980, 30, 657) == design.ACCENT)
     screenshot(d, "lsp-signature")
     way.key(w, "Escape")
-    way.wait_pixels(w, fn img => pixel(img, 110, 631) != badge)
+    way.wait_pixels(w, fn img => px.at(img, 980, 30, 657) != design.ACCENT)
     way.key(w, "Alt+x")
     way.type_text(w, "show-signature")
     way.key(w, "Return")
-    way.wait_pixels(w, fn img => pixel(img, 110, 631) == badge)
+    way.wait_pixels(w, fn img => px.at(img, 980, 30, 657) == design.ACCENT)
     way.key(w, "Left")
-    way.wait_pixels(w, fn img => pixel(img, 110, 631) != badge)
+    way.wait_pixels(w, fn img => px.at(img, 980, 30, 657) != design.ACCENT)
     way.key(w, "Ctrl+s")
     way.sync(w)
     expect_equal(read(ctx, file), source)
@@ -104,18 +102,18 @@ pub fn test_edit(ctx: *Context) {
     let w = way.window(d, "Jem", app)
     ready(w)
     // Only squarx on line 2 should be underlined.
-    let red: str = "\x89\x89\xff\xff"
-    way.wait_pixels(w, fn img => pixel(img, 166, 106) == red && pixel(img, 154, 106) != red)
+    let red = design.RED
+    way.wait_pixels(w, fn img => px.at(img, 980, 148, 92) == red && px.at(img, 980, 136, 92) != red)
     screenshot(d, "lsp-error")
     way.key(w, "Ctrl+End")
     for i in 0..5 { way.key(w, "Left") }
     way.key(w, "Delete")
     way.key(w, "e")
-    way.wait_pixels(w, fn img => pixel(img, 166, 106) != red)
+    way.wait_pixels(w, fn img => px.at(img, 980, 148, 92) != red)
     expect_equal(read(ctx, file), source)
     // A fresh native tab opens at column seven.
     definition(w)
-    way.wait_pixels(w, fn img => pixel(img, 150, 70) == "\xc0\xe1\x73\xff")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 7))
     way.key(w, "Shift+End")
     way.key(w, "Ctrl+c")
     way.sync(w)
@@ -125,7 +123,7 @@ pub fn test_edit(ctx: *Context) {
     way.key(w, "Return")
     way.type_text(w, "pri")
     way.key(w, "Ctrl+Space")
-    way.wait_pixels(w, fn img => pixel(img, 35, 595) == "\x78\x4f\x34\xff")
+    way.wait_pixels(w, fn img => px.at(img, 980, 15, 615) == design.SELECTION)
     screenshot(d, "lsp-complete")
     way.type_text(w, "ntl")
     way.key(w, "Return")
@@ -150,39 +148,37 @@ pub fn test_type_definition(ctx: *Context) {
     let w = way.window(d, "Jem", app)
     ready(w)
     // Put the caret on point in println(point.x).
-    let mint: str = "\xc0\xe1\x73\xff"
-    let edit: str = "\x3e\x3e\x20\xff"
-    way.motion(w, 161, 145)
+    way.motion(w, 143, 130)
     way.click(w)
-    way.wait_pixels(w, fn img => pixel(img, 160, 145) == mint && pixel(img, 20, 640) == edit)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 3, 8) && !px.has(img, 980, 26, 630, 300, 660, design.TEXT))
     way.key_down(w, "Ctrl")
     definition(w)
     way.key_up(w, "Ctrl")
     // A server without typeDefinition leaves the caret in place and
-    // replaces the EDIT badge with a notice.
-    let img = way.wait_pixels(w, fn img => pixel(img, 150, 70) == mint ||
-        (pixel(img, 160, 145) == mint && pixel(img, 20, 640) != edit))
+    // displays a notice in the status line.
+    let img = way.wait_pixels(w, fn img => px.caret(img, 980, 0, 7) ||
+        (px.caret(img, 980, 3, 8) && px.has(img, 980, 26, 630, 300, 660, design.TEXT)))
     screenshot(d, "lsp-type")
-    if pixel(img, 150, 70) == mint {
+    if px.caret(img, 980, 0, 7) {
         way.key(w, "Shift+End")
         way.key(w, "Ctrl+c")
         way.sync(w)
         expect_equal(way.clipboard_get(d), "Point { x: i64 }")
         way.key(w, "Alt+Left")
-        way.wait_pixels(w, fn img => pixel(img, 160, 145) == mint)
+        way.wait_pixels(w, fn img => px.caret(img, 980, 3, 8))
     }
     definition(w)
-    way.wait_pixels(w, fn img => pixel(img, 120, 120) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 4))
     way.key(w, "Shift+End")
     way.key(w, "Ctrl+c")
     way.sync(w)
     expect_equal(way.clipboard_get(d), "point = Point { x }")
     way.key(w, "Alt+Left")
-    way.wait_pixels(w, fn img => pixel(img, 160, 145) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 3, 8))
     way.key(w, "Alt+x")
     way.type_text(w, "go-forward")
     way.key(w, "Return")
-    way.wait_pixels(w, fn img => pixel(img, 120, 120) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 4))
     expect_equal(read(ctx, file), code)
     way.request_close(w)
     finish(w)
@@ -190,12 +186,9 @@ pub fn test_type_definition(ctx: *Context) {
 
 fn location_rows(img: str, filtered: bool) -> bool {
     // The command palette briefly shows the same rows. Wait for the list caret.
-    let mint: str = "\xc0\xe1\x73\xff"
-    let selected: str = "\x78\x4f\x34\xff"
-    let row: str = "\x2b\x1e\x18\xff"
-    let x = if filtered { 163 } else { 136 }
-    if pixel(img, x, 640) != mint || pixel(img, 15, 595) != selected { return false }
-    if filtered { pixel(img, 15, 565) != row } else { pixel(img, 15, 535) == row }
+    let x = if filtered { 144 } else { 120 }
+    if px.at(img, 980, x, 645) != design.ACCENT || px.at(img, 980, 15, 615) != design.SELECTION { return false }
+    if filtered { px.at(img, 980, 15, 587) != design.PANEL } else { px.at(img, 980, 15, 559) == design.PANEL }
 }
 
 // Open the source outline, filter by line and return to the original text.
@@ -207,24 +200,23 @@ pub fn test_symbols(ctx: *Context) {
     let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
     let w = way.window(d, "Jem", app)
     ready(w)
-    let mint: str = "\xc0\xe1\x73\xff"
     way.key(w, "Ctrl+Shift+o")
     way.wait_pixels(w, fn img => location_rows(img, false))
     screenshot(d, "lsp-symbols")
     way.type_text(w, ":3:")
     way.wait_pixels(w, fn img => location_rows(img, true))
     way.key(w, "Return")
-    way.wait_pixels(w, fn img => pixel(img, 110, 120) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 3))
     way.key(w, "Alt+Left")
-    way.wait_pixels(w, fn img => pixel(img, 80, 70) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 0))
     way.key(w, "Alt+x")
     way.type_text(w, "goto-symbol")
     way.key(w, "Return")
     way.wait_pixels(w, fn img => location_rows(img, false))
     way.key(w, "Escape")
-    way.wait_pixels(w, fn img => pixel(img, 80, 70) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 0))
     way.key(w, "Alt+Right")
-    way.wait_pixels(w, fn img => pixel(img, 110, 120) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 3))
     way.key(w, "Shift+End")
     way.key(w, "Ctrl+c")
     way.sync(w)
@@ -246,8 +238,7 @@ pub fn test_references(ctx: *Context) {
     let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", lib, file])
     let w = way.window(d, "Jem", app)
     ready(w)
-    let mint: str = "\xc0\xe1\x73\xff"
-    way.motion(w, 151, 70)
+    way.motion(w, 133, 58)
     way.click(w)
     way.key_down(w, "Shift")
     definition(w)
@@ -255,7 +246,7 @@ pub fn test_references(ctx: *Context) {
     way.wait_pixels(w, fn img => location_rows(img, false))
     screenshot(d, "lsp-references")
     way.key(w, "Escape")
-    way.wait_pixels(w, fn img => pixel(img, 150, 70) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 7))
     way.key(w, "Alt+x")
     way.type_text(w, "find-references")
     way.key(w, "Return")
@@ -263,11 +254,11 @@ pub fn test_references(ctx: *Context) {
     way.type_text(w, ":3:")
     way.wait_pixels(w, fn img => location_rows(img, true))
     way.key(w, "Return")
-    way.wait_pixels(w, fn img => pixel(img, 160, 120) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 8))
     way.key(w, "Alt+Left")
-    way.wait_pixels(w, fn img => pixel(img, 150, 70) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 7))
     way.key(w, "Alt+Right")
-    way.wait_pixels(w, fn img => pixel(img, 160, 120) == mint)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 8))
     way.key(w, "Shift+End")
     way.key(w, "Ctrl+c")
     way.sync(w)
@@ -294,15 +285,15 @@ pub fn test_definitions(ctx: *Context) {
     way.key(w, "End")
     for i in 0..3 { way.key(w, "Left") }
     definition(w)
-    way.wait_pixels(w, fn img => pixel(img, 35, 595) == "\x78\x4f\x34\xff" && pixel(img, 35, 565) == "\x2b\x1e\x18\xff")
+    way.wait_pixels(w, fn img => px.at(img, 980, 15, 615) == design.SELECTION && px.at(img, 980, 15, 587) == design.PANEL)
     screenshot(d, "lsp-definitions")
     way.key(w, "Up")
     way.key(w, "Return")
-    way.wait_pixels(w, fn img => pixel(img, 270, 70) == "\xc0\xe1\x73\xff")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 19))
     way.key(w, "Alt+Left")
-    way.wait_pixels(w, fn img => pixel(img, 240, 120) == "\xc0\xe1\x73\xff")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 16))
     way.key(w, "Alt+Right")
-    way.wait_pixels(w, fn img => pixel(img, 270, 70) == "\xc0\xe1\x73\xff")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 19))
     way.key(w, "Shift+End")
     way.key(w, "Ctrl+c")
     way.sync(w)

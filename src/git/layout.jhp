@@ -2,10 +2,12 @@
 import "board.jhp" as board
 import "../tabs.jhp" as tabs
 
-pub const ROW = 29
+pub const ROW = 28
 pub const LINE = 24
-pub const TOOL = 42
-pub const ACTION = 100
+pub const TOOL = 36
+pub const ACTION = 92
+pub const BUTTON = 26
+pub const INSET = (TOOL - BUTTON) / 2
 
 pub struct Layout {
     bar: i64, top: i64, bottom: i64, split: i64, rows: i64
@@ -14,17 +16,17 @@ pub struct Layout {
 
 pub fn layout(b: *board.Board, width: i64, height: i64) -> Layout {
     var g = zeroed(Layout)
-    g.bar = tabs.HEIGHT + (if height >= 320 { 56 } else { 0 })
+    g.bar = tabs.HEIGHT + (if height >= 320 { 44 } else { 0 })
     g.top = g.bar + TOOL
     g.bottom = height - tabs.FOOTER
     g.rows = (g.bottom - g.top) / ROW
     g.split = if b.full { 0 } else if width < 780 { width }
               else if width > 1250 { 470 } else { width * 39 / 100 }
-    g.detail = g.top + (if height >= 320 { 76 } else { 26 })
+    g.detail = g.top + (if height >= 320 { 66 } else { 26 })
     g.lines = (g.bottom - g.detail) / LINE
     g.actions = width - 14 - 4 * ACTION
     g.filter = (g.actions - 20) / board.FILTERS
-    if g.filter > 100 { g.filter = 100 }
+    if g.filter > 94 { g.filter = 94 }
     g
 }
 

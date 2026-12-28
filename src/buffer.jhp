@@ -378,6 +378,43 @@ fn search(d: *Doc, q: *Pattern, from: i64, until: i64, backward: bool) -> i64 {
     found
 }
 
+// Search in paint order without changing the cursor, undo history or
+// the saved query. One prefix table serves all the rows in this frame.
+pub struct Highlights { private query: Pattern, private from: i64, private first: i64, private end: i64 }
+
+pub fn highlights(a: *mem.Arena, d: *Doc, input: *mem.Buffer, top: i64) -> Highlights {
+    var h = zeroed(Highlights)
+    if input != null && input.len > 0 && input.len <= d.size {
+        h.query = pattern(input.data, input.len, a)
+        h.from = top
+        // A pasted multiline match can start above the viewport. If it
+        // overlaps itself, an earlier match may exclude that one. Use the
+        // same starting point as Replace All so scrolling cannot alter
+        // which occurrences are shown.
+        for i in 0..input.len {
+            if h.from == 0 { break }
+            if input.data[i] != '\n' { continue }
+            if h.query.prefix[input.len - 1] > 0 { h.from = 0; break }
+            h.from = start(d, h.from - 1)
+        }
+    }
+    h
+}
+
+// Positions and limits are cluster boundaries. Scrolling horizontally
+// can skip an arbitrary number of matches before the next visible cell.
+pub fn highlighted(h: *Highlights, d: *Doc, p: i64, limit: i64) -> bool {
+    if h.query.n == 0 { return false }
+    while p >= h.end && h.from < limit {
+        let first = search(d, &h.query, h.from, limit, false)
+        if first < 0 { h.from = limit; return false }
+        h.first = first
+        h.end = first + h.query.n
+        h.from = h.end
+    }
+    p >= h.first && p < h.end
+}
+
 fn highlight(d: *Doc, pos: i64, n: i64) -> bool {
     if pos < 0 { return false }
     move(d, pos, false)

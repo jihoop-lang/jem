@@ -123,16 +123,12 @@ fn git_click(e: *Editor, x: i64, y: i64) {
     let b = &e.git
     let width = e.window.width
     let g = layout.layout(b, width, e.window.height)
-    if y < tabs.HEIGHT {
-        let r = tabs.layout(&e.buffers, width)
-        git_hide(e)
-        if x < r.git || x >= r.buffers { header_click(e, x) }
-        return
-    }
     if y < g.bar {
         if x >= width - 54 { git_back(e) }
         else if b.plan == null && x >= width - 160 { board.refresh(b) }
-        else if !b.since && width >= 940 && x >= width - 656 && x < width - 528 { board.checkpoint(b) }
+        else if b.plan == null && !b.since && width >= 940 && x >= width - 656 && x < width - 528 {
+            if b.base != null { board.compare_view(b, false) } else { board.checkpoint(b) }
+        }
         return
     }
     if board.waiting(b) { return }
@@ -144,7 +140,7 @@ fn git_click(e: *Editor, x: i64, y: i64) {
             return
         }
         if b.plan != null {
-            if x >= width - 142 && x < width - 16 && y >= g.bar + 7 && y < g.bar + 34 {
+            if x >= width - 142 && x < width - 16 && y >= g.bar + layout.INSET && y < g.top - layout.INSET {
                 if b.plan.done { board.dismiss(b) } else { board.confirm(b) }
             } else if x < 120 { board.dismiss(b) }
             else if width > 620 && x >= width - 300 && x < width - 156 { edit_message(e) }

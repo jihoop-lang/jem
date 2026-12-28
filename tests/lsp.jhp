@@ -86,7 +86,7 @@ fn complete(e: *ed.Editor, root: *u8) -> i64 {
         row += 1
     }
     if row == 5 { return 9 }
-    ed.event(e, ui.Click(110, 595 - 30 * row))
+    ed.event(e, ui.Click(110, ed.menu_top(e, row) + ed.MENU_ROW / 2))
     if e.prompt != 0 || d.size != length(code) + 4 || !equal_bytes(doc.at(d, d.size - 7), "println", 7) { return 10 }
     0
 }
@@ -233,7 +233,7 @@ fn definitions(e: *ed.Editor, root: *u8) -> i64 {
     if !settle(e) { return 10 }
     ed.key(e, 'p', 0)
     if !equal(ed.suggestion(e, 0), "pixel.jhp:1:20") || ed.suggestion(e, 1) != null { return 11 }
-    ed.event(e, ui.Click(110, 595))
+    ed.event(e, ui.Click(110, ed.menu_top(e, 0) + ed.MENU_ROW / 2))
     if e.prompt != 0 || w.active != pixel || pixel.d.point != 19 || w.count != 2 { return 12 }
     if !settle(e) || e.language.child.pid != pid || !matches(d, code) || !matches(&pixel.d, record) ||
         os_file_info(lib, false).status != -2 || os_file_info(src.file.path, false).status != -2 { return 13 }
@@ -419,7 +419,7 @@ fn large_symbols(e: *ed.Editor, root: *u8) -> i64 {
     ed.key(e, 'u', ui.CTRL)
     ed.event(e, ui.Commit(":8192:", 6))
     if !equal(ed.suggestion(e, 0), "entry8191") || ed.suggestion(e, 1) != null { return 6 }
-    ed.event(e, ui.Click(120, 595))
+    ed.event(e, ui.Click(120, ed.menu_top(e, 0) + ed.MENU_ROW / 2))
     if e.prompt != 0 || d.row != 8191 || doc.column(d) != 6 { return 7 }
     0
 }
@@ -495,7 +495,7 @@ fn single_reference(e: *ed.Editor, root: *u8) -> i64 {
     ed.key(e, ui.F12, ui.SHIFT)
     if !settle(e) || e.prompt != ed.LOCATIONS || d.point != 4 ||
         e.language.last.offered != 1 || !has_suffix(ed.suggestion(e, 0), "score.jhp:2:17") { return 3 }
-    ed.event(e, ui.Click(110, 595))
+    ed.event(e, ui.Click(110, ed.menu_top(e, 0) + ed.MENU_ROW / 2))
     if e.prompt != 0 || d.point != length("let 별점 = 42\r\nprintln(\"🌱\", ") || !matches(d, code) { return 4 }
     0
 }

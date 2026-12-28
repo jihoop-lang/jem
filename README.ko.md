@@ -1,4 +1,4 @@
-# Jem 0.6.0
+# Jem 0.7.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhp) · [테스트 계획](tests/main.jhp)
 
@@ -8,17 +8,17 @@ Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 텍스
 Jihoop 코드로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
 Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당합니다.
 
-**Alt+B**로 [버퍼 선택 창](#버퍼)을 엽니다. gui 1.0의 입력란과 목록으로
-열린 문서와 터미널을 찾을 수 있습니다.
+**Alt+B**로 [버퍼 선택 창](#버퍼)을 열고 이름이나 경로로 검색하세요.
+**Alt+X**를 누르면 명령과 현재 설정된 단축키를 찾을 수 있습니다.
 
 Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 써 보세요.
 오류가 난 이유를 읽고 컴파일러가 제안한 변경을 적용 전에 확인할 수 있습니다.
 
-![Jem에서 두 파일을 열고 아래 터미널에서 hello.jhp를 실행한 화면](examples/terminal.png)
+![파일 세 개를 열고 init.jhp에서 확장 명령을 편집하는 화면](examples/jem.png)
 
 ## Jihoop으로 설치하기
 
-Jem 0.6.0을 설치하거나 빌드하려면 Git과
+Jem 0.7.0을 설치하거나 빌드하려면 Git과
 [Jihoop 0.21.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
@@ -30,13 +30,13 @@ export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-나눔고딕 글꼴과 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
+IBM Plex Mono와 IBM Plex Sans, 나눔고딕, 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
 실행합니다. 둘 다 끄려면 `jem --safe-mode`를 사용하세요. 특정 컴파일러를
 사용하려면 `JIHOOP`에 실행 파일 경로를 지정하세요.
 
 ## 소스에서 실행하기
 
-형제 프로젝트가 빌드된 Jihoop Project 루트에서 실행합니다.
+저장소를 나란히 내려받은 Jihoop Project 루트에서 실행합니다.
 
 ```sh
 export PATH="$PWD/jihoop/out:$PATH"
@@ -47,19 +47,19 @@ jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
 ```
 
 [init.jhp](examples/init.jhp)에서 **Ctrl+A**와 **Ctrl+Enter**를 차례로
-누르세요. J가 민트색이 되면 **Ctrl+Tab**으로 [hello.jhp](examples/hello.jhp)에
+누르세요. 왼쪽 아래 점이 초록색이 되면 **Ctrl+Tab**으로 [hello.jhp](examples/hello.jhp)에
 이동하세요. **Alt+R**을 누르면 소스 아래에 터미널이 열리고 예제가 실행됩니다.
 이 단축키는 예제 설정에 들어 있습니다. **Alt+T**로 패널을 숨길 수 있고
 **F5**로 임시 설정을 해제할 수 있습니다.
 
 Linux x86-64 또는 AArch64에서 glibc 2.34 이상, libxkbcommon, Vulkan 1.1과
-Wayland 세션을 사용합니다. 위의 fetch 명령은 [project.jhp](project.jhp)의
-의존성을 이웃한 저장소에서 가져오며 [jihoop.lock](jihoop.lock)의 커밋을
-그대로 씁니다. 공개 저장소에서 받으려면 Jem 디렉터리에서 `jihoop fetch`를
+Wayland 세션을 사용합니다. [project.jhp](project.jhp)에 지정한 Git 의존성은
+[jihoop.lock](jihoop.lock)에 기록한 커밋을 사용합니다.
+이를 공개 저장소에서 받으려면 Jem 디렉터리에서 `jihoop fetch`를
 사용하세요. 개발 빌드는 빌드에 사용한 Jihoop을 실행 파일 옆에 연결합니다.
 `JIHOOP`이 우선하며 둘 다 없으면 `PATH`에서 찾습니다.
-`JEM_FONT`로 고정폭 TrueType 글꼴을 지정할 수 있습니다.
-gui에 나눔고딕이 포함됩니다.
+편집기와 터미널은 IBM Plex Mono를 쓰고 표시할 수 없는 글자는 나눔고딕으로
+표시합니다. `JEM_FONT`로 다른 고정폭 TrueType 글꼴을 지정할 수 있습니다.
 편집기와 내장 터미널은 이모지 글꼴을 공유합니다. 컬러로 표시하려면 Noto Color Emoji와
 호환되는 PangoCairo(`libpangocairo-1.0.so.0`)를 설치하세요. 흑백 대체 글꼴로는
 Noto Emoji와 Symbola를 지원합니다. `jihoop test emoji/terminal`로 전용 jway 화면에서
@@ -73,6 +73,15 @@ Noto Emoji와 Symbola를 지원합니다. `jihoop test emoji/terminal`로 전용
 터미널은 계속 쓸 수 있습니다. 텍스트 버퍼마다 편집 내용, 커서와 선택 영역,
 스크롤 위치, 실행 취소와 다시 실행 기록이 유지됩니다. 같은 경로를 다시 열면
 작업 중인 버퍼로 돌아갑니다.
+
+탭에 포인터를 올리면 상태 줄에 파일 경로가 나타납니다. 오른쪽 버튼은
+순서대로 터미널, Git, 버퍼 목록, 명령 목록을 엽니다. 버튼 위에 포인터를
+올리면 단축키를 볼 수 있습니다. 창이 좁아져도 현재 탭은 계속 보이며
+돋보기 버튼으로 명령 목록을 열 수 있습니다.
+
+상태 줄에서 현재 줄과 열을 확인하세요. 공간이 충분하면 인코딩, 줄바꿈
+방식과 선택한 바이트 수도 표시됩니다. 줄 양끝의 작은 화살표는 화면
+밖에 글자가 더 있다는 뜻입니다.
 
 | 키 또는 버튼 | 동작 | Alt+X 명령 |
 | --- | --- | --- |
@@ -90,7 +99,8 @@ Noto Emoji와 Symbola를 지원합니다. `jihoop test emoji/terminal`로 전용
 번호가 붙습니다. **Alt+X**에서 `rename-buffer`를 실행하면 경로를 유지하면서
 파일이나 터미널의 표시 이름을 바꿉니다. 빈 이름을 제출하면 기본값으로 돌아갑니다.
 
-선택 창에는 경로, 저장하지 않은 변경과 터미널 상태가 표시됩니다.
+선택 창에는 파일명 아래에 폴더가 표시되고 저장하지 않은 변경과 터미널
+상태도 보입니다. 버퍼에 별명을 붙였다면 별명 아래에 전체 경로가 나옵니다.
 **Ctrl+A**로 검색어 전체를 선택하고 **Ctrl+U**로 지웁니다. **Escape**로
 취소합니다. 마우스를 누른 채로 목록 순서가 바뀌어도 문서 ID를 따라가며,
 누른 문서가 사라지면 버튼을 떼도 다른 문서가 열리지 않습니다.
@@ -197,6 +207,8 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 
 ## 내장 터미널
 
+![Jem에서 두 파일을 열고 아래 터미널에서 hello.jhp를 실행한 화면](examples/terminal.png)
+
 | 키 또는 버튼 | 동작 | Alt+X 명령 |
 | --- | --- | --- |
 | Ctrl+&#96; 또는 >_ | 최근 편집 버퍼와 터미널 사이 전환. 없으면 새로 열기 | `terminal` |
@@ -206,7 +218,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 &#96;는 백틱 키입니다. 입력할 영역을 클릭하거나 Ctrl+&#96;로 포커스를
 바꾸세요. 경계선을 드래그하면 높이가 바뀝니다. **Hide**로 숨겨도 프로그램은
 계속 실행됩니다. 창이 너무 낮으면 포커스가 있는 버퍼만 잠시 표시합니다.
-민트색 점은 실행 중, 회색 점은 종료를 뜻합니다. 종료 후에도 출력을 읽고
+탭의 초록색 점은 실행 중, 회색 점은 종료를 뜻합니다. 종료 후에도 출력을 읽고
 복사할 수 있습니다. **Enter**를 누르면 같은 탭에서 같은 프로그램을 다시 실행합니다.
 
 셸의 시작 디렉터리는 Jem을 실행한 디렉터리입니다. `JEM_SHELL`에는 실행 파일
@@ -215,6 +227,8 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 각 세션은 `TERM=xterm-256color`인 리눅스 PTY를 사용하고 숨겨진 동안에도
 출력을 처리합니다.
 
+* 두 번 클릭하면 단어를, 세 번 클릭하면 자동 줄바꿈된 한 줄 전체를 선택합니다.
+  포커스가 있는 터미널의 오른쪽 가장자리로 마우스를 옮겨 스크롤바를 끌 수 있습니다.
 * Ctrl+Shift+C/V로 복사하고 붙여넣습니다. Shift+PageUp/PageDown이나 휠로
   스크롤하고 Ctrl+Plus/Minus/0으로 확대, 축소, 초기화합니다. 프로그램이
   마우스를 쓰면 Shift를 누른 채 드래그해 선택하세요. 줄바꿈이 들어 있는
@@ -247,6 +261,9 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
+
+찾기나 바꾸기 입력란에 글자를 입력하는 동안 일치하는 부분이 강조됩니다.
+**Escape**를 누르면 미리 보기가 닫히고 원래 선택 영역으로 돌아갑니다.
 
 **Ctrl+F**를 누르고 `한글`을 입력한 다음 **Enter**를 누르세요. **F3**로 다음
 항목을, **Shift+F3**로 이전 항목을 선택합니다. 양방향 모두 한 번씩 순환합니다.
@@ -301,7 +318,7 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기
 
 ## 명령 만들기
 
-Jem 0.6.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
+Jem 0.7.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
 0.4.0보다 오래된 버전에서 명령을 옮길 때는
 `fn(*Context) -> Reply` 타입의 함수로 작성한 뒤 `command(jem, name, callback)`으로
 등록하세요. 확장 실행에는 Jihoop 0.21.0 이상을 사용하세요.
@@ -363,8 +380,8 @@ bind(jem, "M-r", "build")
 
 Jem은 기본 명령과 사용자 설정, 선택한 코드를 새 `jihoop run --offline -`
 프로세스에 전달합니다. 성공하면 이전 상태를 교체하고 실패하면 기존 단축키를
-유지합니다. J는 실행 중 금색, 준비되면 민트색, 작업 프로세스가 없으면
-회색입니다.
+유지합니다. 왼쪽 아래 점은 실행 중 금색, 준비되면 초록색, 작업 프로세스가
+없으면 회색입니다. 안전 모드에서는 이 점이 보이지 않습니다.
 
 한 번에 명령 하나를 실행합니다. 단축키를 포함해 128개까지 등록할 수 있습니다.
 명령 이름은 공백 없이 출력 가능한 ASCII 1~80바이트입니다. 설정 파일, 입력,
@@ -598,7 +615,8 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 `jihoop test workspace/files workspace/panel workspace/example workspace/program`으로,
 PTY 입력, 동시 출력, 종료와 셸 오류는
 `jihoop test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`로
-확인하세요. `jihoop test buffers/identity workspace/picker`로 문서 순서가 바뀌거나
+확인하세요. `jihoop test workspace/scrollbar`로 포인터가 다른 영역으로 이동할 때
+스크롤바가 사라지는지 검사합니다. `jihoop test buffers/identity workspace/picker`로 문서 순서가 바뀌거나
 입력이 늦게 도착할 때와 작은 창의 동작을 확인합니다.
 
 `jihoop test workspace/composition`은 편집기, 셸, 버퍼 선택 창을

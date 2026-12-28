@@ -1,6 +1,7 @@
 import "../../jway/automation.jhp" as way
 import "../../jterm/testing/terminal.jhp" { wait_file }
 import "../testing/window.jhp" { desktop, ready, exists, finish }
+import "../testing/pixels.jhp" as px
 import std.build { Context, mkdir, command, getenv, read, write }
 import std.testing { expect, expect_equal }
 import std.time { millis }
@@ -42,8 +43,7 @@ bind(jem, "C-b", "pause")
     way.key(w, "Ctrl+s")
     way.sync_for(w, 1500)
     // Verify the actual caret after eight characters.
-    let caret = (70 * first.width + 160) * 4
-    way.wait_pixels_after(w, first.frame, 1500, fn img => img[caret..caret + 4] == "\xc0\xe1\x73\xff")
+    way.wait_pixels_after(w, first.frame, 1500, fn img => px.caret(img, first.width, 0, 8))
     let elapsed = millis() - start
     expect_equal(read(ctx, "app.jhp"), "let n=10")
     expect(!exists(ctx, "returned") && !way.poll(producer, 0))

@@ -1,6 +1,10 @@
 import "../../jway/automation.jhp" as way
 import "../../jterm/testing/terminal.jhp" { wait_file }
 import "../testing/window.jhp" { desktop, finish, ready, screenshot }
+import "../testing/pixels.jhp" as px
+import "../src/editor.jhp" as ed
+import "../src/view.jhp" { MATCH }
+import gui.design as design
 import std.arena as mem
 import std.string { append, view }
 import std.task { Context, getenv, unset_env, read, write }
@@ -20,7 +24,7 @@ fn row(d: *way.Display, path: str, code: str) -> str {
     way.request_close(w)
     expect_equal(way.wait(app), 0)
     let b = mem.buffer(ctx.mem)
-    for y in 58..83 { append(b, pixels[(y * width + 84) * 4..(y * width + 430) * 4]) }
+    for y in ed.TOP..ed.TOP + ed.CH { append(b, pixels[(y * width + ed.LEFT + 4) * 4..(y * width + 430) * 4]) }
     str(view(b))
 }
 
@@ -38,6 +42,68 @@ pub fn test_highlight(ctx: *Context) {
     way.close(d)
 }
 
+// Typing a query paints all visible matches without moving the selection or editing the file.
+pub fn test_find_preview(ctx: *Context) {
+    let d = desktop(ctx, 720, 300)
+    let code = "red blue red\r\nsea red"
+    write(ctx, "color.txt", code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "color.txt"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 720, 300)
+    way.key(w, "Ctrl+f")
+    way.type_text(w, "red")
+    way.wait_pixels(w, fn img => px.at(img, 720, ed.LEFT, ed.TOP) == MATCH &&
+        px.at(img, 720, ed.LEFT + 5 * ed.CW, ed.TOP) != MATCH &&
+        px.at(img, 720, ed.LEFT + 9 * ed.CW, ed.TOP) == MATCH &&
+        px.at(img, 720, ed.LEFT + 4 * ed.CW, ed.TOP + ed.CH) == MATCH)
+    screenshot(d, "find")
+    way.key(w, "Escape")
+    way.wait_pixels(w, fn img => px.caret(img, 720, 0, 0) &&
+        px.at(img, 720, ed.LEFT + 9 * ed.CW, ed.TOP) != MATCH)
+    way.type_text(w, "!")
+    way.key(w, "Ctrl+s")
+    wait_file("color.txt", "!red blue red\r\nsea red")
+    way.request_close(w)
+    finish(w)
+}
+
+// Drag away from Close, switch tabs and pick a command at the minimum window size.
+pub fn test_toolbar(ctx: *Context) {
+    let source = read(ctx, "examples/init.jhp")
+    let outline = read(ctx, "examples/outline.jhp")
+    let hello = read(ctx, "examples/hello.jhp")
+    let d = desktop(ctx, 1260, 720)
+    write(ctx, "init.jhp", source)
+    write(ctx, "outline.jhp", outline)
+    write(ctx, "hello.jhp", hello)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "init.jhp", "outline.jhp", "hello.jhp"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.resize(w, 1260, 720)
+    for i in 0..16 { way.key(w, "Down") }
+    for i in 0..3 { way.key(w, "Right") }
+    way.wait_pixels(w, fn img => px.caret(img, 1260, 16, 3))
+    screenshot(d, "editor")
+    way.drag(w, 134, 18, 190, 18, 5)
+    way.sync(w)
+    expect(px.caret(way.pixels(w), 1260, 16, 3))
+    way.click(w)
+    way.wait_pixels(w, fn img => px.caret(img, 1260, 0, 0) && px.at(img, 1260, 180, 0) == design.ACCENT)
+    way.resize(w, 360, 180)
+    way.motion(w, 341, 18)
+    way.click(w)
+    way.type_text(w, "select-all")
+    way.wait_pixels(w, fn img => px.at(img, 360, 0, 134) == design.ACCENT)
+    screenshot(d, "compact")
+    way.motion(w, 99, 134)
+    way.click(w)
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), outline)
+    way.request_close(w)
+    finish(w)
+}
+
 // Paste a multiline selection, find across wrap and save a separate copy.
 pub fn test_scratch(ctx: *Context) {
     let d = desktop(ctx, 1280, 960)
@@ -45,8 +111,8 @@ pub fn test_scratch(ctx: *Context) {
     let w = way.window(d, "Jem", app)
     way.clipboard_set(d, "first\n한글 끝")
     way.key(w, "Ctrl+v")
-    let caret = (95 * way.info(w).width + 150) * 4
-    way.wait_pixels(w, fn img => img[caret..caret + 4] == "\xc0\xe1\x73\xff")
+    let width = way.info(w).width
+    way.wait_pixels(w, fn img => px.caret(img, width, 1, 7))
     way.key(w, "Ctrl+f")
     way.type_text(w, "first")
     way.key(w, "Return")
@@ -117,8 +183,7 @@ pub fn test_crlf(ctx: *Context) {
     let w = way.window(d, "Jem", app)
     ready(w)
     way.key(w, "End")
-    let first = (70 * 980 + 100) * 4
-    way.wait_pixels(w, fn img => img[first..first + 4] == "\xc0\xe1\x73\xff")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 2))
     way.key(w, "Shift+Right")
     way.key(w, "Ctrl+c")
     way.sync(w)
@@ -127,8 +192,7 @@ pub fn test_crlf(ctx: *Context) {
     way.key(w, "BackSpace")
     way.key(w, "Return")
     way.key(w, "Ctrl+d")
-    let third = (120 * 980 + 100) * 4
-    way.wait_pixels(w, fn img => img[third..third + 4] == "\xc0\xe1\x73\xff")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 2))
     way.key(w, "Ctrl+s")
     wait_file(file, "한\r\n끝\r\n끝")
     way.key(w, "Ctrl+z")
@@ -227,10 +291,8 @@ pub fn test_live(ctx: *Context) {
     way.key(w, "Ctrl+s")
     way.key(w, "Down")
     way.key(w, "Down")
-    let caret = (120 * before.width + 80) * 4
-    let dot = (23 * before.width + 115) * 4
     way.wait_pixels_after(w, before.frame, 4000, fn img =>
-        img[caret..caret + 4] == "\xc0\xe1\x73\xff" && img[dot..dot + 4] == "\x2b\x1e\x18\xff")
+        px.caret(img, before.width, 2, 0) && px.at(img, before.width, 13, 18) == design.CANVAS)
     screenshot(d, "live")
     way.request_close(w)
     finish(w)

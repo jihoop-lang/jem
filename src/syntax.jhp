@@ -1,0 +1,65 @@
+// One visible line at a time. Classify text independently of the palette
+// and font family so a quote or comment never changes the editor's bytes.
+import std.bytes { ascii_digit, ascii_lower }
+
+pub type Role = Plain | Keyword | Value | Declaration | Punctuation | Literal | Comment
+
+pub struct Line {
+    private quote: u8, private escaped: bool
+    private until: i64, private role: Role
+    private declares: bool
+}
+
+fn word(c: u8) -> bool {
+    let ch = ascii_lower(c)
+    ch >= 'a' && ch <= 'z' || c == '_' || ascii_digit(c) || c >= 128
+}
+
+fn classify(data: *u8, i: i64, end: i64, n: i64) -> Role {
+    let c = data[i]
+    if ascii_digit(c) { return Value }
+    let token = str(slice_from(data + i, end - i))
+    let keywords = [
+        "fn", "let", "var", "if", "else", "while", "pub", "import", "return", "struct",
+        "for", "in", "as", "match", "module", "const", "type", "def", "theorem", "by",
+        "comptime", "break", "continue", "defer", "include", "requires", "ensures", "private"
+    ]
+    for name in keywords {
+        if token == name { return Keyword }
+    }
+    for name in ["true", "false", "null", "bool", "str", "u8", "i32", "i64", "f32", "f64"] {
+        if token == name { return Value }
+    }
+    if end < n && data[end] == '"' && c == 'f' && end == i + 1 { return Literal }
+    if c >= 'A' && c <= 'Z' { Value } else { Plain }
+}
+
+// The caller advances by display clusters. Byte ranges work for both
+// identifiers and clusters containing more than one Unicode scalar.
+pub fn at(line: *Line, data: *u8, i: i64, n: i64) -> Role {
+    if i < line.until { return line.role }
+    let c = data[i]
+    if line.quote != 0 {
+        if !line.escaped && c == line.quote { line.quote = 0 }
+        line.escaped = line.quote != 96 && !line.escaped && c == '\\'
+        return Literal
+    }
+    if c == '"' || c == '\'' || c == 96 { line.quote = c; return Literal }
+    if c == '/' && i + 1 < n && data[i + 1] == '/' {
+        line.until = n
+        line.role = Comment
+        return Comment
+    }
+    if !word(c) { return Punctuation }
+    var end = i + 1
+    while end < n && word(data[end]) { end += 1 }
+    line.until = end
+    line.role = if line.declares { Declaration } else { classify(data, i, end, n) }
+    line.declares = false
+    if line.role == Keyword {
+        let token = str(slice_from(data + i, end - i))
+        line.declares = token == "fn" || token == "struct" || token == "type" || token == "const" ||
+            token == "theorem" || token == "def"
+    }
+    line.role
+}

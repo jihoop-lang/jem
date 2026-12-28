@@ -2,6 +2,7 @@ import std.task { Context }
 import std.testing { expect }
 import std.string { to_c }
 import "../src/buffer.jhp" as doc
+import "../src/syntax.jhp" as syntax
 import "../src/files.jhp" as files
 import std.arena as mem
 import std.bytes *
@@ -10,6 +11,74 @@ import libjihoop.linux *
 fn same(d: *doc.Doc, s: *u8) -> bool {
     let n = length(s)
     d.size == n && equal_bytes(d.data, s, d.gap) && equal_bytes(doc.at(d, d.gap), s + d.gap, n - d.gap)
+}
+
+// Keywords and declarations stand apart from strings, calls and comments.
+pub fn test_syntax() {
+    var line = zeroed(syntax.Line)
+    let code = "fn greet(user) = say(f\"Hi, \\\"//\") // return"
+    let n = length(code)
+    for i in 0..n {
+        let role = syntax.at(&line, code, i, n)
+        if i < 2 { expect(role == syntax.Keyword) }
+        if i >= 3 && i < 8 { expect(role == syntax.Declaration) }
+        if i >= 17 && i < 20 { expect(role == syntax.Plain) }
+        if i >= 21 && i <= 31 { expect(role == syntax.Literal) }
+        if i >= 34 { expect(role == syntax.Comment) }
+    }
+}
+
+// Paint every non-overlapping exact match without disturbing a selection or its undo state.
+pub fn test_highlights() {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "x\r\ny aaa é e"
+    doc.load(&d, text, length(text))
+    expect(doc.replace(&d, 0, 1, "a", 1))
+    expect(d.gap == 3)
+    doc.move(&d, 4, true)
+    let input = mem.buffer(a)
+    mem.append_string(input, "a\r\ny")
+    var h = doc.highlights(a, &d, input, 3)
+    expect(doc.highlighted(&h, &d, 3, d.size))
+    expect(!doc.highlighted(&h, &d, 4, d.size))
+    input.len = 0
+    mem.append_string(input, "aa")
+    h = doc.highlights(a, &d, input, 0)
+    expect(!doc.highlighted(&h, &d, 0, 3))
+    expect(doc.highlighted(&h, &d, 5, d.size))
+    expect(doc.highlighted(&h, &d, 6, d.size))
+    expect(!doc.highlighted(&h, &d, 7, d.size))
+    input.len = 0
+    mem.append_string(input, "e")
+    h = doc.highlights(a, &d, input, 0)
+    expect(!doc.highlighted(&h, &d, 9, d.size))
+    expect(doc.highlighted(&h, &d, d.size - 1, d.size))
+    expect(d.point == 4 && d.mark == 1 && d.index == 1)
+    doc.undo(&d)
+    expect(same(&d, text))
+    mem.release(a)
+}
+
+// Scrolling into a repeated multiline pattern keeps the same non-overlapping candidates.
+pub fn test_highlight_scroll() {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "x\r\nx\r\nx\r\nx"
+    expect(doc.load(&d, text, length(text)))
+    let query = mem.buffer(a)
+    mem.append_string(query, "x\r\nx")
+    for top in [0, 3, 6, 9] {
+        var h = doc.highlights(a, &d, query, top)
+        var p = top
+        while p < d.size {
+            expect(doc.highlighted(&h, &d, p, d.size) == (p != 4))
+            p = doc.next(&d, p)
+        }
+    }
+    mem.release(a)
 }
 
 // Delete Hangul, accented text and joined emoji by cluster.

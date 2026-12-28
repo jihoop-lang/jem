@@ -1,0 +1,17 @@
+// Position checks for the editor and its status line.
+pub import gui.testing.pixels { at, has }
+import gui.design as design
+import "../src/editor.jhp" as ed
+import "../src/tabs.jhp" as tabs
+
+pub fn caret(image: str, width: i64, row: i64, col: i64) -> bool {
+    at(image, width, ed.LEFT + col * ed.CW, ed.TOP + row * ed.CH + ed.CH / 2) == design.ACCENT
+}
+
+pub fn worker(image: str, width: i64, height: i64) -> i64 {
+    at(image, width, 14, height - tabs.FOOTER / 2)
+}
+
+pub fn exited(image: str, width: i64, height: i64) -> bool {
+    has(image, width, 26, height - tabs.FOOTER, 96, height, design.YELLOW)
+}

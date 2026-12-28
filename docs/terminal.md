@@ -4,7 +4,7 @@ Click **>_** to start a shell. Run `pwd` and compare its output with the directo
 
 ![A Jem terminal below the source](@/terminal.png)
 
-With Jihoop 0.19 installed, run this in the panel. Even while scaling
+With Jihoop on your path, run this in the panel. Even while scaling
 an image in the other pane, Jem can process a burst of keystrokes
 between repaints.
 
@@ -25,7 +25,7 @@ For a guided lesson in the panel, enter `jihoop learn`.
 
 Click either pane or press Ctrl+Backtick to
 move focus. Drag the divider to resize. **Hide** keeps the session running.
-Short windows temporarily show only the focused buffer. A mint dot means
+Short windows temporarily show only the focused buffer. A green tab dot means
 the program is running. A gray dot means it exited. You can still read
 and copy the output. Press **Enter** to restart the same program in its tab.
 
@@ -36,6 +36,8 @@ executable name or path. It defaults to `$SHELL`, then `/bin/sh`. Up to 16
 sessions can run at once. Each uses a Linux PTY with `TERM=xterm-256color`
 and keeps processing output in the background.
 
+* Double-click a word or triple-click a logical line to select it.
+  Move to the right edge of the focused terminal to drag the scrollbar.
 * Use Ctrl+Shift+C/V to copy and paste, Shift+PageUp/PageDown or the wheel
   to scroll, and Ctrl+Plus/Minus/0 to zoom or reset. Hold Shift to select
   text in a program that tracks the mouse. Pasting line breaks can run commands.

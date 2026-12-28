@@ -1,6 +1,8 @@
 // A short-lived widget host inside the editor's existing window. The
 // editor owns buffer identities, ordering, switching and PTY lifetimes.
 import gui.widgets as widgets
+import gui.icons as icons
+import "files.jhp" as files
 import std.string { from_c }
 import std.slice { clone }
 import libjihoop.linux { os_millis }
@@ -18,15 +20,8 @@ fn choose_buffer(id: i64) -> PickerAction { Choose(id) }
 fn start_picker(e: *Editor) {
     let p = &e.picker
     if p.query == null { p.query = widgets.field(e.buffers.arena, 4095) }
-    var theme = widgets.dark()
-    theme.surface = 0x181e2b
-    theme.raised = 0x10141e
-    theme.selected = 0x344f78
-    theme.accent = 0x73e1c0
-    theme.text = 0xe1e7f5
-    theme.radius = 9
     let w = if e.window.arena == null { null } else { &e.window }
-    p.host = widgets.host(PickerAction, w, e.font.fallback[0], null, theme)
+    p.host = widgets.host(PickerAction, w, e.regular, e.bold, widgets.dark())
     p.selected = 0
     p.refresh = true
     p.error = ""
@@ -53,12 +48,18 @@ fn build_picker(e: *Editor) -> bool {
         // was renamed or destroyed. Keep copies in the matching frame.
         var row = widgets.item(b.d.id, str(clone(u8, h.frame, from_c(ws.name(b)))))
         if b.terminal != null {
+            row.icon = widgets.Symbol(icons.Terminal)
             row.detail = if b.terminal.ended { "Exited" } else { "Running" }
         } else {
             row.icon = if b.image != null { widgets.Photo } else { widgets.Document }
             if b.file.path[0] == 0 { row.detail = "Scratch" }
-            else if equal(b.file.path, ws.name(b)) { row.detail = "Working directory" }
-            else { row.detail = str(clone(u8, h.frame, from_c(b.file.path))) }
+            else {
+                // The title already holds the filename unless the user
+                // gave this buffer an alias. Keep just the directory below it.
+                let full = from_c(b.file.path)
+                let n = if b.custom { full.len } else { full.len - length(files.basename(b.file.path)) }
+                row.detail = if n == 0 { "./" } else { str(clone(u8, h.frame, full[..n])) }
+            }
         }
         if b == e.buffers.active { row.trailing = if ws.modified(b) { "Current •" } else { "Current" } }
         else if ws.modified(b) { row.trailing = "Modified" }
@@ -70,17 +71,18 @@ fn build_picker(e: *Editor) -> bool {
     let rows = widgets.list(h, 2, slice_from(entries, matches.len), p.selected, highlight)
     widgets.results(input, rows)
     widgets.on_open(h, rows, choose_buffer)
-    widgets.row_height(rows, if e.window.height < 340 { 32 } else { 48 })
-    let title = widgets.heading(h, "Switch buffer")
+    widgets.row_height(rows, if e.window.height < 340 { 32 } else { 44 })
+    let title = widgets.font(widgets.heading(h, "Buffers"), 16, true)
     let count = widgets.muted(widgets.label(h, format(h.frame, f"{matches.len} / {e.buffers.count}")))
     let top = widgets.row(h, [title, widgets.space(h), count])
     let results = if matches.len == 0 { widgets.muted(widgets.label(h, "No matching buffer")) } else { rows }
-    let hint = if p.error.len > 0 { p.error } else { "↑ ↓  Navigate       Tab  Complete       Enter  Open       Esc  Cancel" }
+    let hint = if p.error.len > 0 { p.error } else if e.window.width < 470 { "Tab  Complete     Enter  Open" }
+        else { "↑ ↓  Navigate      Tab  Complete      Enter  Open      Esc  Cancel" }
     let body = if e.window.height >= 265 {
         widgets.column(h, [top, input, widgets.grow(results, 1), widgets.muted(widgets.font(widgets.label(h, hint), 12, false))])
     } else { widgets.column(h, [input, widgets.grow(results, 1)]) }
-    let width = if e.window.width >= 680 { 632 } else { e.window.width - 32 }
-    let ideal = 132 + 48 * (if e.buffers.count > 7 { 7 } else { e.buffers.count })
+    let width = if e.window.width >= 592 { 560 } else { e.window.width - 32 }
+    let ideal = 124 + 44 * (if e.buffers.count > 7 { 7 } else { e.buffers.count })
     let height = if e.window.height > ideal + 28 { ideal } else { e.window.height - 28 }
     let dialog = widgets.size(widgets.panel(h, body), width, height)
     let root = widgets.dialog(h, 3, widgets.space(h), dialog, Dismiss)

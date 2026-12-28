@@ -1,6 +1,7 @@
 // Each image buffer owns its playback and viewport. Zoom is a percentage,
 // or zero for a live fit that follows window and split-panel resizes.
 import gui as ui
+import gui.design { PANEL, CONTROL }
 import image as codec
 import std.arena as mem
 import "files.jhp" as files
@@ -18,17 +19,15 @@ pub const LARGER = 3
 pub const PLAY = 4
 
 // The footer uses the same layout for drawing and hit testing.
-pub fn control(p: *Picture, width: i64, height: i64, action: i64) -> ui.Rect {
+pub fn control(p: *Picture, bar: ui.Rect, action: i64) -> ui.Rect {
     let playback = p.animated && p.player.sequence != null
-    if width < 600 || (action == PLAY && !playback) { return zeroed(ui.Rect) }
-    let right = width - 16
-    let x = right - (if playback { 274 } else { 194 })
-    let y = height - 32
-    if action == SMALLER { return ui.rect(x, y, 34, 25) }
-    if action == FIT { return ui.rect(x + 40, y, 48, 25) }
-    if action == ACTUAL { return ui.rect(x + 94, y, 60, 25) }
-    if action == LARGER { return ui.rect(x + 160, y, 34, 25) }
-    ui.rect(x + 200, y, 74, 25)
+    if action == PLAY && !playback { return zeroed(ui.Rect) }
+    let x = bar.x + bar.width - (if playback { 224 } else { 164 })
+    if action == SMALLER { return ui.rect(x, bar.y, 32, bar.height) }
+    if action == FIT { return ui.rect(x + 32, bar.y, 40, bar.height) }
+    if action == ACTUAL { return ui.rect(x + 72, bar.y, 52, bar.height) }
+    if action == LARGER { return ui.rect(x + 124, bar.y, 32, bar.height) }
+    ui.rect(x + 156, bar.y, 60, bar.height)
 }
 
 pub fn open(a: *mem.Arena, input: *files.Input) -> *Picture {
@@ -128,7 +127,7 @@ pub fn draw(w: *ui.Window, p: *Picture, box: ui.Rect, now: i64) -> bool {
     let visible = ui.intersect(r, box)
     // Keep transparency legible on the dark editor background. Only
     // generate tiles that intersect the viewport, even at high zoom.
-    var ok = ui.fill(w, visible, 0x202737)
+    var ok = ui.fill(w, visible, PANEL)
     let step = limit((box.width + box.height) / 160, 14, 96)
     var y = visible.y
     var row = 0
@@ -136,7 +135,7 @@ pub fn draw(w: *ui.Window, p: *Picture, box: ui.Rect, now: i64) -> bool {
         var x = visible.x + (row%2)*step
         while x < visible.x + visible.width {
             let tile = ui.intersect(visible, ui.rect(x,y,step,step))
-            if !ui.fill(w, tile, 0x2b3446) { ok = false; break }
+            if !ui.fill(w, tile, CONTROL) { ok = false; break }
             x += 2*step
         }
         row += 1

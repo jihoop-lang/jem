@@ -1,4 +1,4 @@
-# Jem 0.6.0
+# Jem 0.7.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [Korean](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
@@ -8,18 +8,18 @@ while a build or an agent runs. Change commands and key bindings
 with Jihoop code while you work. The editor uses gui for Wayland,
 Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
-Press **Alt+B** to [switch buffers](#buffers). The new picker uses a
-gui 1.0 field and list to search open files and terminal sessions.
+Press **Alt+B** to [switch buffers](#buffers) by name or path. Use **Alt+X**
+to look up a command and its current shortcut.
 
 Learning Jihoop? [Try a quick fix](#try-a-quick-fix) to see why a line
 failed and review the compiler's suggestion before changing it.
 
-![Two files and a terminal running hello.jhp in Jem](examples/terminal.png)
+![Editing an extension in init.jhp with two other files open](examples/jem.png)
 
 ## Install with Jihoop
 
 Put Git and [Jihoop 0.21.0 or later](https://jihoop-lang.github.io/jihoop/#install)
-on `PATH` to install or build Jem 0.6.0.
+on `PATH` to install or build Jem 0.7.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
 To install your checkout, run these commands inside it.
@@ -30,13 +30,13 @@ export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-The installation includes Nanum Gothic fonts and the default extensions.
+The installation includes IBM Plex Mono, IBM Plex Sans, Nanum Gothic and the default extensions.
 Jem uses Jihoop for extensions and its language server. Run `jem --safe-mode`
 to keep both off. Set `JIHOOP` to select a specific compiler executable.
 
 ## Run from source
 
-From the Jihoop Project workspace with the sibling builds available, run
+From the Jihoop Project workspace with the sibling repositories available, run
 
 ```sh
 export PATH="$PWD/jihoop/out:$PATH"
@@ -47,18 +47,19 @@ jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
 ```
 
 In [init.jhp](examples/init.jhp), press **Ctrl+A** then **Ctrl+Enter**.
-When the J turns mint, press **Ctrl+Tab** to visit [hello.jhp](examples/hello.jhp).
+When the dot at the bottom left turns green, press **Ctrl+Tab** to visit [hello.jhp](examples/hello.jhp).
 Press **Alt+R** to run it in a panel below the source. This binding comes
 from the example. **Alt+T** hides the panel and **F5** drops the temporary
 configuration.
 
 Use Linux x86-64 or AArch64 with glibc 2.34+, libxkbcommon, Vulkan 1.1
-and a Wayland session. The fetch command reads [project.jhp](project.jhp)
-and uses the exact commits in [jihoop.lock](jihoop.lock) from sibling
-repositories. To fetch from the published repositories, run `jihoop fetch`
-from Jem. Development builds link the compiler next to Jem. An explicit
+and a Wayland session. The Git dependencies in [project.jhp](project.jhp)
+use the commits in [jihoop.lock](jihoop.lock). To fetch those from the
+published repositories, run `jihoop fetch` from Jem.
+Development builds link the compiler next to Jem. An explicit
 `JIHOOP` takes precedence. If neither is available, Jem searches `PATH`.
-Set `JEM_FONT` to a monospaced TrueType font. Nanum Gothic ships with gui.
+The editor and terminal use IBM Plex Mono with Nanum Gothic as a fallback.
+Set `JEM_FONT` to a monospaced TrueType file to change the primary face.
 The editor and its terminals share emoji fonts. Install Noto Color Emoji
 and a compatible PangoCairo (`libpangocairo-1.0.so.0`) for color. Jem can
 also use Noto Emoji or Symbola for monochrome fallback. Run
@@ -71,6 +72,15 @@ also use Noto Emoji or Symbola for monochrome fallback. Run
 `*scratch*`. Safe mode disables extensions and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
 position and undo/redo history. Reopening a path returns to that buffer.
+
+Hover over a tab to see its path in the status line. The four controls at
+the right open a terminal, Git, the buffer list and the command list.
+Hover to see a shortcut. On narrow windows the active tab stays visible
+and the magnifying glass opens Commands.
+
+The status line shows the current line and column. When space permits,
+it also shows the encoding, line ending and number of selected bytes.
+Small arrows at the edges of a line indicate text outside the viewport.
 
 | Keys or control | Action | Alt+X command |
 | --- | --- | --- |
@@ -88,7 +98,8 @@ empty query returns to the previous buffer. Duplicate names get a suffix
 like `<2>`. Use **Alt+X** → `rename-buffer` to label a file or terminal.
 Submit an empty name to restore the default. Renaming leaves the path alone.
 
-The switcher shows paths, unsaved edits and terminal status. **Ctrl+A**
+The switcher shows the folder under each filename, plus unsaved edits and
+terminal status. Renamed buffers show the full path under the alias. **Ctrl+A**
 selects the query. **Ctrl+U** clears it. **Escape** cancels. Each row
 follows the document's ID if the list changes while the button is held.
 If the document disappears, releasing the button opens nothing.
@@ -192,6 +203,8 @@ data. A Git command captures up to 1 MiB of stdout. Previews show up to
 
 ## Built-in terminal
 
+![Two files and a terminal running hello.jhp in Jem](examples/terminal.png)
+
 | Keys or control | Action | Alt+X command |
 | --- | --- | --- |
 | Ctrl+&#96; or >_ | Switch between the last editor and terminal, starting one if needed | `terminal` |
@@ -200,7 +213,7 @@ data. A Git command captures up to 1 MiB of stdout. Previews show up to
 
 The &#96; key is the backtick. Click either pane or press Ctrl+&#96; to
 move focus. Drag the divider to resize. **Hide** keeps the session running.
-Short windows temporarily show only the focused buffer. A mint dot means
+Short windows temporarily show only the focused buffer. A green tab dot means
 the program is running. A gray dot means it exited. You can still read
 and copy the output. Press **Enter** to restart the same program in its tab.
 
@@ -209,6 +222,8 @@ executable name or path. It defaults to `$SHELL`, then `/bin/sh`. Up to 16
 sessions can run at once. Each uses a Linux PTY with `TERM=xterm-256color`
 and keeps processing output in the background.
 
+* Double-click a word or triple-click a logical line to select it.
+  Move to the right edge of the focused terminal to drag the scrollbar.
 * Use Ctrl+Shift+C/V to copy and paste, Shift+PageUp/PageDown or the wheel
   to scroll, and Ctrl+Plus/Minus/0 to zoom or reset. Hold Shift to select
   text in a program that tracks the mouse. Pasting line breaks can run commands.
@@ -240,6 +255,9 @@ and keeps processing output in the background.
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
+
+Find and Replace highlight matching text as you type. Press **Escape**
+to leave the preview and keep your original selection.
 
 Type `red blue red` in a scratch buffer. Press **Ctrl+F**, type `red` and
 press **Enter**. Use **F3** to select the next occurrence or **Shift+F3**
@@ -293,7 +311,7 @@ batch after 32,768 changes or 16 MiB of change data.
 
 ## Write commands
 
-Jem 0.6.0 keeps the typed callbacks introduced in 0.4.0. If you are
+Jem 0.7.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
 `command(jem, name, callback)`. Use Jihoop 0.21.0 or later to run them.
@@ -354,8 +372,9 @@ bindings to the same key take precedence. See the [defaults](extensions/defaults
 
 Jem starts a fresh `jihoop run --offline -` child with the defaults,
 user settings and any selected code. A successful load replaces the prior
-state. A failed load leaves the old keymap available. The J turns gold
-during a job, mint when ready and gray without a worker.
+state. A failed load leaves the old keymap available. The status dot at
+the bottom left is gold during a job, green when ready and gray without
+a worker. Safe mode hides it.
 
 Jem runs one command at a time. It accepts up to 128 registrations including
 bindings. Names contain 1 to 80 printable non-space ASCII bytes. The init
@@ -589,6 +608,7 @@ sibling jterm test helpers and a private jway display. Try
 `jihoop test workspace/files workspace/panel workspace/example workspace/program` for the
 example and `jihoop test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`
 for PTY input, concurrent output, shutdown and shell errors.
+`jihoop test workspace/scrollbar` checks hover behavior across panes.
 `jihoop test buffers/identity workspace/picker` covers reordered documents,
 late input, path searches and narrow windows.
 

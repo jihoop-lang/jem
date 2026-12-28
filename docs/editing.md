@@ -10,6 +10,15 @@ Open `examples/hello.jhp` with Ctrl+O. Create a note with Ctrl+N and paste a lin
 available. Each text buffer remembers its edits, cursor, selection, scroll
 position and undo/redo history. Reopening a path returns to that buffer.
 
+Hover over a tab to see its path in the status line. The four controls at
+the right open a terminal, Git, the buffer list and the command list.
+Hover to see a shortcut. On narrow windows the active tab stays visible
+and the magnifying glass opens Commands.
+
+The status line shows the current line and column. When space permits,
+it also shows the encoding, line ending and number of selected bytes.
+Small arrows at the edges of a line indicate text outside the viewport.
+
 | Keys or control | Action | Alt+X command |
 | --- | --- | --- |
 | Ctrl+N or + | New scratch buffer | `new-buffer` |
@@ -26,7 +35,8 @@ empty query returns to the previous buffer. Duplicate names get a suffix
 like `<2>`. Use **Alt+X** → `rename-buffer` to label a file or terminal.
 Submit an empty name to restore the default. Renaming leaves the path alone.
 
-The switcher shows paths, unsaved edits and terminal status. **Ctrl+A**
+The switcher shows the folder under each filename, plus unsaved edits and
+terminal status. Renamed buffers show the full path under the alias. **Ctrl+A**
 selects the query. **Ctrl+U** clears it. **Escape** cancels. Each row
 follows the document's ID if the list changes while the button is held.
 If the document disappears, releasing the button opens nothing.
@@ -40,6 +50,10 @@ Quitting checks all buffers, including hidden ones. Escape cancels a warning.
 Closing the final buffer leaves a fresh scratch buffer.
 
 ## Editing shortcuts and safe saves
+
+Use **Alt+X** to look up a command and its current shortcut.
+Find and Replace highlight matching text as you type. Press **Escape**
+to leave the preview and keep your original selection.
 
 | Keys | Action |
 | --- | --- |

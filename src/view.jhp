@@ -1,10 +1,16 @@
 import gui as ui
+import gui.design { CANVAS, PANEL, CONTROL, HOVER, SELECTION, TEXT, SECONDARY, QUIET,
+                    RULE, ACCENT, ON_ACCENT, RED, GREEN, YELLOW, BLUE, RADIUS }
+import gui.icons as icons
 import tui
 import jterm
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import libjihoop.linux { os_millis }
 import "tabs.jhp" as tabs
+import "tabs.jhp" { CELL }
+import "commands.jhp" as commands
+import "syntax.jhp" as syntax
 import std.bytes *
 import std.arena as mem
 import std.env
@@ -18,50 +24,50 @@ import "git/status.jhp" as status
 import "git/actions.jhp" as op
 import "git/preview.jhp" as preview
 
-const BG = 0x10141e
-const BAR = 0x181e2b
-const RULE = 0x293144
-const TEXT = 0xe1e7f5
-const MUTED = 0x9baac4
-const FAINT = 0x71829e
-const MINT = 0x73e1c0
-const GOLD = 0xffce85
-const ERROR = 0xff8989
-const BLUE = 0x94baff
-const ACTIVE = 0x1a2435
-const SELECT = 0x344f78
+// Use the same review colors in a Git diff and a quick fix.
+pub const ADDED = 0x272e21
+pub const REMOVED = 0x382522
+pub const MATCH = 0x40351e
 
+include "chrome.jhp"
+include "prompt_view.jhp"
 include "git_view.jhp"
 
 pub fn fonts(e: *Editor, entries: **u8) -> bool {
     let w = &e.window
-    let ko = ui.bundled_font(w, entries, false)
-    if ko == null { return false }
+    e.regular = ui.interface_font(w, entries, false)
+    e.bold = ui.interface_font(w, entries, true)
+    if e.regular == null || e.bold == null { return false }
     let path = env.get(entries, "JEM_FONT")
-    var face: *ui.Face = null
-    if path != null && path[0] != 0 { face = ui.load_font(w, path) }
-    if face == null { face = ui.load_font(w, "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf") }
-    if face == null { face = ui.load_font(w, "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf") }
-    e.font.face = if face == null { ko } else { face }
-    e.font.fallback = [ko, ui.emoji_fallback(w)]
-    e.font.pixels = 17
-    e.small = e.font
-    e.small.pixels = 14
-    true
+    e.fonts = jterm.font_family(w, entries, 17, path)
+    if e.fonts.regular.face == null && path != null && path[0] != 0 {
+        e.fonts = jterm.font_family(w, entries, 17, null)
+    }
+    e.small = e.fonts.regular
+    e.small.pixels = 13
+    e.strong = e.fonts.bold
+    e.strong.pixels = 13
+    e.fonts.regular.face != null
 }
 
-fn label(e: *Editor, x: i64, y: i64, s: *u8, color: i64) -> bool {
+// Labels, tab hit boxes, menu elision and inspector columns share an
+// eight-pixel grid. A cluster can occupy two cells or more.
+fn cells(e: *Editor, x: i64, y: i64, s: *u8, color: i64, font: ui.CellFont) -> bool {
     let n = length(s)
     var i = 0
     var pos = x
     while i < n && pos < e.window.width {
         let g = tui.glyph(s + i, n - i)
-        let width = g.cells * 9
-        if pos >= 0 && g.safe && !ui.cell_text(&e.window, e.small, ui.rect(pos, y, width, CH), s + i, g.bytes, color) { return false }
+        let width = g.cells * CELL
+        if pos + width > 0 && g.safe && !ui.cell_text(&e.window, font, ui.rect(pos, y, width, CH), s + i, g.bytes, color) { return false }
         pos += width
         i += g.bytes
     }
     true
+}
+
+fn label(e: *Editor, x: i64, y: i64, s: *u8, color: i64) -> bool {
+    cells(e, x, y, s, color, e.small)
 }
 
 fn clipped(e: *Editor, x: i64, y: i64, width: i64, text: *u8, color: i64) -> bool {
@@ -69,57 +75,7 @@ fn clipped(e: *Editor, x: i64, y: i64, width: i64, text: *u8, color: i64) -> boo
     ui.clip(&e.window, ui.rect(x, y, width, CH)) && label(e, x, y, text, color) && ui.unclip(&e.window)
 }
 
-fn tab(e: *Editor, b: *ws.Buffer, x: i64, width: i64) -> bool {
-    let w = &e.window
-    let active = e.buffers.active == b
-    let color = if active { TEXT } else { MUTED }
-    if active && (!ui.fill(w, ui.rect(x, 44, width - 1, 2), MINT) ||
-                  !label(e, x + width - 18, 10, "×", MUTED)) { return false }
-    if !ui.fill(w, ui.rect(x + width - 1, 14, 1, 18), RULE) { return false }
-    if b.terminal != null || ws.modified(b) {
-        let dot = if b.terminal == null { GOLD } else if b.terminal.ended { FAINT } else { MINT }
-        if !ui.rounded(w, ui.rect(x + 7, 19, 8, 8), 4, dot) { return false }
-    }
-    let room = width - (if active { 48 } else { 30 })
-    label(e, x + 22, 10, tabs.shorten(e.temp, ws.name(b), room / 9, false), color)
-}
-
-fn header(e: *Editor) -> bool {
-    let w = &e.window
-    let badge = if e.host.busy { GOLD } else if e.host.active.storage == null { MUTED } else { MINT }
-    let r = tabs.layout(&e.buffers, w.width)
-    if !ui.fill(w, ui.rect(0, 0, w.width, tabs.HEIGHT), BAR) ||
-       !ui.fill(w, ui.rect(0, 45, w.width, 1), RULE) ||
-       !ui.rounded(w, ui.rect(18, 12, 22, 22), 6, badge) ||
-       !ui.fill(w, ui.rect(30, 17, 3, 12), BG) ||
-       !ui.fill(w, ui.rect(25, 26, 7, 3), BG) ||
-       !ui.fill(w, ui.rect(24, 23, 3, 5), BG) { return false }
-    if r.left > 50 && (!label(e, 50, 10, "JEM", TEXT) ||
-       !ui.fill(w, ui.rect(94, 14, 1, 18), 0x3b475c)) { return false }
-    var i = 0
-    while i < r.count {
-        if !tab(e, e.buffers.items[r.start + i], r.left + i * r.width, r.width) { return false }
-        i += 1
-    }
-    if !ui.fill(w, ui.rect(r.plus + 13, 22, 12, 2), MUTED) ||
-       !ui.fill(w, ui.rect(r.plus + 18, 17, 2, 12), MUTED) ||
-       !ui.rounded(w, ui.rect(r.terminal + 5, 10, 34, 25), 5, RULE) ||
-       !label(e, r.terminal + 13, 9, ">_", MINT) { return false }
-    let count = mem.int_string(e.temp, e.buffers.count)
-    if r.git < r.buffers {
-        let selected = e.prompt == GIT || e.prompt == MESSAGE
-        if !ui.rounded(w, ui.rect(r.git + 4, 10, 44, 25), 5, if selected { MINT } else { RULE }) ||
-           !label(e, r.git + 13, 9, "Git", if selected { BG } else { MINT }) { return false }
-    }
-    let title = if w.width >= 520 { mem.join(e.temp, "Buffers ", count) } else { count }
-    if !clipped(e, r.buffers + 7, 10, r.commands - r.buffers - 12, title, MUTED) { return false }
-    if r.commands == w.width { return true }
-    label(e, r.commands + 6, 10, "Commands", MUTED) &&
-        ui.rounded(w, ui.rect(w.width - 66, 11, 58, 24), 5, RULE) &&
-        label(e, w.width - 59, 10, "Alt X", TEXT)
-}
-
-fn cursor(e: *Editor, x: i64, y: i64) -> bool {
+fn cursor(e: *Editor, x: i64, y: i64, width: i64, font: ui.CellFont) -> bool {
     let w = &e.window
     if !e.focused { return true }
     let b = e.pending
@@ -128,419 +84,87 @@ fn cursor(e: *Editor, x: i64, y: i64) -> bool {
     var i = 0
     while i < b.len && pos < w.width {
         let g = tui.glyph(b.data + i, b.len - i)
-        let box = ui.rect(pos, y, g.cells * CW, CH)
+        let box = ui.rect(pos, y, g.cells * width, CH)
         let selected = (i >= e.caret && i < e.anchor) || (i >= e.anchor && i < e.caret)
-        if !ui.fill(w, box, if selected { SELECT } else { 0x24453f }) ||
-           !ui.fill(w, ui.rect(pos, y + CH - 2, box.width, 1), MINT) ||
-           !ui.cell_text(w, e.font, box, b.data + i, g.bytes, TEXT) { return false }
+        if !ui.fill(w, box, if selected { SELECTION } else { CONTROL }) ||
+           !ui.fill(w, ui.rect(pos, y + CH - 2, box.width, 1), ACCENT) ||
+           !ui.cell_text(w, font, box, b.data + i, g.bytes, TEXT) { return false }
         i += g.bytes
         pos += box.width
         if i <= e.caret { caret = pos }
     }
     let box = ui.rect(caret, y + 2, 2, CH - 4)
     ui.text_cursor(w, box)
-    b.len > 0 && e.caret < 0 || ui.fill(w, box, MINT)
+    b.len > 0 && e.caret < 0 || ui.fill(w, box, ACCENT)
 }
 
-fn syntax(path: *u8) -> bool {
-    has_suffix(path, ".jhp")
-}
-
-fn word(c: u8) -> bool {
-    let ch = ascii_lower(c)
-    ch >= 'a' && ch <= 'z' || c == '_' || ascii_digit(c)
-}
-
-struct Ink { quote: bool, escaped: bool, comment: bool, until: i64, color: i64 }
-
-fn ink(state: *Ink, data: *u8, i: i64, n: i64) -> i64 {
-    if state.comment { return FAINT }
-    let c = data[i]
-    if state.quote {
-        if !state.escaped && c == '"' { state.quote = false }
-        state.escaped = !state.escaped && c == '\\'
-        return MINT
+fn glyph(e: *Editor, box: ui.Rect, bytes: *u8, n: i64, role: syntax.Role) -> bool {
+    let color = match role {
+        syntax.Keyword => YELLOW
+        syntax.Value => BLUE
+        syntax.Literal => GREEN
+        syntax.Comment => QUIET
+        syntax.Punctuation => SECONDARY
+        _ => TEXT
     }
-    if c == '"' { state.quote = true; return MINT }
-    if c == '/' && i + 1 < n && data[i + 1] == '/' {
-        state.comment = true
-        return FAINT
-    }
-    if i < state.until { return state.color }
-    if !word(c) { return if c == '(' || c == ')' || c == '{' || c == '}' { MUTED } else { TEXT } }
-    var j = i + 1
-    while j < n && word(data[j]) { j += 1 }
-    state.until = j
-    state.color = if j < n && data[j] == '(' { BLUE } else if ascii_digit(c) { GOLD } else { TEXT }
-    let keywords: [29]*u8 = [
-        "fn", "let", "var", "if", "else", "while", "pub", "import", "return", "struct",
-        "for", "in", "as", "match", "module", "const", "type", "def", "theorem", "by",
-        "comptime", "break", "continue", "defer", "include", "requires", "ensures", "true", "false"
-    ]
-    for name in keywords {
-        if length(name) == j - i && equal_bytes(data + i, name, j - i) {
-            state.color = 0xc6a5ff
-            break
-        }
-    }
-    state.color
+    let font = if role == syntax.Declaration { e.fonts.bold } else if role == syntax.Comment { e.fonts.italic }
+               else { e.fonts.regular }
+    ui.cell_text(&e.window, font, box, bytes, n, color)
 }
 
-fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64, result: *lsp.Result) -> bool {
+fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
+        result: *lsp.Result, matches: *doc.Highlights) -> bool {
     let w = &e.window
     let d = &b.d
-    let active = row == d.row && b == e.buffers.active
+    let left = text_left(e, b)
+    let active = row == d.row && b == e.buffers.active && e.focused
     let error = result != null && result.ok && result.error[0] != 0 && result.row == row
-    if active && (!ui.fill(w, ui.rect(0, y, w.width, CH), ACTIVE) ||
-       !ui.fill(w, ui.rect(0, y, 3, CH), MINT)) { return false }
+    if active && !ui.fill(w, ui.rect(0, y, w.width, CH), PANEL) { return false }
     var num = zeroed(IntBuffer)
     let digits = format_int(&num, row + 1)
-    if !label(e, 58 - length(digits) * 9, y, digits, if error { ERROR } else if active { MINT } else { FAINT }) { return false }
+    let number = if error { RED } else if active { TEXT } else { QUIET }
+    if !cells(e, left - 18 - length(digits) * CELL, y, digits, number, if active { e.strong } else { e.small }) { return false }
     var col = 0
     var p = start
-    let colors = syntax(b.file.path)
-    var state = zeroed(Ink)
+    let colors = has_suffix(b.file.path, ".jhp")
+    var state = zeroed(syntax.Line)
+    var indent = colors
     let data = doc.at(d, start)
-    while p < end && LEFT + (col - b.left) * CW < w.width {
+    let limit = if end < d.size { doc.next(d, end) } else { end }
+    if b.left > 0 && p < end && !icons.draw(w, icons.Left, ui.rect(left - 17, y, 16, CH), QUIET) { return false }
+    while p < end && left + (col - b.left) * CW < w.width - 16 {
         let g = doc.glyph(d, p, col)
-        let color = if colors { ink(&state, data, p - start, end - start) } else { TEXT }
+        if left + (col - b.left + g.cells) * CW > w.width - 16 { break }
+        let role = if colors { syntax.at(&state, data, p - start, end - start) } else { syntax.Plain }
+        if indent && data[p - start] != ' ' && data[p - start] != 9 { indent = false }
         if col >= b.left {
-            let box = ui.rect(LEFT + (col - b.left) * CW, y, g.cells * CW, CH)
-            if p >= doc.first(d) && p < doc.last(d) && !ui.fill(w, box, SELECT) { return false }
-            if g.safe && g.bytes < 4096 && !ui.cell_text(w, e.font, box, doc.at(d, p), g.bytes, color) { return false }
+            let box = ui.rect(left + (col - b.left) * CW, y, g.cells * CW, CH)
+            let found = doc.highlighted(matches, d, p, limit)
+            if p >= doc.first(d) && p < doc.last(d) {
+                if !ui.fill(w, box, SELECTION) { return false }
+            } else if found {
+                if !ui.fill(w, box, MATCH) { return false }
+            } else if indent && col % 4 == 0 && !ui.fill(w, ui.rect(box.x + 1, y, 1, CH), CONTROL) { return false }
+            if g.safe && g.bytes < 4096 && !glyph(e, box, doc.at(d, p), g.bytes, role) { return false }
             if error && p + g.bytes > start + result.start && p < start + result.end &&
-               !ui.fill(w, ui.rect(box.x, y + CH - 2, box.width, 2), ERROR) { return false }
+               !ui.fill(w, ui.rect(box.x, y + CH - 2, box.width, 2), RED) { return false }
         }
         col += g.cells
         p += g.bytes
     }
-    if p == end && end >= doc.first(d) && end < doc.last(d) && col >= b.left &&
-       !ui.fill(w, ui.rect(LEFT + (col - b.left) * CW, y, CW, CH), SELECT) { return false }
-    if error && start + result.start == end && p == end && col >= b.left &&
-       !ui.fill(w, ui.rect(LEFT + (col - b.left) * CW, y + CH - 2, CW, 2), ERROR) { return false }
+    if p < end && !icons.draw(w, icons.Right, ui.rect(w.width - 16, y, 16, CH), QUIET) { return false }
+    if p == end && col >= b.left {
+        let x = left + (col - b.left) * CW
+        let selected = end >= doc.first(d) && end < doc.last(d)
+        if (selected || doc.highlighted(matches, d, end, limit)) &&
+           !ui.fill(w, ui.rect(x, y, CW, CH), if selected { SELECTION } else { MATCH }) { return false }
+        if error && start + result.start == end && !ui.fill(w, ui.rect(x, y + CH - 2, CW, 2), RED) { return false }
+    }
     if active && e.prompt == 0 {
-        let x = LEFT + (doc.column(d) - b.left) * CW
-        if x >= LEFT && x < w.width && !cursor(e, x, y) { return false }
+        let x = left + (doc.column(d) - b.left) * CW
+        if x >= left && x < w.width && !cursor(e, x, y, CW, e.fonts.regular) { return false }
     }
     true
-}
-
-// Show pasted line breaks and tabs explicitly in a single-line prompt.
-fn prompt_value(e: *Editor) -> *u8 {
-    if search_prompt(e.prompt) || e.prompt == LOCATIONS {
-        for i in 0..e.input.len {
-            if e.input.data[i] < 32 {
-                let quoted = mem.buffer(e.temp)
-                quote_bytes(quoted, e.input.data, e.input.len)
-                return mem.as_c_string(quoted)
-            }
-        }
-    }
-    mem.as_c_string(e.input)
-}
-
-fn search_hint(e: *Editor, room: i64) -> *u8 {
-    if e.prompt == FIND { return "Enter Next   Shift+Enter Previous   F3 Repeat   Ctrl+H Replace" }
-    if e.prompt == REPLACE { return "Enter Preview   Ctrl+Shift+H Replace all" }
-    if e.prompt == REPLACE_ALL { return "Enter Preview all   Esc Cancel" }
-    let empty = e.input.len == 0
-    if e.replacement.all {
-        let count = mem.as_c_string(e.replacement.info)
-        let action = if empty { "   Enter Delete all   Esc Cancel" } else { "   Enter Replace all   Esc Cancel" }
-        if length(count) + length(action) > room { return count }
-        return mem.join(e.temp, count, action)
-    }
-    let action = if empty { "Enter Delete" } else { "Enter Replace" }
-    let navigation = "   F3 Next   Shift+F3 Previous   Esc Cancel"
-    if length(action) + length(navigation) > room { return action }
-    mem.join(e.temp, action, navigation)
-}
-
-fn location_hint(e: *Editor, room: i64) -> *u8 {
-    let b = mem.buffer(e.temp)
-    let r = e.language.last
-    let count = lsp.location_count(&e.language, mem.as_c_string(e.input))
-    if count == 0 { mem.append_string(b, "No matches") }
-    else {
-        mem.append_int(b, e.menu + 1)
-        mem.push(b, '/')
-        mem.append_int(b, count)
-    }
-    if r != null && r.locations > r.offered {
-        mem.append_string(b, "   First ")
-        mem.append_int(b, r.offered)
-        mem.append_string(b, " of ")
-        mem.append_int(b, r.locations)
-    } else if r != null && r.symbol_limit { mem.append_string(b, "   Server limit") }
-    let help = if count == 0 { "   Ctrl+U Clear" }
-        else if e.input.len == 0 { "   Type to filter   PgUp PgDn   Enter Open   Esc Cancel" }
-        else { "   Ctrl+U Clear   PgUp PgDn   Enter Open   Esc Cancel" }
-    if b.len + length(help) <= room { mem.append_string(b, help) }
-    mem.as_c_string(b)
-}
-
-fn location_row(e: *Editor, row: i64, y: i64, name: *u8, color: i64) -> bool {
-    let index = e.menu + row
-    let number = mem.int_string(e.temp, index + 1)
-    if !label(e, 54 - length(number) * 9, y, number, if row == 0 { MINT } else { FAINT }) { return false }
-    let width = e.window.width
-    if !symbol_picker(e) { return label(e, 74, y, tabs.shorten(e.temp, name, (width - 92) / 9, true), color) }
-    let item = lsp.choice(&e.language, mem.as_c_string(e.input), index)
-    let hint = tabs.shorten(e.temp, item.detail, (width / 2 - 18) / 9, true)
-    let right = width - 18 - tui.width(hint, length(hint)) * 9
-    let title = tabs.shorten(e.temp, name, (right - 92) / 9, false)
-    label(e, 74, y, title, color) && label(e, right, y, hint, MUTED)
-}
-
-fn menu(e: *Editor, y: i64) -> bool {
-    let w = &e.window
-    if e.prompt_error != null { return clipped(e, 19, y, w.width - 38, e.prompt_error, GOLD) }
-    let title = if e.prompt == COMMAND { "M-x" }
-        else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
-        else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
-        else if e.prompt == LOCATIONS { if symbol_picker(e) { "Symbols" } else { "References" } }
-        else if e.prompt == REPLACE { "Replace" } else if e.prompt == REPLACE_ALL { "Replace all" }
-        else if e.prompt == WITH { if e.replacement.all { "All with" } else { "With" } }
-        else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
-    let text = prompt_value(e)
-    let cols = tui.width(text, length(text))
-    let left = if e.prompt == REPLACE_ALL || e.prompt == LOCATIONS { 136 } else { 104 }
-    let offset = if left + 26 + cols * 9 > w.width { w.width - 26 - cols * 9 } else { left }
-    if !label(e, 19, y, title, MINT) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
-       !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * 9, y) || !ui.unclip(w) { return false }
-    if e.pending.len == 0 && (search_prompt(e.prompt) || e.prompt == LOCATIONS) {
-        let room = (w.width - offset - 54) / 9 - cols
-        let hint = if e.prompt == LOCATIONS { location_hint(e, room) } else { search_hint(e, room) }
-        let x = w.width - 18 - length(hint) * 9
-        if x >= offset + cols * 9 + 36 && !label(e, x, y, hint, MUTED) { return false }
-    }
-    if lists_choices(e.prompt) {
-        var i = 0
-        while i < menu_rows(e) {
-            let name = suggestion(e, e.menu + i)
-            if name == null { break }
-            let top = y - 10 - (i + 1) * 30
-            let color = if i == 0 { TEXT } else { MUTED }
-            if !ui.fill(w, ui.rect(0, top, w.width, 30), if i == 0 { SELECT } else { BAR }) { return false }
-            if e.prompt == LOCATIONS {
-                if !location_row(e, i, top + 2, name, color) { return false }
-            } else if e.prompt == COMPLETE || e.prompt == DEFINITIONS {
-                let item = lsp.choice(&e.language, text, e.menu + i)
-                let split = if w.width > 700 { 330 } else { w.width - 10 }
-                if e.prompt == DEFINITIONS {
-                    let title = tabs.shorten(e.temp, name, (split - 120) / 9, false)
-                    let hint = tabs.shorten(e.temp, item.detail, (w.width - split - 10) / 9, true)
-                    if !label(e, 104, top + 2, title, color) || !label(e, split, top + 2, hint, MUTED) { return false }
-                } else {
-                    if !clipped(e, 104, top + 2, split - 120, name, color) { return false }
-                    if split == 330 && !clipped(e, split, top + 2, w.width - split - 10, item.detail, MUTED) { return false }
-                }
-            } else if !label(e, 104, top + 2, name, color) { return false }
-            i += 1
-        }
-    }
-    true
-}
-
-fn image_footer(e: *Editor, p: *picture.Picture, y: i64) -> bool {
-    let w = &e.window
-    if !ui.rounded(w, ui.rect(16, y + 1, 66, 23), 5, 0x203e3e) ||
-       !label(e, 27, y, "IMAGE", MINT) { return false }
-    let b = mem.buffer(e.temp)
-    mem.append_int(b, p.width)
-    mem.append_string(b, " × ")
-    mem.append_int(b, p.height)
-    if w.width >= 420 { mem.append_string(b, " px") }
-    mem.append_string(b, if p.zoom == 0 { "   Fit " } else { "   " })
-    let scale = picture.percent(p, image_area(e))
-    if scale == 0 { mem.append_string(b, "<1") } else { mem.append_int(b, scale) }
-    mem.push(b, '%')
-    if p.paused && w.width < 600 { mem.append_string(b, "   Paused") }
-    if !label(e, 98, y, mem.as_c_string(b), TEXT) { return false }
-    if w.width >= 940 {
-        let hint = if p.paused { "Scroll to zoom   Space to play" }
-                   else if p.animated && p.player.sequence != null { "Scroll to zoom   Space to pause" }
-                   else { "Scroll to zoom   Drag to pan" }
-        if !label(e, 366, y, hint, MUTED) { return false }
-    }
-    var names: [5]*u8 = ["−", "Fit", "100%", "+", if p.paused { "Play" } else { "Pause" }]
-    var i = picture.SMALLER
-    while i <= picture.PLAY {
-        let r = picture.control(p, w.width, w.height, i)
-        if r.width != 0 {
-            let selected = (i == picture.FIT && p.zoom == 0) || (i == picture.ACTUAL && p.zoom == 100) ||
-                           (i == picture.PLAY && p.paused)
-            let name = names[i]
-            let cells = tui.width(name, length(name))
-            if !ui.rounded(w, r, 5, if selected { 0x203e3e } else { RULE }) ||
-               !label(e, r.x + (r.width - cells*9)/2, r.y, name, if selected { MINT } else { TEXT }) { return false }
-        }
-        i += 1
-    }
-    true
-}
-
-fn fix_preview(e: *Editor, y: i64) -> bool {
-    let w = &e.window
-    let fix = lsp.preview(&e.language, &e.buffers)
-    if fix == null { return label(e, 18, y, "Quick fix expired. Esc  Close", GOLD) }
-    if !fix_fits(e, fix) { return label(e, 18, y, "Enlarge window to review. Esc  Cancel", GOLD) }
-    let line = mem.join(e.temp, "Line ", mem.int_string(e.temp, fix.row + 1))
-    let insert = fix.end == 0
-    let description = if !insert { fix.before }
-        else if has_suffix(fix.text, "\r\n") { "Insert a new line (CRLF)" } else { "Insert a new line (LF)" }
-    ui.fill(w, ui.rect(0, y - 99, w.width, 30), BAR) &&
-        ui.fill(w, ui.rect(0, y - 69, w.width, 30), if insert { ACTIVE } else { 0x342530 }) &&
-        ui.fill(w, ui.rect(0, y - 39, w.width, 30), 0x193532) &&
-        label(e, 18, y - 97, "Why", GOLD) &&
-        clipped(e, 108, y - 97, w.width - 126, e.language.last.error, TEXT) &&
-        label(e, 18, y - 67, if insert { "Action" } else { "Before" }, if insert { BLUE } else { ERROR }) &&
-        label(e, 108, y - 67, description, TEXT) &&
-        label(e, 18, y - 37, if insert { "Add" } else { "After" }, MINT) &&
-        label(e, 108, y - 37, fix.after, TEXT) &&
-        label(e, 18, y, "Quick fix", MINT) && label(e, 108, y, line, TEXT) &&
-        label(e, w.width - 225, y, "Enter Apply  Esc Cancel", TEXT)
-}
-
-fn signature_hint(e: *Editor, y: i64, hint: *lsp.Choice) -> bool {
-    let w = &e.window
-    var x = 16
-    var right = w.width - 16
-    if e.language.last.offered > 1 && w.width >= 400 {
-        let b = mem.buffer(e.temp)
-        mem.append_int(b, e.language.signature_index + 1)
-        mem.append_string(b, " of ")
-        mem.append_int(b, e.language.last.offered)
-        right -= b.len * 9
-        if !label(e, right, y, mem.as_c_string(b), BLUE) { return false }
-        right -= 18
-    }
-    if hint.detail[0] != 0 {
-        let param = tabs.shorten(e.temp, hint.detail, (right - x) / 18, false)
-        let width = tui.width(param, length(param)) * 9 + 20
-        if !ui.rounded(w, ui.rect(x, y + 1, width, 23), 5, 0x193532) ||
-           !label(e, x + 10, y, param, MINT) { return false }
-        x += width + 16
-    }
-    label(e, x, y, tabs.shorten(e.temp, hint.label, (right - x) / 9, false), TEXT)
-}
-
-fn shortcut_hint(b: *mem.Buffer, cells: i64, hint: *u8) {
-    if b.len + length(hint) <= cells { mem.append_string(b, hint) }
-}
-
-fn footer(e: *Editor) -> bool {
-    let w = &e.window
-    let y = w.height - 32
-    if !ui.fill(w, ui.rect(0, y - 8, w.width, 40), BAR) ||
-       !ui.fill(w, ui.rect(0, y - 9, w.width, 1), RULE) { return false }
-    if e.prompt == GIT { return git_footer(e, y) }
-    if e.prompt == FIX { return fix_preview(e, y) }
-    if e.prompt == BUFFERS { return draw_picker(e) }
-    if e.prompt != 0 { return menu(e, y) }
-    if e.notice != null && !equal(e.notice, "Extensions ready") {
-        return clipped(e, 18, y, w.width - 36, e.notice, if e.confirm != 0 { GOLD } else { TEXT })
-    }
-    let hint = lsp.signature(&e.language, &e.buffers)
-    if hint != null { return signature_hint(e, y, hint) }
-    let active = e.buffers.active
-    if active.image != null { return image_footer(e, active.image, y) }
-    let b = mem.buffer(e.temp)
-    let t = active.terminal
-    if t != null {
-        if t.ended {
-            mem.append_string(b, "Exit ")
-            mem.append_int(b, t.status)
-            mem.append_string(b, "    Enter  Restart")
-            if w.width >= 540 { mem.append_string(b, "    Ctrl Shift W  Close") }
-            return label(e, 18, y, mem.as_c_string(b), GOLD)
-        }
-        mem.append_int(b, t.grid.cols)
-        mem.append_string(b, " × ")
-        mem.append_int(b, t.grid.rows)
-        let right = w.width - 18 - b.len * 9
-        let hint = if w.width >= 740 { "Ctrl `  Editor    Ctrl Shift C/V  Copy/Paste    Ctrl Shift `  Panel" }
-                   else { "Ctrl `  Editor" }
-        return label(e, 18, y, "TERM", MINT) && clipped(e, 82, y, right - 90, hint, MUTED) &&
-               label(e, right, y, mem.as_c_string(b), MUTED)
-    }
-    mem.append_string(b, "Ln ")
-    mem.append_int(b, active.d.row + 1)
-    mem.append_string(b, "  Col ")
-    mem.append_int(b, doc.column(&active.d) + 1)
-    mem.append_string(b, "   UTF-8")
-    let right = w.width - 18 - b.len * 9
-    if !label(e, right, y, mem.as_c_string(b), MUTED) { return false }
-    if right < 130 { return true }
-    let state = if e.safe { "SAFE" } else if e.host.busy { "BUSY" } else { "EDIT" }
-    if !ui.rounded(w, ui.rect(16, y + 1, 58, 23), 5, 0x203e3e) || !label(e, 27, y, state, MINT) { return false }
-    if e.language.enabled && lsp.supported(active) {
-        let r = lsp.report(&e.language, &e.buffers)
-        var hint = "LSP checking…"
-        var color = MUTED
-        if e.language.issue != null { hint = e.language.issue; color = GOLD }
-        else if r != null && !r.ok {
-            hint = if r.location_error != null { r.location_error }
-                else { "LSP unavailable. Check JIHOOP and retry with F1." }
-            color = GOLD
-        } else if r != null && r.error[0] != 0 {
-            b.len = 0
-            mem.append_string(b, "Line ")
-            mem.append_int(b, r.row + 1)
-            mem.append_string(b, "  ")
-            mem.append_string(b, r.error)
-            hint = mem.as_c_string(b)
-            color = ERROR
-            if right >= 430 && has_suffix(active.file.path, ".jhp") {
-                return label(e, 94, y, "Ctrl+.  Fix", MINT) && clipped(e, 211, y, right - 219, hint, color)
-            }
-        } else if r != null && !e.language.busy {
-            b.len = 0
-            let cells = (right - 102) / 9
-            mem.append_string(b, "LSP")
-            shortcut_hint(b, cells, "  F1 Info")
-            shortcut_hint(b, cells, "  F12 Def")
-            if r.can_type_definition { shortcut_hint(b, cells, "  Ctrl+F12 Type") }
-            if r.can_references { shortcut_hint(b, cells, "  Shift+F12 Refs") }
-            if r.can_symbols { shortcut_hint(b, cells, "  Ctrl+Shift+O Symbols") }
-            shortcut_hint(b, cells, "  Ctrl+Space Complete")
-            hint = mem.as_c_string(b)
-        }
-        return clipped(e, 94, y, right - 102, hint, color)
-    }
-    if right < 480 { return true }
-    if e.watching {
-        b.len = 0
-        mem.append_string(b, "LSP ")
-        mem.append_int(b, e.frames)
-        mem.append_string(b, " msgs")
-        if e.diagnostics >= 0 {
-            mem.append_string(b, "   Diagnostics ")
-            mem.append_int(b, e.diagnostics)
-        }
-        if e.status < 0 || e.invalid > 0 { mem.append_string(b, "   Invalid input") }
-        else if e.status == 1 { mem.append_string(b, "   EOF") }
-        return label(e, 94, y, mem.as_c_string(b), if e.status < 0 || e.invalid > 0 { GOLD } else { MUTED })
-    }
-    clipped(e, 94, y, right - 102, "Ctrl O  Open    Alt B  Buffers    Ctrl `  Terminal", MUTED)
-}
-
-fn panel_bar(e: *Editor, shell: *ws.Buffer) -> bool {
-    let w = &e.window
-    let y = divider(e)
-    let color = if e.buffers.active == shell { MINT } else { MUTED }
-    let name = tabs.shorten(e.temp, ws.name(shell), (w.width / 2 - 82) / 9, false)
-    if !ui.fill(w, ui.rect(0, y, w.width, DIVIDER), BAR) ||
-       !ui.fill(w, ui.rect(0, y, w.width, 1), RULE) ||
-       !label(e, 18, y + 3, ">_", color) ||
-       !label(e, 50, y + 3, name, TEXT) ||
-       !ui.rounded(w, ui.rect(w.width / 2 - 22, y + 14, 44, 3), 1, FAINT) ||
-       !label(e, w.width - 56, y + 3, "Hide", MUTED) { return false }
-    if shell.terminal.ended {
-        let exit = mem.join(e.temp, "Exit ", mem.int_string(e.temp, shell.terminal.status))
-        return label(e, w.width - 154, y + 3, exit, GOLD)
-    }
-    w.width < 600 || label(e, w.width - 224, y + 3, "Ctrl `  Focus", MUTED)
 }
 
 fn document(e: *Editor, b: *ws.Buffer) -> bool {
@@ -549,23 +173,22 @@ fn document(e: *Editor, b: *ws.Buffer) -> bool {
         let area = image_area(e)
         if !picture.draw(w, b.image, area, os_millis()) { return false }
         if b.image.failed {
-            return clipped(e, area.x, area.y, area.width, "Cannot display image frame", GOLD)
+            return clipped(e, area.x, area.y, area.width, "Cannot display image frame", YELLOW)
         }
         return true
     }
     reveal(e, b)
     let result = if b == e.buffers.active { lsp.report(&e.language, &e.buffers) } else { null }
+    let query = if !search_prompt(e.prompt) || e.prompt_error != null { null }
+        else if e.prompt == WITH { e.replacement.query } else { e.input }
+    var matches = doc.highlights(e.temp, &b.d, query, b.top)
     var pos = b.top
-    var i = 0
-    while i < rows(e) {
+    for i in 0..rows(e) {
         let end = doc.finish(&b.d, pos)
-        if !line(e, b, TOP + i * CH, b.line + i, pos, end, result) { return false }
+        if !line(e, b, TOP + i * CH, b.line + i, pos, end, result, &matches) { return false }
         if end == b.d.size { break }
         pos = doc.next(&b.d, end)
-        i += 1
     }
-    if b.d.size == 0 && e.pending.len == 0 && e.prompt == 0 && w.width > 520 &&
-       !label(e, LEFT + 12, TOP, "Start typing or open a file with Ctrl O", FAINT) { return false }
     true
 }
 
@@ -574,7 +197,7 @@ pub fn draw(e: *Editor) -> bool {
     let w = &e.window
     let b = visible(e, false)
     let shell = visible(e, true)
-    if !ui.clear(w, BG) || !header(e) { return false }
+    if !ui.clear(w, CANVAS) || !header(e) { return false }
     if e.prompt == GIT || e.prompt == MESSAGE { return git_view(e) && footer(e) && ui.present(w) }
     if b != null && !document(e, b) { return false }
     if shell != null {

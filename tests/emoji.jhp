@@ -5,7 +5,7 @@ import std.task { Context, getenv }
 import std.testing { expect }
 
 fn yellow(img: str) -> bool {
-    for y in 58..81 {
+    for y in 48..71 {
         for x in 14..34 {
             let i = (y * 980 + x) * 4
             if img[i + 2] > 180 && img[i + 1] > 120 && img[i] < 100 { return true }
@@ -24,7 +24,7 @@ pub fn test_terminal(ctx: *Context) {
     line(w, "printf '\\033[2J\\033[H😀👩‍💻❤️🇰🇷👍🏽\\n'")
     way.wait_pixels(w, yellow)
     screenshot(d, "emoji")
-    way.drag(w, 16, 68, 105, 68, 1)
+    way.drag(w, 16, 58, 105, 58, 1)
     way.key(w, "Ctrl+Shift+c")
     way.sync(w)
     expect(way.clipboard_get(d) == "😀👩‍💻❤️🇰🇷👍🏽")

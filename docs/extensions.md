@@ -2,7 +2,7 @@
 
 ## Set up the commands
 
-Jem 0.6.0 keeps the typed callbacks introduced in 0.4.0. If you are
+Jem 0.7.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
 `command(jem, name, callback)`. Use Jihoop 0.21.0 or later to run them.
@@ -63,8 +63,9 @@ bindings to the same key take precedence. See the [defaults](../extensions/defau
 
 Jem starts a fresh `jihoop run --offline -` child with the defaults,
 user settings and any selected code. A successful load replaces the prior
-state. A failed load leaves the old keymap available. The J turns gold
-during a job, mint when ready and gray without a worker.
+state. A failed load leaves the old keymap available. The status dot at
+the bottom left is gold during a job, green when ready and gray without
+a worker. Safe mode hides it.
 
 Jem runs one command at a time. It accepts up to 128 registrations including
 bindings. Names contain 1 to 80 printable non-space ASCII bytes. The init

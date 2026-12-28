@@ -1,18 +1,47 @@
 import "../../jway/automation.jhp" as way
 import "../../jterm/testing/terminal.jhp" { line, wait_file, wait_nonempty }
 import "../testing/window.jhp" { shell, ready, toggle, compose_hangul, reaped, exists, finish, toolchain, screenshot }
-import std.build { Context, getenv, set_env, read, write, mkdir }
+import std.build { Context, capture, getenv, set_env, read, write, mkdir }
 import std.time { millis, sleep_ms }
 import std.testing { expect, expect_equal }
-import std.text { contains, replace }
+import std.text { replace, trim }
+import gui.design as design
+import gui.widgets as widgets
+import "../testing/pixels.jhp" as px
 
 fn example(ctx: *Context, name: str) -> str { format(ctx.mem, f"{ctx.root}/examples/{name}") }
 
 fn image(ctx: *Context, name: str) -> str { read(ctx, format(ctx.mem, f"{ctx.root}/tests/data/{name}")) }
 
-fn pixel(w: *way.Window, x: i64, y: i64, color: str) -> str {
-    let i = (way.info(w).width * y + x) * 4
-    way.wait_pixels(w, fn img => img[i..i + 4] == color)
+fn pixel(w: *way.Window, x: i64, y: i64, color: i64) -> str {
+    let width = way.info(w).width
+    way.wait_pixels(w, fn img => px.at(img, width, x, y) == color)
+}
+
+// Switch between two full-size samples and keep the 100% zoom scoped to its own tab.
+pub fn test_image_tabs(ctx: *Context) {
+    let gui = trim(capture(ctx, [ctx.compiler, "path", "gui"]))
+    let d = shell(ctx, 980, 720)
+    let dir = format(ctx.mem, f"{gui}/examples")
+    let dark = format(ctx.mem, f"{dir}/hello.png")
+    let source = format(ctx.mem, f"{dir}/hello.jhp")
+    let light = format(ctx.mem, f"{dir}/light.png")
+    let app = way.launch(d, [getenv(ctx, "JEM"), dark, source, light])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.resize(w, 980, 720)
+    pixel(w, 850, 704, design.CONTROL)
+    way.key(w, "1")
+    pixel(w, 890, 704, design.CONTROL)
+    screenshot(d, "images")
+    way.key(w, "Ctrl+Shift+Tab")
+    pixel(w, 850, 704, design.CONTROL)
+    way.resize(w, 360, 180)
+    pixel(w, 230, 163, design.CONTROL)
+    way.key(w, "Ctrl+Tab")
+    pixel(w, 270, 163, design.CONTROL)
+    way.request_close(w)
+    finish(w)
 }
 
 // Open multiple paths, switch by tab and search, protect hidden edits and save independently.
@@ -37,7 +66,7 @@ pub fn test_files(ctx: *Context) {
     expect(read(ctx, "right/note.txt") == "right")
 
     // Click the third tab and try quitting while a different file is dirty.
-    way.motion(w, 490, 23)
+    way.motion(w, 330, 18)
     way.click(w)
     way.type_text(w, "third")
     way.key(w, "Ctrl+s")
@@ -54,7 +83,7 @@ pub fn test_files(ctx: *Context) {
     way.key(w, "Ctrl+s")
     wait_file("left/note.txt", "left 한")
     // + opens a new scratch buffer. The active tab stays visible when narrow.
-    way.motion(w, 619, 23)
+    way.motion(w, 460, 18)
     way.click(w)
     way.resize(w, 360, 180)
     way.type_text(w, "new")
@@ -77,22 +106,20 @@ pub fn test_images(ctx: *Context) {
     let app = way.launch(d, [getenv(ctx, "JEM"), "picture", "notes.png"])
     let w = way.window(d, "Jem", app)
     ready(w)
-    let red: str = "\x00\x00\xff\xff"
-    let white: str = "\xff\xff\xff\xff"
-    let bg: str = "\x1e\x14\x10\xff"
+    let red = 0xff0000
+    let white = 0xffffff
     pixel(w, 230, 70, red)
     // The transparent bottom-left corner reveals alternating tiles.
-    let tile = pixel(w, 230, 580, "\x46\x34\x2b\xff")
-    let next = (580 * 980 + 244) * 4
-    expect(tile[next..next + 4] == "\x37\x27\x20\xff")
+    let tile = pixel(w, 230, 580, design.CONTROL)
+    expect(px.at(tile, 980, 244, 580) == design.PANEL)
     way.motion(w, 490, 332)
     way.scroll(w, -10, 0)
     pixel(w, 180, 70, red)
     way.drag(w, 490, 330, 490, 290, 4)
     way.key(w, "1")
-    pixel(w, 230, 70, bg)
-    pixel(w, 489, 331, red)
-    way.motion(w, 830, 640)
+    pixel(w, 230, 70, design.CANVAS)
+    pixel(w, 489, 332, red)
+    way.motion(w, 868, 645)
     way.click(w)
     pixel(w, 230, 70, red)
     way.resize(w, 360, 180)
@@ -108,7 +135,7 @@ pub fn test_images(ctx: *Context) {
     pixel(w, 230, 70, red)
     pixel(w, 230, 70, white)
     way.key(w, "Space")
-    let stopped = pixel(w, 895, 640, "\x3e\x3e\x20\xff")
+    let stopped = pixel(w, 915, 645, design.CONTROL)
     // Force a repaint while paused past both frame deadlines.
     let i = (70 * 980 + 230) * 4
     sleep_ms(90)
@@ -150,7 +177,7 @@ pub fn test_inline(ctx: *Context) {
     way.wait_pixels(w, fn img => img[top..top + 4] == red && img[bottom..bottom + 4] != green)
     line(w, "printf '\\033[2J\\033[H\\033]1337;File=inline=1;width=8:'; base64 -w0 motion.gif; printf '\\007'; exit")
     // The gold exit status confirms the PTY has already been reaped.
-    way.wait_pixels(w, fn img => contains(img[620 * 980 * 4..], "\x85\xce\xff\xff"))
+    way.wait_pixels(w, fn img => px.exited(img, 980, 660))
     way.wait_pixels(w, fn img => img[bottom..bottom + 4] == red)
     way.wait_pixels(w, fn img => img[bottom..bottom + 4] == "\xff\xff\xff\xff")
     way.key(w, "Ctrl+q")
@@ -172,7 +199,7 @@ pub fn test_lesson(ctx: *Context) {
     let extended = replace(ctx.mem, command, "4 =>", "5 =>")
     line(w, format(ctx.mem, f"{extended} >>squares; exit"))
     wait_file("squares", "[1, 4, 9, 16]\n[1, 4, 9, 16, 25]\n")
-    way.wait_pixels(w, fn img => contains(img[620 * 980 * 4..], "\x85\xce\xff\xff"))
+    way.wait_pixels(w, fn img => px.exited(img, 980, 660))
     way.key(w, "Ctrl+q")
     finish(w)
 }
@@ -194,10 +221,10 @@ pub fn test_terminal(ctx: *Context) {
 
     // Cover the VT screen, colors and pointer offsets inside the editor.
     line(w, "printf '\\033[2J\\033[H\\033[48;2;35;102;164mhello 한글\\033[0m\\n'")
-    let cell = (58 * 980 + 14) * 4
+    let cell = (48 * 980 + 14) * 4
     way.wait_pixels(w, fn img => img[cell..cell + 4] == "\xa4\x66\x23\xff")
     screenshot(d, "terminal")
-    way.drag(w, 16, 68, 105, 68, 1)
+    way.drag(w, 16, 58, 105, 58, 1)
     way.key(w, "Ctrl+Shift+c")
     way.sync(w)
     expect(way.clipboard_get(d) == "hello 한글")
@@ -234,14 +261,34 @@ pub fn test_terminal(ctx: *Context) {
     wait_file("resumed", "resumed\n")
     way.key(w, "Ctrl+d")
     // A gray status dot marks a reaped shell. Keep its scrollback readable.
-    let dot = (23 * 780 + 260) * 4
-    way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+    pixel(w, 155, 18, design.QUIET)
     toggle(w)
     way.type_text(w, "0")
     way.key(w, "Ctrl+s")
     way.key(w, "Ctrl+q")
     finish(w)
     expect(read(ctx, "editor.jhp") == "let x = 10")
+}
+
+// Hide the terminal scrollbar when the pointer leaves its pane for the editor or footer.
+pub fn test_scrollbar(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Ctrl+Shift+\x60")
+    line(w, "seq 1 120; echo ready >ready")
+    wait_nonempty("ready")
+    // Nine rows in this panel put the thumb just above the status line.
+    for y in [100, 646] {
+        way.motion(w, 974, 604)
+        pixel(w, 974, 604, design.SECONDARY)
+        way.motion(w, 800, y)
+        pixel(w, 974, 604, design.CANVAS)
+    }
+    line(w, "exit")
+    way.wait_pixels(w, fn img => px.exited(img, 980, 660))
+    way.key(w, "Ctrl+q")
+    finish(w)
 }
 
 // Commit Hangul once across the editor, a shell and the buffer picker.
@@ -285,12 +332,10 @@ pub fn test_example(ctx: *Context) {
     way.key(w, "Ctrl+a")
     way.key(w, "Ctrl+Return")
     way.key(w, "Ctrl+Tab")
-    let tab = (44 * 980 + 350) * 4
-    way.wait_pixels(w, fn img => img[tab..tab + 4] == "\xc0\xe1\x73\xff")
+    pixel(w, 190, 1, design.ACCENT)
     ready(w)
     way.key(w, "Alt+r")
-    let dot = (23 * 980 + 441) * 4
-    way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+    way.wait_pixels(w, fn img => px.exited(img, 980, 660))
     way.drag(w, 16, 417, 215, 417, 1)
     way.key(w, "Ctrl+Shift+c")
     way.sync(w)
@@ -315,7 +360,7 @@ pub fn test_panel(ctx: *Context) {
     ready(w)
     way.key(w, "Ctrl+Shift+\x60")
     line(w, "stty size >initial")
-    wait_file("initial", "8 95\n")
+    wait_file("initial", "9 95\n")
     line(w, "printf '\\033[2J\\033[H'")
     line(w, "jihoop run hello.jhp | tee output")
     wait_file("output", "안녕하세요, Jem!\n")
@@ -323,9 +368,8 @@ pub fn test_panel(ctx: *Context) {
     toggle(w)
     way.key(w, "Down")
     way.key(w, "Down")
-    let caret = (120 * 980 + 80) * 4
-    let preview = way.wait_pixels(w, fn img => img[caret..caret + 4] == "\xc0\xe1\x73\xff")
-    expect(contains(preview[407 * 980 * 4..], "\xc7\xe3\x8c\xff"))
+    let preview = way.wait_pixels(w, fn img => px.caret(img, 980, 2, 0))
+    expect(px.has(preview, 980, 14, 403, 970, 618, design.QUIET))
     screenshot(d, "panel")
     way.key(w, "Ctrl+End")
     way.type_text(w, "// saved")
@@ -335,7 +379,7 @@ pub fn test_panel(ctx: *Context) {
     way.motion(w, 156, 426)
     way.click(w)
     line(w, "stty size >dragged")
-    wait_file("dragged", "11 95\n")
+    wait_file("dragged", "12 95\n")
 
     // A narrow window temporarily shows just the focused buffer.
     way.resize(w, 360, 180)
@@ -343,7 +387,7 @@ pub fn test_panel(ctx: *Context) {
     wait_file("tiny", "3 33\n")
     way.resize(w, 980, 660)
     line(w, "stty size >restored")
-    wait_file("restored", "11 95\n")
+    wait_file("restored", "12 95\n")
     way.key(w, "Alt+t")
     way.key(w, "Alt+n")
     way.key(w, "Ctrl+End")
@@ -352,7 +396,7 @@ pub fn test_panel(ctx: *Context) {
     wait_file("init.jhp", format(ctx.mem, f"{init}// second"))
     toggle(w)
     line(w, "stty size >full")
-    wait_file("full", "23 95\n")
+    wait_file("full", "24 95\n")
     way.key(w, "Ctrl+Shift+w")
     way.key(w, "Ctrl+Shift+w")
     // Exercise the distributed example against the other saved buffer.
@@ -363,9 +407,8 @@ pub fn test_panel(ctx: *Context) {
     way.key(w, "Alt+s")
     wait_file("hello.jhp", format(ctx.mem, f"{hello}// saved again"))
     way.key(w, "Alt+r")
-    let dot = (23 * 980 + 441) * 4
-    let output = way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
-    expect(contains(output[330 * 980 * 4..610 * 980 * 4], "\xee\xe5\xdc\xff"))
+    let output = way.wait_pixels(w, fn img => px.exited(img, 980, 660))
+    expect(px.has(output, 980, 14, 335, 970, 610, design.TEXT))
     way.key(w, "Ctrl+q")
     finish(w)
 }
@@ -484,18 +527,16 @@ exit 29
     ready(w)
     way.key(w, "Alt+d")
     wait_nonempty("started")
-    let badge = (20 * 980 + 23) * 4
-    way.wait_pixels(w, fn img => img[badge..badge + 4] == "\x85\xce\xff\xff")
+    way.wait_pixels(w, fn img => px.worker(img, 980, 660) == design.YELLOW)
     way.key(w, "Ctrl+Tab")
     way.sync(w)
     write(ctx, "release", "ok")
     ready(w)
     way.key(w, "Ctrl+Shift+Tab")
     way.key(w, "Alt+r")
-    let expected = format(ctx.mem, f"8 95\n{path}\nAbc 한글\n\n$HOME;*?\n")
+    let expected = format(ctx.mem, f"9 95\n{path}\nAbc 한글\n\n$HOME;*?\n")
     wait_file("ran", expected)
-    let dot = (23 * 980 + 441) * 4
-    way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+    way.wait_pixels(w, fn img => px.exited(img, 980, 660))
 
     // Overwrite the extension reply before restarting the original program.
     toggle(w)
@@ -509,7 +550,7 @@ exit 29
     toggle(w)
     way.key(w, "Return")
     wait_file("ran", format(ctx.mem, f"{expected}{expected}"))
-    way.wait_pixels(w, fn img => img[dot..dot + 4] == "\x9e\x82\x71\xff")
+    way.wait_pixels(w, fn img => px.exited(img, 980, 660))
     way.key(w, "Ctrl+q")
     finish(w)
     expect(!exists(ctx, "unexpected") && read(ctx, "other") == "Abc 한글")
@@ -543,7 +584,8 @@ pub fn test_picker(ctx: *Context) {
     let w = way.window(d, "Jem", app)
     let before = way.info(w).frame
     way.key(w, "Alt+b")
-    way.wait_pixels_after(w, before, 5000, fn img => contains(img[180 * 980 * 4..530 * 980 * 4], "\x78\x4f\x34\xff"))
+    let selection = widgets.dark().selected
+    way.wait_pixels_after(w, before, 5000, fn img => px.has(img, 980, 220, 200, 360, 350, selection))
     screenshot(d, "picker")
     way.text(w, "", "하", 3, 3)
     way.key(w, "Escape")

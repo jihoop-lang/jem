@@ -1,0 +1,166 @@
+// Prompts occupy the status line. Lists grow up from it, with the row
+// Enter would choose nearest the input. Clicks use the same menu_top.
+fn prompt_value(e: *Editor) -> *u8 {
+    if search_prompt(e.prompt) || e.prompt == LOCATIONS {
+        for i in 0..e.input.len {
+            if e.input.data[i] < 32 {
+                let quoted = mem.buffer(e.temp)
+                quote_bytes(quoted, e.input.data, e.input.len)
+                return mem.as_c_string(quoted)
+            }
+        }
+    }
+    mem.as_c_string(e.input)
+}
+
+fn prompt_title(e: *Editor) -> *u8 {
+    if e.prompt == COMMAND { "Command" }
+    else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
+    else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
+    else if e.prompt == LOCATIONS { if symbol_picker(e) { "Symbols" } else { "References" } }
+    else if e.prompt == REPLACE { "Replace" } else if e.prompt == REPLACE_ALL { "Replace all" }
+    else if e.prompt == WITH { if e.replacement.all { "All with" } else { "With" } }
+    else if e.prompt == OPEN { "Open" } else if e.prompt == SAVE { "Save as" } else { "Find" }
+}
+
+fn location_hint(e: *Editor, room: i64) -> *u8 {
+    let b = mem.buffer(e.temp)
+    let r = e.language.last
+    let count = lsp.location_count(&e.language, mem.as_c_string(e.input))
+    if count == 0 { mem.append_string(b, "No matches") }
+    else {
+        mem.append_int(b, e.menu + 1)
+        mem.push(b, '/')
+        mem.append_int(b, count)
+    }
+    if r != null && r.locations > r.offered {
+        mem.append_string(b, "   First ")
+        mem.append_int(b, r.offered)
+        mem.append_string(b, " of ")
+        mem.append_int(b, r.locations)
+    } else if r != null && r.symbol_limit { mem.append_string(b, "   Server limit") }
+    let help = if count == 0 { "   Ctrl+U  Clear" }
+        else if e.input.len == 0 { "    Type to filter    Enter  Open" }
+        else { "    Ctrl+U  Clear    Enter  Open" }
+    if b.len + length(help) <= room { mem.append_string(b, help) }
+    mem.as_c_string(b)
+}
+
+fn prompt_hint(e: *Editor, room: i64) -> *u8 {
+    if e.prompt == LOCATIONS { return location_hint(e, room) }
+    if e.prompt == COMMAND { return if suggestion(e, e.menu) == null { "No matches" } else { "Tab  Complete    Enter  Run" } }
+    if e.prompt == FIND { return if room >= 49 { "Enter  Next    Shift+Enter  Previous    F3  Repeat" } else { "Enter  Next" } }
+    if e.prompt == REPLACE { return "Enter  Preview    Ctrl+Shift+H  All" }
+    if e.prompt == REPLACE_ALL { return "Enter  Preview all" }
+    if e.prompt != WITH { return "" }
+    let empty = e.input.len == 0
+    if e.replacement.all {
+        let count = mem.as_c_string(e.replacement.info)
+        let action = if empty { "    Enter  Delete all" } else { "    Enter  Replace all" }
+        if length(count) + length(action) > room { return count }
+        return mem.join(e.temp, count, action)
+    }
+    let action = if empty { "Enter  Delete" } else { "Enter  Replace" }
+    let navigation = "    F3  Next    Shift+F3  Previous"
+    if length(action) + length(navigation) > room { return action }
+    mem.join(e.temp, action, navigation)
+}
+
+fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
+    let w = &e.window
+    let top = menu_top(e, row)
+    let y = top + (MENU_ROW - CH) / 2
+    let area = ui.rect(0, top, w.width, MENU_ROW)
+    let active = row == 0
+    let bg = if active { SELECTION } else if pointed(e, area) { CONTROL } else { PANEL }
+    let color = if active { TEXT } else { SECONDARY }
+    if !ui.fill(w, area, bg) || (active && !ui.fill(w, ui.rect(0, top, 2, MENU_ROW), ACCENT)) { return false }
+    let index = e.menu + row
+    let number = mem.int_string(e.temp, index + 1)
+    if !label(e, 54 - length(number) * CELL, y, number, if active { TEXT } else { QUIET }) { return false }
+    let path = e.prompt == LOCATIONS && !symbol_picker(e)
+    let detail = if e.prompt == COMMAND { binding(e, name) } else if path { "" }
+        else { lsp.choice(&e.language, mem.as_c_string(e.input), index).detail }
+    let hint = tabs.shorten(e.temp, detail, (w.width / 2 - 18) / CELL, true)
+    let right = w.width - 14 - tui.width(hint, length(hint)) * CELL
+    let title = tabs.shorten(e.temp, name, (right - 84) / CELL, path || e.prompt == DEFINITIONS)
+    cells(e, 70, y, title, color, if active { e.strong } else { e.small }) &&
+        label(e, right, y, hint, if active { SECONDARY } else { QUIET })
+}
+
+fn menu(e: *Editor, y: i64) -> bool {
+    let w = &e.window
+    if e.prompt_error != null { return clipped(e, 14, y, w.width - 28, e.prompt_error, YELLOW) }
+    let title = prompt_title(e)
+    let text = prompt_value(e)
+    let cols = tui.width(text, length(text))
+    let left = if e.prompt == REPLACE_ALL || e.prompt == LOCATIONS { 120 } else { 96 }
+    let full = (cols + tui.width(e.pending.data, e.pending.len)) * CELL
+    let offset = if left + 18 + full > w.width { w.width - 18 - full } else { left }
+    if !cells(e, 14, y, title, TEXT, e.strong) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
+       !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * CELL, y, CELL, e.small) || !ui.unclip(w) { return false }
+    if e.pending.len == 0 {
+        let room = (w.width - offset - 42) / CELL - cols
+        let help = prompt_hint(e, room)
+        let x = w.width - 14 - length(help) * CELL
+        if x >= offset + cols * CELL + 24 && !label(e, x, y, help, SECONDARY) { return false }
+    }
+    if !lists_choices(e.prompt) { return true }
+    var i = 0
+    while i < menu_rows(e) {
+        let name = suggestion(e, e.menu + i)
+        if name == null { break }
+        if !menu_row(e, i, name) { return false }
+        i += 1
+    }
+    i == 0 || ui.fill(w, ui.rect(0, menu_top(e, i - 1) - 1, w.width, 1), RULE)
+}
+
+fn fix_preview(e: *Editor, y: i64) -> bool {
+    let w = &e.window
+    let fix = lsp.preview(&e.language, &e.buffers)
+    if fix == null { return label(e, 14, y, "Quick fix expired. Esc  Close", YELLOW) }
+    if !fix_fits(e, fix) { return label(e, 14, y, "Enlarge window to review. Esc  Cancel", YELLOW) }
+    let line = mem.join(e.temp, "Line ", mem.int_string(e.temp, fix.row + 1))
+    let insert = fix.end == 0
+    let description = if !insert { fix.before }
+        else if has_suffix(fix.text, "\r\n") { "Insert a new line (CRLF)" } else { "Insert a new line (LF)" }
+    let why = menu_top(e, 2)
+    let before = menu_top(e, 1)
+    let after = menu_top(e, 0)
+    ui.fill(w, ui.rect(0, why - 1, w.width, 1), RULE) &&
+        ui.fill(w, ui.rect(0, why, w.width, MENU_ROW), PANEL) &&
+        ui.fill(w, ui.rect(0, before, w.width, MENU_ROW), if insert { CONTROL } else { REMOVED }) &&
+        ui.fill(w, ui.rect(0, after, w.width, MENU_ROW), ADDED) &&
+        label(e, 14, why + 2, "Why", YELLOW) &&
+        clipped(e, 96, why + 2, w.width - 112, e.language.last.error, TEXT) &&
+        label(e, 14, before + 2, if insert { "Action" } else { "Before" }, if insert { BLUE } else { RED }) &&
+        label(e, 96, before + 2, description, TEXT) &&
+        label(e, 14, after + 2, if insert { "Add" } else { "After" }, GREEN) &&
+        label(e, 96, after + 2, fix.after, TEXT) &&
+        cells(e, 14, y, "Quick fix", TEXT, e.strong) && label(e, 96, y, line, SECONDARY) &&
+        label(e, w.width - 230, y, "Enter  Apply    Esc  Cancel", TEXT)
+}
+
+fn signature_hint(e: *Editor, left: i64, y: i64, hint: *lsp.Choice) -> bool {
+    let w = &e.window
+    var x = left
+    var right = w.width - 16
+    if e.language.last.offered > 1 && w.width >= 400 {
+        let b = mem.buffer(e.temp)
+        mem.append_int(b, e.language.signature_index + 1)
+        mem.append_string(b, " of ")
+        mem.append_int(b, e.language.last.offered)
+        right -= b.len * CELL
+        if !label(e, right, y, mem.as_c_string(b), BLUE) { return false }
+        right -= 18
+    }
+    if hint.detail[0] != 0 {
+        let param = tabs.shorten(e.temp, hint.detail, (right - x) / (2 * CELL), false)
+        let width = tui.width(param, length(param)) * CELL
+        if !ui.fill(w, ui.rect(x, y + CH, width, 2), ACCENT) ||
+           !cells(e, x, y, param, TEXT, e.strong) { return false }
+        x += width + 20
+    }
+    label(e, x, y, tabs.shorten(e.temp, hint.label, (right - x) / CELL, false), SECONDARY)
+}

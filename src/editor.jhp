@@ -21,10 +21,11 @@ import std.atomic { load_acquire }
 import libjihoop.linux { PollFd, os_file_info, OS_REGULAR }
 
 pub const CW = 10
-pub const CH = 25
-pub const LEFT = 80
-pub const TOP = 58
-pub const BOTTOM = 42
+pub const CH = 24
+pub const LEFT = 62
+pub const TOP = tabs.HEIGHT + 10
+pub const BOTTOM = tabs.FOOTER + 2
+pub const MENU_ROW = 28
 pub const COMMAND = 1
 pub const OPEN = 2
 pub const SAVE = 3
@@ -40,13 +41,15 @@ pub const REPLACE = 12
 pub const REPLACE_ALL = 13
 pub const WITH = 14
 pub const LOCATIONS = 15
-pub const DIVIDER = 32
+pub const DIVIDER = 28
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
 const QUIT_EDITOR = 2
 
 pub struct Editor {
-    window: ui.Window, font: ui.CellFont, small: ui.CellFont
+    window: ui.Window, fonts: jterm.Fonts, small: ui.CellFont, strong: ui.CellFont
+    regular: *ui.Face, bold: *ui.Face
+    press: tabs.Hit, hovering: bool
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
@@ -67,6 +70,8 @@ pub fn init(e: *Editor, a: *mem.Arena) {
     e.replacement.info = mem.buffer(a)
     e.clip = mem.alloc(a, ui.CLIPBOARD_LIMIT)
     e.temp = mem.arena()
+    e.pointer_x = -1
+    e.pointer_y = -1
     e.focused = true
     e.dirty = true
     e.diagnostics = -1
@@ -76,6 +81,15 @@ pub fn rows(e: *Editor) -> i64 {
     let bottom = if split(e) { divider(e) } else { e.window.height - BOTTOM }
     let count = (bottom - TOP) / CH
     if count < 1 { 1 } else { count }
+}
+
+// Keep four digits of gutter space. A larger line number grows the
+// gutter for the entire viewport, using the same origin for mouse input.
+pub fn text_left(e: *Editor, b: *ws.Buffer) -> i64 {
+    var last = b.line + rows(e)
+    var left = LEFT
+    while last > 9999 { left += tabs.CELL; last = last / 10 }
+    left
 }
 
 pub fn scroll(e: *Editor, b: *ws.Buffer, delta: i64) {
@@ -108,10 +122,15 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     b.top = doc.start(d, d.point)
     b.line = d.row
     scroll(e, b, top - d.row)
-    let width = (e.window.width - LEFT - 16) / CW
+    let width = (e.window.width - text_left(e, b) - 16) / CW
     let col = doc.column(d)
-    if col < b.left { b.left = col }
-    if col >= b.left + width { b.left = col - width + 1 }
+    // The renderer clips whole clusters. Reserve all cells of the one
+    // under the caret so a wide glyph cannot vanish behind the edge arrow.
+    let cells = if d.point == d.size { 1 } else { doc.glyph(d, d.point, col).cells }
+    let edge = col + (if cells > 0 { cells } else { 1 })
+    if edge <= width { b.left = 0 }
+    else if width < cells || col < b.left { b.left = col }
+    else if edge > b.left + width { b.left = edge - width }
 }
 
 fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
@@ -132,7 +151,7 @@ fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
         line = doc.next(d, end)
         n -= 1
     }
-    doc.move(d, doc.locate(d, line, (x - LEFT) / CW + b.left), extend)
+    doc.move(d, doc.locate(d, line, (x - text_left(e, b)) / CW + b.left), extend)
     b.follow = true
     e.dirty = true
 }
@@ -192,6 +211,10 @@ pub fn image_area(e: *Editor) -> ui.Rect {
     ui.rect(pad, tabs.HEIGHT + pad, e.window.width - pad*2, height - pad*2)
 }
 
+pub fn status_area(e: *Editor) -> ui.Rect {
+    ui.rect(0, e.window.height - tabs.FOOTER, e.window.width, tabs.FOOTER)
+}
+
 // Only the visible panes advance. An exited PTY may still show a GIF.
 pub fn image_wait(e: *Editor, now: i64) -> i64 {
     if e.prompt == GIT || e.prompt == MESSAGE { return -1 }
@@ -216,6 +239,7 @@ fn reset_input(e: *Editor, mode: i64) {
     e.dragging = false
     e.resizing = false
     e.terminal_drag = false
+    e.press = zeroed(tabs.Hit)
     e.notice = null
     e.confirm = 0
     e.dirty = true
@@ -358,8 +382,12 @@ pub fn symbol_picker(e: *Editor) -> bool {
 // The list grows upward from the footer. Page movement and hit testing
 // use the same visible row count as drawing, even in a short window.
 pub fn menu_rows(e: *Editor) -> i64 {
-    let visible = (e.window.height - 33 - TOP) / 30
+    let visible = (e.window.height - tabs.FOOTER - TOP) / MENU_ROW
     if visible > 5 { 5 } else { visible }
+}
+
+pub fn menu_top(e: *Editor, row: i64) -> i64 {
+    e.window.height - tabs.FOOTER - (row + 1) * MENU_ROW
 }
 
 pub fn search_prompt(mode: i64) -> bool {
@@ -454,7 +482,7 @@ pub fn run(e: *Editor, name: *u8) {
 
 // Never apply a replacement while part of its preview is clipped.
 pub fn fix_fits(e: *Editor, fix: *lsp.Fix) -> bool {
-    let cells = (e.window.width - 128) / 9
+    let cells = (e.window.width - 116) / tabs.CELL
     e.window.height >= 195 && e.window.width >= 448 &&
         tui.width(fix.before, length(fix.before)) <= cells &&
         tui.width(fix.after, length(fix.after)) <= cells
@@ -588,7 +616,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     }
     if code == 27 && e.confirm != 0 { e.confirm = 0; return }
     if e.prompt == 0 {
-        if (mods == ui.ALT && c == 'x') || (b.terminal == null && mods == ui.CTRL && c == 'p') {
+        if commands.palette(b.terminal != null, c, mods) {
             prompt(e, COMMAND)
             return
         }
@@ -680,32 +708,52 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     }
 }
 
-fn header_click(e: *Editor, x: i64) {
-    let w = &e.buffers
-    let r = tabs.layout(w, e.window.width)
-    if x >= r.commands { prompt(e, COMMAND) }
-    else if x >= r.buffers { prompt(e, BUFFERS) }
-    else if x >= r.git { run(e, "workspace-git") }
-    else if x >= r.terminal {
-        run(e, if (ui.modifiers(&e.window) & ui.SHIFT) != 0 { "toggle-terminal-panel" } else { "terminal" })
+fn header_hit(e: *Editor, x: i64, y: i64) -> tabs.Hit {
+    let hit = tabs.hit(&e.buffers, tabs.layout(&e.buffers, e.window.width), x, y)
+    if e.prompt == GIT && hit.action == tabs.Close {
+        return tabs.Hit { action: tabs.Select, id: hit.id }
     }
-    else if x >= r.plus { run(e, "new-buffer") }
-    else if x >= r.left && x < r.left + r.count * r.width {
-        let i = (x - r.left) / r.width
-        let b = w.items[r.start + i]
-        if b == w.active && x >= r.left + (i+1)*r.width - 26 { run(e, "kill-buffer") }
-        else { select_buffer(e, b) }
-    } else { ui.begin_move(&e.window); }
+    hit
+}
+
+fn header_release(e: *Editor, x: i64, y: i64) {
+    let button = e.press
+    e.press = zeroed(tabs.Hit)
+    e.dirty = true
+    let target = header_hit(e, x, y)
+    if button.action != target.action || button.id != target.id { return }
+    if e.prompt == GIT {
+        git_hide(e)
+        if button.action == tabs.Git { return }
+    }
+    match button.action {
+        tabs.Commands => { prompt(e, COMMAND) }
+        tabs.Buffers => { prompt(e, BUFFERS) }
+        tabs.Git => { run(e, "workspace-git") }
+        tabs.Terminal => {
+            run(e, if (ui.modifiers(&e.window) & ui.SHIFT) != 0 { "toggle-terminal-panel" } else { "terminal" })
+        }
+        tabs.New => { run(e, "new-buffer") }
+        tabs.Select => { select_buffer(e, buffer_id(e, button.id)) }
+        tabs.Close => { run(e, "kill-buffer") }
+        _ => {}
+    }
 }
 
 fn click(e: *Editor, x: i64, y: i64) {
     e.pointer_x = x
     e.pointer_y = y
+    if y < tabs.HEIGHT && (e.prompt == 0 || e.prompt == GIT) {
+        let target = header_hit(e, x, y)
+        if target.action == tabs.Move { ui.begin_move(&e.window); }
+        else { e.press = target; e.dirty = true }
+        return
+    }
     if e.prompt == MESSAGE { prompt(e, GIT); return }
     if e.prompt == GIT { git_click(e, x, y); return }
     if e.prompt != 0 {
-        let row = (e.window.height - 43 - y) / 30
-        if lists_choices(e.prompt) && y < e.window.height - 42 &&
+        let row = (e.window.height - tabs.FOOTER - 1 - y) / MENU_ROW
+        if lists_choices(e.prompt) && y < e.window.height - tabs.FOOTER &&
            row >= 0 && row < menu_rows(e) &&
            suggestion(e, e.menu + row) != null {
             e.menu += row
@@ -713,13 +761,12 @@ fn click(e: *Editor, x: i64, y: i64) {
         } else { prompt(e, 0) }
         return
     }
-    if y < tabs.HEIGHT { header_click(e, x); return }
     let p = e.buffers.active.image
     if p != null && y >= e.window.height - tabs.FOOTER && e.confirm == 0 &&
        (e.notice == null || equal(e.notice, "Extensions ready")) {
         var i = picture.SMALLER
         while i <= picture.PLAY {
-            if ui.contains(picture.control(p, e.window.width, e.window.height, i), x, y) {
+            if ui.contains(picture.control(p, status_area(e), i), x, y) {
                 picture.adjust(p, image_area(e), i)
                 e.dirty = true
                 return
@@ -780,21 +827,40 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
     }
 }
 
+// Only hover-sensitive UI needs to repaint on mouse motion. In particular,
+// moving over source text should leave an otherwise idle editor asleep.
+fn interactive(e: *Editor, y: i64) -> bool {
+    if y < tabs.HEIGHT { return false }
+    if e.prompt == GIT { return true }
+    if y >= e.window.height - tabs.FOOTER { return true }
+    if lists_choices(e.prompt) { return y >= menu_top(e, menu_rows(e) - 1) }
+    split(e) && y >= divider(e) && y < divider(e) + DIVIDER
+}
+
 pub fn event(e: *Editor, ev: ui.Event) {
     if intercept_picker(e, ev) { return }
     let b = e.buffers.active
     let term = b.terminal != null && e.prompt == 0
     match ev {
-        ui.Stroke(code, mods) => { key(e, code, mods) }
+        ui.Stroke(code, mods) => { e.hovering = false; e.press = zeroed(tabs.Hit); key(e, code, mods) }
         ui.Quit => { request_quit(e) }
-        ui.Redraw => { resize_terminals(e); e.dirty = true }
+        ui.Redraw => { resize_terminals(e); e.press = zeroed(tabs.Hit); e.dirty = true }
         ui.Focus(active) => {
             e.focused = active
             e.dirty = true
             if term { terminal_event(e, ev) }
-            if !active { e.resizing = false; e.dragging = false; e.terminal_drag = false; e.pending.len = 0 }
+            if !active {
+                e.hovering = false
+                e.press = zeroed(tabs.Hit)
+                e.resizing = false
+                e.dragging = false
+                e.terminal_drag = false
+                e.pending.len = 0
+            }
         }
         ui.Commit(data, n) => {
+            e.hovering = false
+            e.press = zeroed(tabs.Hit)
             e.pending.len = 0
             if term { e.confirm = 0; e.notice = null; terminal_event(e, ev) }
             else { insert(e, data, n) }
@@ -822,7 +888,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             }
             else { insert(e, data, n) }
         }
-        ui.Click(x, y) => { click(e, x, y) }
+        ui.Click(x, y) => { e.hovering = true; click(e, x, y) }
         ui.MouseButton(_, down, _, y) => {
             if down && split(e) && e.prompt == 0 && y >= terminal_area(e).y && y < e.window.height - tabs.FOOTER {
                 select_buffer(e, visible(e, true))
@@ -830,18 +896,38 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if e.buffers.active.terminal != null && e.prompt == 0 &&
                (!down || (y >= terminal_area(e).y && y < e.window.height - tabs.FOOTER)) { terminal_event(e, ev) }
         }
+        ui.Leave => {
+            if term { terminal_event(e, ev) }
+            if e.hovering || e.press.action != tabs.None { e.dirty = true }
+            e.hovering = false
+            e.press = zeroed(tabs.Hit)
+        }
         ui.Motion(x, y) => {
+            if y < tabs.HEIGHT || e.pointer_y < tabs.HEIGHT {
+                let was = header_hit(e, e.pointer_x, e.pointer_y)
+                let now = header_hit(e, x, y)
+                if !e.hovering || was.action != now.action || was.id != now.id { e.dirty = true }
+            }
+            if interactive(e, y) || interactive(e, e.pointer_y) { e.dirty = true }
+            // The initial Wayland enter also arrives as Motion. Keep the
+            // status line intact until the user actually moves or clicks.
+            e.hovering = e.pointer_x >= 0
             if e.resizing && split(e) {
                 e.panel_height = e.window.height - y + DIVIDER / 2
                 resize_terminals(e)
                 e.dirty = true
-            } else if term && (e.terminal_drag || y >= terminal_area(e).y) { terminal_event(e, ev) }
+            } else if term {
+                let area = terminal_area(e)
+                if e.terminal_drag || ui.contains(area, x, y) { terminal_event(e, ev) }
+                else if ui.contains(area, e.pointer_x, e.pointer_y) { terminal_event(e, ui.Leave) }
+            }
             else if e.dragging { mouse(e, x, y, true) }
             e.pointer_x = x
             e.pointer_y = y
         }
         ui.Release(x, y) => {
-            if e.resizing { e.resizing = false }
+            if e.press.action != tabs.None { header_release(e, x, y) }
+            else if e.resizing { e.resizing = false }
             else if term && e.terminal_drag { terminal_event(e, ev); e.terminal_drag = false }
             else if e.dragging { mouse(e, x, y, true); e.dragging = false }
             e.pointer_x = x

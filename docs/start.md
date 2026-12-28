@@ -6,7 +6,7 @@ glibc 2.34+ and libxkbcommon.
 ## Install with Jihoop
 
 Put Git and [Jihoop 0.21.0 or later](https://jihoop-lang.github.io/jihoop/#install)
-on `PATH` to install or build Jem 0.6.0.
+on `PATH` to install or build Jem 0.7.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
 To install your checkout, run these commands inside it.
@@ -17,7 +17,7 @@ export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-The installation includes Nanum Gothic fonts and the default extensions.
+The installation includes IBM Plex Mono, IBM Plex Sans, Nanum Gothic and the default extensions.
 Jem uses Jihoop for extensions and its language server. Run `jem --safe-mode`
 to keep both off. Set `JIHOOP` to select a specific compiler executable.
 
@@ -36,7 +36,7 @@ out/jem --check-config examples/init.jhp
 out/jem examples/init.jhp examples/hello.jhp
 ```
 
-In `init.jhp` press **Ctrl+A** and **Ctrl+Enter**. When the J turns mint,
+In `init.jhp` press **Ctrl+A** and **Ctrl+Enter**. When the dot at the bottom left turns green,
 press **Ctrl+Tab** and then **Alt+R**. Look for program output below the
 source. **Alt+T** hides the panel.
 
