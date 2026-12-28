@@ -435,7 +435,9 @@ pub fn run(e: *Editor, name: *u8) {
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
     if equal(name, "go-back") { navigate(e, false); return }
     if equal(name, "go-forward") { navigate(e, true); return }
+    let shrink = equal(name, "shrink-selection")
     let action = if equal(name, "quick-fix") { lsp.FIX }
+        else if shrink || equal(name, "expand-selection") { lsp.EXPAND }
         else if equal(name, "show-signature") { lsp.SIGNATURE }
         else if equal(name, "goto-definition") { lsp.DEFINITION }
         else if equal(name, "goto-type-definition") { lsp.TYPE_DEFINITION }
@@ -447,6 +449,10 @@ pub fn run(e: *Editor, name: *u8) {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
         if action == lsp.FIX && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
         if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
+        if action == lsp.EXPAND {
+            if e.pending.len == 0 { e.notice = lsp.step_selection(&e.language, w, !shrink) }
+            return
+        }
         if action == lsp.COMPLETE && d.point != d.mark { e.notice = "Clear the selection first"; return }
         lsp.request(&e.language, w, action)
         return
@@ -949,6 +955,8 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
         if e.prompt == 0 && e.confirm == 0 {
             if lsp.is_location(action) && e.pending.len == 0 {
                 show_locations(e, action)
+            } else if action == lsp.EXPAND && e.pending.len == 0 {
+                e.notice = lsp.begin_selection(c, &e.buffers)
             } else if action == lsp.HOVER {
                 if r.hover == null || length(r.hover) > 2048 { e.notice = "No information at cursor" }
                 else {

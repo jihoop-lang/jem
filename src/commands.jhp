@@ -26,8 +26,9 @@ fn buffer_command(name: *u8) -> bool {
 pub fn suggestion(m: *ext.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
     var i = 0
     var n = 0
-    var editing: [24]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "replace", "replace-all",
+    var editing: [26]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "replace", "replace-all",
                    "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region",
+                   "expand-selection", "shrink-selection",
                    "goto-definition", "goto-type-definition", "find-references", "goto-symbol", "go-back", "go-forward",
                    "show-hover", "show-signature", "complete-symbol", "quick-fix"]
     let count = if read_only { 0 } else { m.count + editing.len }
@@ -78,6 +79,7 @@ pub fn shortcut(m: *ext.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
     if mods == ui.CTRL && c == '.' { return "quick-fix" }
     if mods == (ui.CTRL | ui.SHIFT) {
         if code == 32 { return "show-signature" }
+        if c == 'e' { return "shrink-selection" }
         if c == 'o' { return "goto-symbol" }
         if c == 'h' { return "replace-all" }
         if c == 'z' { return "redo" }
@@ -89,6 +91,7 @@ pub fn shortcut(m: *ext.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
     if c == 's' { return "save-buffer" }
     if c == 'o' { return "open-file" }
     if c == 'a' { return "select-all" }
+    if c == 'e' { return "expand-selection" }
     if c == 'x' { return "cut" }
     if c == 'c' { return "copy" }
     if c == 'v' { return "paste" }

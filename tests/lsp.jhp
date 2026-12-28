@@ -5,6 +5,7 @@ import "../src/workspace.jhp" as ws
 import "../src/lsp.jhp" as lsp
 import std.arena as mem
 import std.task { Context, environment, jihoop }
+import std.testing { expect, expect_equal }
 import std.thread
 import std.string { to_c }
 import std.bytes *
@@ -120,6 +121,65 @@ fn unchanged_completion(e: *ed.Editor, root: *u8) -> i64 {
     if !matches(d, changed) { return 7 }
     doc.undo(d)
     if !matches(d, "let 점수 = 43\r\nprintln(점심)\r\n") { return 8 }
+    0
+}
+
+fn selection(e: *ed.Editor, root: *u8) -> i64 {
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "let 점수 = 42\r\nprintln(\"🌱\", 점수)\r\n"
+    expect(doc.insert(d, source, length(source)))
+    expect(doc.insert(d, " ", 1))
+    doc.undo(d)
+    let version = d.version
+    let row = length("let 점수 = 42\r\n")
+    let start = row + length("println(\"🌱\", ")
+    let point = start + length("점")
+    let end = start + length("점수")
+    doc.move(d, point, false)
+    d.goal = 30
+    ed.key(e, 'e', ui.CTRL)
+    expect(settle(e) && e.language.last != null && e.language.last.ok)
+    if !e.language.last.can_expand {
+        expect_equal(e.notice, "This server does not support selection ranges")
+        expect(d.point == point && d.mark == point)
+        return 0
+    }
+    let sequence = e.language.sequence
+    expect(d.mark == start && d.point == end && d.row == 1 && b.follow)
+    // The rest of this walk, in both directions, stays local.
+    ed.key(e, 'e', ui.CTRL)
+    expect(d.mark == row + length("println(") && d.point == end)
+    ed.key(e, 'e', ui.CTRL)
+    expect(d.mark == row + length("println") && d.point == end + 1)
+    ed.key(e, 'e', ui.CTRL)
+    expect(d.mark == row && d.point == end + 1)
+    ed.key(e, 'e', ui.CTRL)
+    expect(d.mark == 0 && d.point == d.size && d.row == 2)
+    ed.key(e, 'e', ui.CTRL)
+    expect_equal(e.notice, "No larger selection")
+    for i in 0..5 { ed.key(e, 'E', ui.CTRL | ui.SHIFT) }
+    expect(d.mark == point && d.point == point && d.row == 1 && d.goal == 30)
+    ed.run(e, "shrink-selection")
+    expect_equal(e.notice, "No previous selection")
+    expect(settle(e) && e.language.sequence == sequence)
+    // Begin from a backward selection covering the name and closing
+    // parenthesis. Skip every range that would drop selected bytes.
+    doc.move(d, end + 1, false)
+    doc.move(d, start, true)
+    ed.key(e, 'x', ui.ALT)
+    mem.append_string(e.input, "expand-")
+    expect_equal(ed.suggestion(e, 0), "expand-selection")
+    ed.key(e, 13, 0)
+    expect(settle(e) && d.point == row + length("println") && d.mark == end + 1)
+    ed.key(e, 'x', ui.ALT)
+    mem.append_string(e.input, "shrink-")
+    expect_equal(ed.suggestion(e, 0), "shrink-selection")
+    ed.key(e, 13, 0)
+    expect(d.point == start && d.mark == end + 1 && d.row == 1)
+    expect(d.version == version && matches(d, source) && os_file_info(b.file.path, false).status == -2)
+    ed.key(e, 'z', ui.CTRL | ui.SHIFT)
+    expect(d.size == length(source) + 1 && *doc.at(d, d.size - 1) == ' ')
     0
 }
 
@@ -1073,6 +1133,11 @@ fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
     ed.key(e, 'o', ui.CTRL | ui.SHIFT)
     if e.notice == null || !equal(e.notice, "Language server disabled in safe mode") ||
         e.language.enabled || e.language.busy { return 8 }
+    for mods in [ui.CTRL, ui.CTRL | ui.SHIFT] {
+        ed.key(e, 'e', mods)
+        expect_equal(e.notice, "Language server disabled in safe mode")
+        expect(!e.language.enabled && !e.language.busy)
+    }
     e.safe = false
     let runtime = e.language.runtime
     e.language.runtime = "/no-such-jem-runtime"
@@ -1162,6 +1227,9 @@ pub fn test_unchanged_completion(ctx: *Context) -> i64 { exercise(ctx, "/score.j
 
 // Follow a definition across CRLF and reject positions inside line endings.
 pub fn test_crlf(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", crlf) }
+
+// Expand and shrink an unsaved Unicode call, keeping selection direction, caret and redo.
+pub fn test_selection(ctx: *Context) -> i64 { exercise(ctx, "/선택 #%.jhp", selection) }
 
 // Show the active parameter after a pipe and in an unfinished call without editing.
 pub fn test_signature(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", signature) }

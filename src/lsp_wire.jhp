@@ -140,7 +140,8 @@ fn provider(caps: *json.Value, name: *u8) -> bool {
 fn initialize(c: *Client) -> bool {
     c.sequence = 0
     let init = begin(c, "initialize", true)
-    mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]}}}`)
+    mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]},`)
+    mem.append_string(init, `"textDocument":{"selectionRange":{}}}}`)
     let caps = json.field(json.field(call(c, init, false), "result"), "capabilities")
     let encoding = json.get(caps, "positionEncoding")
     if encoding == null || !equal(encoding, "utf-8") { return false }
@@ -148,6 +149,7 @@ fn initialize(c: *Client) -> bool {
     c.can_type_definition = provider(caps, "typeDefinitionProvider")
     c.can_references = provider(caps, "referencesProvider")
     c.can_symbols = provider(caps, "documentSymbolProvider")
+    c.can_expand = provider(caps, "selectionRangeProvider")
     let ready = begin(c, "initialized", false)
     mem.append_string(ready, "{}")
     send(c, ready)
@@ -173,11 +175,16 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
     else if kind == TYPE_DEFINITION { "textDocument/typeDefinition" }
     else if kind == REFERENCES { "textDocument/references" }
     else if kind == SYMBOLS { "textDocument/documentSymbol" }
+    else if kind == EXPAND { "textDocument/selectionRange" }
     else if kind == SIGNATURE { "textDocument/signatureHelp" }
     else if kind == COMPLETE { "textDocument/completion" } else { "textDocument/hover" }
     let b = document(c, method, uri, true)
     mem.push(b, 125)
-    if kind != SYMBOLS {
+    if kind == EXPAND {
+        mem.append_string(b, `,"positions":[`)
+        selection_position(c, b)
+        mem.push(b, 93)
+    } else if kind != SYMBOLS {
         mem.append_string(b, `,"position":`)
         position(b, row, col)
     }
@@ -191,6 +198,14 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
     // A refused query (for example, too many references) leaves the
     // synchronized files and the stdio session usable for the next request.
     let result = json.field(reply, "result")
+    if kind == EXPAND {
+        if json.field(reply, "error") != null {
+            c.next.selection_error = "Server could not expand the selection"
+        } else if !selection_ranges(c, result) {
+            c.next.selection_error = "Invalid selection ranges"
+        }
+        return true
+    }
     if kind == SYMBOLS {
         if json.field(reply, "error") != null {
             discard_locations(c.next, "Server could not list symbols. Press Ctrl+Shift+O to retry.")
@@ -214,7 +229,8 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
 fn queries_document(r: *Result) -> bool {
     let kind = r.action.kind
     kind != FIX && (kind != TYPE_DEFINITION || r.can_type_definition) &&
-        (kind != REFERENCES || r.can_references) && (kind != SYMBOLS || r.can_symbols)
+        (kind != REFERENCES || r.can_references) && (kind != SYMBOLS || r.can_symbols) &&
+        (kind != EXPAND || r.can_expand)
 }
 
 fn changed(c: *Client, i: i64) -> bool {
@@ -418,6 +434,7 @@ fn synchronize(c: *Client) -> bool {
     r.can_type_definition = c.can_type_definition
     r.can_references = c.can_references
     r.can_symbols = c.can_symbols
+    r.can_expand = c.can_expand
     let cwd = path.cwd(job.arena)
     if cwd == null { return false }
     for i in 0..r.count {

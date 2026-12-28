@@ -144,6 +144,14 @@ pub fn test_shortcuts() {
     expect(equal(commands.binding(a, m, false, "open-file"), "Alt+O"))
     expect(equal(commands.binding(a, m, false, "reload-config"), "F5"))
     expect(equal(commands.binding(a, m, true, "reload-config"), ""))
+    expect_equal(commands.binding(a, m, false, "expand-selection"), "Ctrl+E")
+    expect_equal(commands.binding(a, m, false, "shrink-selection"), "Ctrl+Shift+E")
+    expect(commands.shortcut(m, true, 'e', 'e', ui.CTRL) == null)
+    expect(commands.shortcut(m, true, 'E', 'e', ui.CTRL | ui.SHIFT) == null)
+    expect(commands.suggestion(m, true, "expand-", 0) == null)
+    m.keys[0] = "C-e"
+    expect_equal(commands.binding(a, m, false, "expand-selection"), "")
+    expect_equal(commands.shortcut(m, false, 'e', 'e', ui.CTRL), "greet")
     finish(e)
 }
 

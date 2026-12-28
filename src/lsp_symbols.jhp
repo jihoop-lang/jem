@@ -91,5 +91,5 @@ fn symbols(c: *Client, result: *json.Value) -> bool {
     r.symbol_limit = count == MAX_SYMBOLS || c.job.frame_bytes >= MAX_SYMBOL_RESPONSE
     r.locations = count
     sort.by(r.choices, earlier)
-    checked_names(c.job.symbol_text, r.choices)
+    checked_names(c.job.active_text, r.choices)
 }

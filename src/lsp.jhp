@@ -26,6 +26,7 @@ pub const DEFINITION = 68 // D
 pub const TYPE_DEFINITION = 84 // T
 pub const REFERENCES = 82 // R
 pub const SYMBOLS = 79 // O
+pub const EXPAND = 69 // E
 pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
@@ -38,12 +39,13 @@ struct Revision {
 }
 
 // The worker borrows only immutable snapshots and a separate scratch
-// arena for framing. An outline also checks the name spans against a
-// private snapshot of the active document, even when it hasn't changed.
+// arena for framing. Outlines and selection ranges check byte positions
+// against the active document, even when it hasn't changed.
 struct Change { text: *u8, saved: bool }
 struct Job {
     arena: *mem.Arena, wire: *mem.Arena, frame_bytes: i64
-    active: i64, row: i64, col: i64, symbol_text: *u8, location_bytes: i64, files: [128]Change
+    active: i64, row: i64, col: i64, active_text: *u8, active_size: i64
+    location_bytes: i64, files: [128]Change
 }
 struct Action {
     kind: i64, serial: i64, visits: i64, id: i64, version: i64, point: i64, mark: i64
@@ -54,23 +56,26 @@ pub struct Choice { label: *u8, detail: *u8, target: *Location }
 struct Filter { input: *mem.Buffer, rows: [var]i64, count: i64 }
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
-    ok: bool, can_type_definition: bool, can_references: bool, can_symbols: bool
+    ok: bool, can_type_definition: bool, can_references: bool, can_symbols: bool, can_expand: bool
     error: *u8, row: i64, start: i64, end: i64, hover: *u8
     choices: [var]Choice, offered: i64, locations: i64, location_error: *u8, fix: Fix
     filter: Filter, symbol_limit: bool
+    selection: [var]SelectionStep, selection_error: *u8
 }
 
 pub struct Client {
     enabled: bool, runtime: *u8, entries: **u8, sequence: i64
-    can_fix: bool, can_type_definition: bool, can_references: bool, can_symbols: bool
+    can_fix: bool, can_type_definition: bool, can_references: bool, can_symbols: bool, can_expand: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
+    selection_index: i64, requested_steps: i64
     due: i64, observed: i64, version: i64, count: i64, issue: *u8
 }
 
 pub fn init(c: *Client, entries: **u8, runtime: *u8) {
     c.signature_index = -1
+    c.selection_index = -1
     c.runtime = env.nonempty(entries, "JIHOOP")
     if c.runtime == null { c.runtime = runtime }
     if c.runtime == null { c.runtime = "jihoop" }
@@ -99,6 +104,7 @@ pub fn request(c: *Client, w: *ws.Workspace, kind: i64) {
         return
     }
     c.enabled = true
+    if kind == EXPAND { c.requested_steps = 1 }
     c.serial += 1
     c.pending = action(c, w, kind)
 }
@@ -148,7 +154,9 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     let r = mem.alloc_one(Result, a)
     r.storage = a
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
-    if r.action.kind != SYMBOLS { r.choices = slice_from(mem.alloc_array(Choice, a, 128), 128) }
+    if r.action.kind != SYMBOLS && r.action.kind != EXPAND {
+        r.choices = slice_from(mem.alloc_array(Choice, a, 128), 128)
+    }
     c.pending.kind = 0
     let storage = mem.arena()
     let job = mem.alloc_one(Job, storage)
@@ -167,8 +175,10 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         }
         if b == w.active {
             job.active = r.count
-            job.row = b.d.row
-            job.col = b.d.point - doc.start(&b.d, b.d.point)
+            if r.action.kind != EXPAND {
+                job.row = b.d.row
+                job.col = b.d.point - doc.start(&b.d, b.d.point)
+            }
         }
         let file = &r.files[r.count]
         file.id = b.d.id
@@ -179,12 +189,15 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         let old = previous(c.last, file.id, file.name)
         if old != null && c.last.ok { file.generation = old.generation }
         let updated = file.generation == 0 || old.version != file.version
-        let outline = r.action.kind == SYMBOLS && b == w.active
-        if updated || outline {
+        let check_ranges = (r.action.kind == SYMBOLS || r.action.kind == EXPAND) && b == w.active
+        if updated || check_ranges {
             let text = mem.alloc(storage, b.d.size + 1)
             doc.copy(&b.d, 0, b.d.size, text)
             if updated { change.text = text }
-            if outline { job.symbol_text = text }
+            if check_ranges {
+                job.active_text = text
+                job.active_size = b.d.size
+            }
         }
         if updated { file.generation += 1 }
         else {
@@ -247,6 +260,7 @@ fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
 
 include "lsp_wire.jhp"
 include "lsp_symbols.jhp"
+include "lsp_selection.jhp"
 
 fn worker(c: *Client) {
     let job = c.job
@@ -280,6 +294,7 @@ pub fn poll(c: *Client, w: *ws.Workspace) -> i64 {
     c.next = null
     let r = c.last
     c.signature_index = -1
+    c.selection_index = -1
     if !r.ok || !current(r, w) || !same_cursor(c, w, &r.action) { return SYNC }
     if r.action.kind == SIGNATURE && r.offered > 0 { c.signature_index = 0 }
     r.action.kind
@@ -289,6 +304,7 @@ pub fn poll(c: *Client, w: *ws.Workspace) -> i64 {
 pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
     if !c.enabled { return -1 }
     if c.signature_index >= 0 && signature(c, w) == null { c.signature_index = -1 }
+    if c.selection_index >= 0 && !selection_current(c, w) { c.selection_index = -1 }
     if c.busy { return 12 }
     if c.pending.kind != 0 && !same_cursor(c, w, &c.pending) { c.pending.kind = 0 }
     let active = supported(w.active)
@@ -377,6 +393,71 @@ pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
     if r == null || !r.ok || r.action.kind != SIGNATURE || c.signature_index >= r.offered ||
         !same_cursor(c, w, &r.action) { return null }
     &r.choices[c.signature_index]
+}
+
+fn selection_current(c: *Client, w: *ws.Workspace) -> bool {
+    if c.selection_index < 0 { return false }
+    let r = report(c, w)
+    if r == null || !r.ok || c.selection_index >= r.selection.len { return false }
+    let step = &r.selection[c.selection_index]
+    var expected = r.action
+    expected.point = step.point
+    expected.mark = step.mark
+    same_cursor(c, w, &expected)
+}
+
+// Rows were checked on the worker. Moving to the end of a large file
+// therefore costs the same here as selecting one identifier.
+fn select_step(c: *Client, w: *ws.Workspace, index: i64) -> *u8 {
+    if index < 0 { return "No previous selection" }
+    if index >= c.last.selection.len { return "No larger selection" }
+    let d = &w.active.d
+    let step = &c.last.selection[index]
+    d.point = step.point
+    d.mark = step.mark
+    d.row = step.row
+    d.goal = step.goal
+    w.active.follow = true
+    c.selection_index = index
+    null
+}
+
+pub fn begin_selection(c: *Client, w: *ws.Workspace) -> *u8 {
+    let r = report(c, w)
+    if r == null || !r.ok || r.action.kind != EXPAND || !same_cursor(c, w, &r.action) { return null }
+    if !r.can_expand { return "This server does not support selection ranges" }
+    if r.selection_error != null { return r.selection_error }
+    if r.selection.len <= 1 { return "No larger selection" }
+    let d = &w.active.d
+    r.selection[0] = SelectionStep { point: d.point, mark: d.mark, row: d.row, goal: d.goal }
+    let last = r.selection.len - 1
+    select_step(c, w, if c.requested_steps < last { c.requested_steps } else { last })
+}
+
+fn expanding(c: *Client, w: *ws.Workspace) -> bool {
+    if c.pending.kind != 0 { return c.pending.kind == EXPAND && same_cursor(c, w, &c.pending) }
+    // Only inspect the action and file identities frozen before spawn.
+    c.busy && c.next.action.kind == EXPAND && same_cursor(c, w, &c.next.action) && current(c.next, w)
+}
+
+pub fn step_selection(c: *Client, w: *ws.Workspace, expand: bool) -> *u8 {
+    if selection_current(c, w) {
+        return select_step(c, w, if expand { c.selection_index + 1 } else { c.selection_index - 1 })
+    }
+    // Coalesce key repeats while the server is starting. Shrinking back
+    // to zero cancels the request without waiting for the worker.
+    if expanding(c, w) {
+        if expand {
+            if c.requested_steps < MAX_SELECTION_RANGES { c.requested_steps += 1 }
+        } else {
+            c.requested_steps -= 1
+            if c.requested_steps == 0 { dismiss(c) }
+        }
+        return null
+    }
+    if !expand { return "No previous selection" }
+    request(c, w, EXPAND)
+    null
 }
 
 fn is_list(kind: i64) -> bool { kind == REFERENCES || kind == SYMBOLS }

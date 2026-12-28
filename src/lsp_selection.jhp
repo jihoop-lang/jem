@@ -1,0 +1,89 @@
+// Jihoop leaves space in the JSON depth limit for the enclosing response.
+const MAX_SELECTION_RANGES = 48
+struct SelectionStep { point: i64, mark: i64, row: i64, goal: i64 }
+struct SelectionPoint { offset: i64, line: i64, column: i64, row: i64 }
+
+// The wire counts a bare CR as a line break. The editor counts LF bytes.
+// Walk whole display clusters so a selection never splits a character or CRLF.
+fn next_cluster(job: *Job, p: *SelectionPoint) {
+    let text = job.active_text
+    let i = p.offset
+    if text[i] == '\r' || text[i] == '\n' {
+        if text[i] == '\r' && text[i + 1] == '\n' { p.offset += 1 }
+        if text[p.offset] == '\n' { p.row += 1 }
+        p.offset += 1
+        p.line += 1
+        p.column = 0
+    } else {
+        let n = if text[i] < 128 && text[i + 1] < 128 { 1 }
+            else { tui.glyph(text + i, job.active_size - i).bytes }
+        p.offset += n
+        p.column += n
+    }
+}
+
+// Ask about the first selected byte in either direction. The moving end
+// of a forward selection can already be inside the next token.
+fn selection_position(c: *Client, b: *mem.Buffer) {
+    let a = &c.next.action
+    let first = if a.point < a.mark { a.point } else { a.mark }
+    var p = zeroed(SelectionPoint)
+    while p.offset < first { next_cluster(c.job, &p) }
+    position(b, p.line, p.column)
+}
+
+fn seek_selection(job: *Job, p: *SelectionPoint, target: *json.Value) -> bool {
+    let line = coordinate(target, "line")
+    let col = coordinate(target, "character")
+    while p.line < line || (p.line == line && p.column < col) {
+        if p.offset == job.active_size { return false }
+        next_cluster(job, p)
+    }
+    p.line == line && p.column == col
+}
+
+// A nested chain has its starts in reverse source order and its ends in
+// source order. One forward scan checks containment and resolves every
+// endpoint against the immutable snapshot. Publish only a complete path.
+fn selection_ranges(c: *Client, result: *json.Value) -> bool {
+    if result == null { return false }
+    if result.kind == json.NIL { return true }
+    if result.kind != json.ARRAY || result.first == null || result.first.next != null { return false }
+    var ranges = zeroed([MAX_SELECTION_RANGES]*json.Value)
+    var item = result.first
+    var n = 0
+    while item != null {
+        if n == ranges.len { return false }
+        ranges[n] = json.field(item, "range")
+        item = json.field(item, "parent")
+        n += 1
+    }
+    var starts = zeroed([MAX_SELECTION_RANGES]SelectionPoint)
+    var p = zeroed(SelectionPoint)
+    var k = n
+    while k > 0 {
+        k -= 1
+        if !seek_selection(c.job, &p, json.field(ranges[k], "start")) { return false }
+        starts[k] = p
+    }
+    let r = c.next
+    let backward = r.action.point < r.action.mark
+    let first = if backward { r.action.point } else { r.action.mark }
+    let last = if backward { r.action.mark } else { r.action.point }
+    if p.offset > first { return false }
+    let steps = mem.alloc_array(SelectionStep, r.storage, n + 1)
+    var count = 1 // The UI saves the original selection in slot zero.
+    for i in 0..n {
+        let prev = p.offset
+        if !seek_selection(c.job, &p, json.field(ranges[i], "end")) || p.offset < first { return false }
+        let start = &starts[i]
+        if i > 0 && prev == p.offset && starts[i - 1].offset == start.offset { return false }
+        if p.offset < last || (p.offset == last && start.offset == first) { continue }
+        steps[count] = if backward {
+            SelectionStep { point: start.offset, mark: p.offset, row: start.row, goal: -1 }
+        } else { SelectionStep { point: p.offset, mark: start.offset, row: p.row, goal: -1 } }
+        count += 1
+    }
+    r.selection = slice_from(steps, count)
+    true
+}
