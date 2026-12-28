@@ -1084,7 +1084,7 @@ fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
-fn exercise(ctx: *Context, input: *u8, run: fn(*ed.Editor, *u8) -> i64) -> i64 {
+fn exercise(ctx: *Context, input: *u8, comptime run: fn(*ed.Editor, *u8) -> i64) -> i64 {
     let a = ctx.mem
     let e = mem.alloc_one(ed.Editor, a)
     ed.init(e, a)
@@ -1093,8 +1093,7 @@ fn exercise(ctx: *Context, input: *u8, run: fn(*ed.Editor, *u8) -> i64) -> i64 {
     e.window.height = 660
     lsp.init(&e.language, e.entries, null)
     let root = to_c(a, ctx.tmp)
-    if !ed.visit(e, mem.join(a, root, input)) { return 101 }
-    let status = run(e, root)
+    let status = if ed.visit(e, mem.join(a, root, input)) { run(e, root) } else { 101 }
     lsp.close(&e.language)
     ws.close(&e.buffers)
     mem.release(e.temp)
