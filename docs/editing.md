@@ -101,6 +101,8 @@ program unexecuted. Safe mode disables this integration.
 | Ctrl+F12 | `goto-type-definition` | Visit the inferred struct or enum with Jihoop 0.21.0 |
 | Shift+F12 | `find-references` | List uses of the name at the cursor |
 | Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
+| Ctrl+E | `expand-selection` | Select the next enclosing part of the code |
+| Ctrl+Shift+E | `shrink-selection` | Restore the previous selection or cursor |
 | Alt+Left, Alt+Right | `go-back`, `go-forward` | Return to a previous code location or revisit a jump |
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Shift+Space | `show-signature` | Highlight the active parameter in a call |
@@ -116,6 +118,12 @@ Press **Ctrl+Shift+Space** inside a call, even just after a comma while
 typing. The footer shows the active parameter beside the signature.
 Press the shortcut again to cycle through inferred signatures for a generic
 call. Press Escape or move the cursor to dismiss the hint.
+
+In `println(square(4))`, put the cursor just before `4`. Press **Ctrl+E**
+to select `4`, again for `(4)`, and once more for `square(4)`. Press
+**Ctrl+Shift+E** to go back one step. If you start with text selected,
+Jem keeps the whole selection inside each larger range. These commands
+use a Jihoop server with `selectionRangeProvider` and preserve undo history.
 
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.

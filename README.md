@@ -250,6 +250,7 @@ and keeps processing output in the background.
 | F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
 | Shift+F12 | [Find references in checked files](#jihoop-language-server) |
 | Ctrl+Shift+O | [Go to a symbol in the current file](#jihoop-language-server) |
+| Ctrl+E, Ctrl+Shift+E | [Expand the selection, shrink it one step](#jihoop-language-server) |
 | Alt+Left, Alt+Right | [Go back or forward through code locations](#jihoop-language-server) |
 | F1, Ctrl+Space | [Inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
@@ -422,6 +423,15 @@ You can also ask from an unfinished call. If a generic call has several
 inferred signatures, press the shortcut again to cycle through them.
 Press Escape or move the cursor to dismiss the hint.
 
+At the same `4`, press **Ctrl+E** (`expand-selection`) three times to select
+`4`, then `(4)`, then `square(4)`. **Ctrl+Shift+E** (`shrink-selection`) steps
+back to the original cursor or selection. You can start with a selection
+in either direction. Jem keeps up to 48 steps from one background request.
+Moving the cursor, changing tabs or editing an open `.jhp` file ends the sequence.
+
+Use a Jihoop server that advertises `selectionRangeProvider`. If the server
+lacks it, Jem shows a notice and leaves the selection in place.
+
 Open [outline.jhp](examples/outline.jhp) and press **Ctrl+Shift+O**
 (`goto-symbol`). **Symbols** lists the current file's checked declarations
 in source order, including unsaved changes. Filter by name (`Point`), kind
@@ -568,6 +578,8 @@ for unsaved callers, filtering, result limits and recovery.
 diagnostics and errors against a local test server.
 Use `jihoop test lsp/symbols lsp/symbol_changes lsp/symbol_replies lsp/large_symbols`
 for outlines, changed buffers, invalid replies and the server's symbol limit.
+Use `jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`
+for selection direction, stale ranges and Unicode boundaries.
 With jway and Vulkan, `jihoop test lsp_ui` checks the underline, F12,
 Ctrl+F12, Shift+F12, Ctrl+Shift+O, Back and Forward, the definition picker,
 parameter hints, completion and both quick fix previews in a private display.

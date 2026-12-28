@@ -256,6 +256,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | F12, Ctrl+F12 | [심벌 정의로 이동, 타입 정의로 이동](#jihoop-언어-서버) |
 | Shift+F12 | [검사한 파일에서 참조 찾기](#jihoop-언어-서버) |
 | Ctrl+Shift+O | [현재 파일의 심벌로 이동](#jihoop-언어-서버) |
+| Ctrl+E, Ctrl+Shift+E | [선택 영역 확대, 한 단계 축소](#jihoop-언어-서버) |
 | Alt+Left, Alt+Right | [코드 이동 기록에서 뒤로 가기, 앞으로 가기](#jihoop-언어-서버) |
 | F1, Ctrl+Space | [이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
 | Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
@@ -427,6 +428,16 @@ Jihoop 0.21.0은 참조 목록을 나누어 보냅니다. Jem은 참조를 최�
 추론된 시그니처가 여러 개라면 같은 단축키를 다시 눌러 차례로 확인하세요.
 Escape를 누르거나 커서를 옮기면 안내가 사라집니다.
 
+같은 자리에서 **Ctrl+E**(`expand-selection`)를 세 번 눌러 보세요.
+`4`, `(4)`, `square(4)` 순서로 선택 영역이 넓어집니다.
+**Ctrl+Shift+E**(`shrink-selection`)로 한 단계씩 줄이면 처음 커서 위치나
+선택 영역으로 돌아갑니다. 오른쪽에서 왼쪽으로 선택한 상태에서도 쓸 수 있습니다.
+Jem은 백그라운드에서 한 번 요청해 최대 48단계를 기억합니다. 커서를 옮기거나
+탭을 바꾸거나 열려 있는 `.jhp` 파일을 수정하면 이 기록을 지웁니다.
+
+Jihoop 언어 서버가 `selectionRangeProvider`를 지원해야 합니다.
+지원하지 않으면 안내 문구가 나타나고 선택 영역은 그대로 유지됩니다.
+
 [outline.jhp](examples/outline.jhp)를 열고 **Ctrl+Shift+O**(`goto-symbol`)를
 누르세요. **Symbols** 목록에는 저장하지 않은 변경 사항까지 반영해 서버가
 검사한 현재 파일의 선언이 소스 순서대로 나타납니다. 이름(`거리`)이나
@@ -575,6 +586,8 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 그사이에 도착한 진단, 오류 처리를 검사합니다.
 `jihoop test lsp/symbols lsp/symbol_changes lsp/symbol_replies lsp/large_symbols`로
 심벌 목록과 버퍼 변경, 잘못된 응답, 서버의 심벌 개수 제한을 확인합니다.
+`jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`로
+선택 방향과 유니코드 문자 경계를 확인하고 오래된 응답을 무시하는지 검사합니다.
 jway와 Vulkan이 있다면 `jihoop test lsp_ui`로 비공개 화면에서 밑줄,
 F12, Ctrl+F12, Shift+F12, Ctrl+Shift+O 이동, 뒤로 가기와 앞으로 가기, 정의 선택 목록,
 매개변수 안내, 자동 완성과 두 가지 빠른 수정 미리 보기를 확인할 수 있습니다.

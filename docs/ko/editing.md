@@ -102,6 +102,8 @@ Jem은 컴파일러가 처음 발견한 오류에 밑줄을 긋고 하단에 원
 | Ctrl+F12 | `goto-type-definition` | Jihoop 0.21.0에서 추론된 구조체나 열거형의 선언으로 이동 |
 | Shift+F12 | `find-references` | 커서에 있는 이름을 사용한 곳 찾기 |
 | Ctrl+Shift+O | `goto-symbol` | 현재 파일의 선언 목록에서 찾기 |
+| Ctrl+E | `expand-selection` | 현재 코드를 감싸는 범위로 선택 영역 확대 |
+| Ctrl+Shift+E | `shrink-selection` | 이전 선택 영역 또는 커서 위치로 복원 |
 | Alt+Left, Alt+Right | `go-back`, `go-forward` | 이전 코드 위치로 돌아가거나 방문했던 곳으로 다시 이동 |
 | F1 | `show-hover` | 커서에 있는 이름의 시그니처나 타입 보기 |
 | Ctrl+Shift+Space | `show-signature` | 함수 호출에서 현재 매개변수 보기 |
@@ -118,6 +120,13 @@ Escape를 누르면 이동을 취소합니다.
 매개변수가 표시됩니다. 쉼표를 입력한 직후에도 쓸 수 있습니다. 제네릭 함수
 호출에서 추론된 시그니처가 여러 개라면 같은 단축키를 다시 눌러 차례로
 확인하세요. Escape를 누르거나 커서를 옮기면 안내가 사라집니다.
+
+`println(square(4))`에서 `4` 바로 앞에 커서를 놓고 **Ctrl+E**를 눌러 보세요.
+누를 때마다 `4`, `(4)`, `square(4)` 순서로 선택 영역이 넓어집니다.
+**Ctrl+Shift+E**를 누르면 한 단계 전으로 돌아갑니다. 이미 선택한 텍스트가
+있으면 그 전체를 포함하는 범위로 넓어집니다. 두 명령에는
+`selectionRangeProvider`를 지원하는 Jihoop 언어 서버가 필요합니다.
+실행 취소 기록은 그대로 유지됩니다.
 
 자동 완성을 써 보려면 Jihoop 파일에 `pri`를 입력하고 Ctrl+Space를 누른 뒤
 `println`을 고르세요.
