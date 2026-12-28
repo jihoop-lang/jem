@@ -582,7 +582,8 @@ Use `jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`
 for selection direction, stale ranges and Unicode boundaries.
 With jway and Vulkan, `jihoop test lsp_ui` checks the underline, F12,
 Ctrl+F12, Shift+F12, Ctrl+Shift+O, Back and Forward, the definition picker,
-parameter hints, completion and both quick fix previews in a private display.
+selection expansion and shrinking, parameter hints, completion and both
+quick fix previews in a private display.
 
 `jihoop test input/version compile/linux` checks the version without opening
 a window and verifies the CPU and code segment for both Linux builds.

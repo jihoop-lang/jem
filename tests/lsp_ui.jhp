@@ -138,6 +138,40 @@ pub fn test_edit(ctx: *Context) {
     finish(w)
 }
 
+// Select a number, its delimiters and its call, then return to the first caret.
+pub fn test_selection(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let file: str = "선택 #1.jhp"
+    let code: str = "fn square(n: i64) = n * n\r\nprintln(square(4))\r\n"
+    write(ctx, file, code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+Home")
+    way.key(w, "Down")
+    way.key(w, "End")
+    for i in 0..3 { way.key(w, "Left") }
+    way.wait_pixels(w, fn img => px.caret(img, 980, 1, 15) && !px.has(img, 980, 26, 630, 300, 660, design.TEXT))
+    way.key(w, "Ctrl+e")
+    // Servers without selectionRangeProvider leave a notice at the original caret.
+    let img = way.wait_pixels(w, fn img => px.caret(img, 980, 1, 16) ||
+        (px.caret(img, 980, 1, 15) && px.has(img, 980, 26, 630, 300, 660, design.TEXT)))
+    if px.caret(img, 980, 1, 16) {
+        for i, expected in ["4", "(4)", "square(4)", "(4)", "4"] {
+            if i > 0 { way.key(w, if i < 3 { "Ctrl+e" } else { "Ctrl+Shift+e" }) }
+            way.key(w, "Ctrl+c")
+            way.sync(w)
+            expect_equal(way.clipboard_get(d), str(expected))
+            if i == 2 { screenshot(d, "lsp-selection") }
+        }
+        way.key(w, "Ctrl+Shift+e")
+        way.wait_pixels(w, fn img => px.caret(img, 980, 1, 15))
+    }
+    expect_equal(read(ctx, file), code)
+    way.request_close(w)
+    finish(w)
+}
+
 // Revisit the use, type and binding within a file, retaining F12 on older servers.
 pub fn test_type_definition(ctx: *Context) {
     let file = "points.jhp"
