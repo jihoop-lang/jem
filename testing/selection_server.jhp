@@ -8,7 +8,7 @@ import std.text { join }
 fn span(a: *mem.Arena, start: i64, line: i64, end: i64, parent: str) -> str {
     let suffix = if parent.len == 0 { str("") } else { join(a, [`,"parent":`, parent], "") }
     join(a, [`{"range":{"start":{"line":1,"character":`, format(a, start),
-        `},"end":{"line":`, format(a, line), `,"character":`, format(a, end), "}}", suffix, "}"], "")
+            `},"end":{"line":`, format(a, line), `,"character":`, format(a, end), "}}", suffix, "}"], "")
 }
 
 fn selections(a: *mem.Arena, id: i64, params: *json.Value, step: i64) -> bool {
@@ -40,7 +40,7 @@ fn selections(a: *mem.Arena, id: i64, params: *json.Value, step: i64) -> bool {
         return true
     } else if step == 12 {
         send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id),
-            `,"error":{"code":-32803,"message":"Server cancelled"}}`], ""))
+                    `,"error":{"code":-32803,"message":"Server cancelled"}}`], ""))
         return true
     } else if step == 13 || step == 14 {
         var n = if step == 13 { 48 } else { 47 }

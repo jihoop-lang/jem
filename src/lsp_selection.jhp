@@ -16,7 +16,7 @@ fn next_cluster(job: *Job, p: *SelectionPoint) {
         p.column = 0
     } else {
         let n = if text[i] < 128 && text[i + 1] < 128 { 1 }
-            else { tui.glyph(text + i, job.active_size - i).bytes }
+        else { tui.glyph(text + i, job.active_size - i).bytes }
         p.offset += n
         p.column += n
     }
