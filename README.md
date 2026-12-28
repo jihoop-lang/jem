@@ -234,7 +234,8 @@ and keeps processing output in the background.
 Press **Ctrl+F**, type `한글` and press **Enter**. Use **F3** to select the
 next occurrence or **Shift+F3** to go back. Both directions wrap once.
 Search is case-sensitive and selects complete characters, including joined
-emoji. **Alt+X** lists `find`, `find-next` and `find-previous`.
+emoji. For example, searching for `👩` skips `👩‍⚕️`, and one **Backspace**
+deletes the entire `👩‍⚕️`. **Alt+X** lists `find`, `find-next` and `find-previous`.
 
 To change one occurrence, press **Ctrl+H** (`replace`), type `한글` and
 press **Enter**. Jem highlights the match, including one already selected.

@@ -1,4 +1,5 @@
 import std.task { Context }
+import std.testing { expect }
 import std.string { to_c }
 import "../src/buffer.jhp" as doc
 import "../src/files.jhp" as files
@@ -30,6 +31,23 @@ pub fn test_unicode() -> i64 {
     if !same(&d, "\n") || d.row != 1 { return 4 }
     mem.release(a)
     0
+}
+
+// Keep a joined emoji with a medical symbol whole in search, Backspace and undo.
+pub fn test_joined() {
+    let a = mem.arena()
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "a👩‍⚕️"
+    doc.load(&d, text, length(text))
+    doc.move(&d, d.size, false)
+    doc.erase(&d, true)
+    expect(same(&d, "a"))
+    doc.undo(&d)
+    expect(same(&d, text))
+    expect(!doc.find(&d, "👩", length("👩"), a))
+    expect(doc.find(&d, "👩‍⚕️", length("👩‍⚕️"), a))
+    mem.release(a)
 }
 
 // Move, erase and search across complete CRLF pairs, including an empty line.
