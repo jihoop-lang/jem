@@ -1,5 +1,5 @@
 import std.task { Context }
-import std.testing { expect }
+import std.testing { expect, expect_equal }
 import std.string { to_c }
 import std.text { repeat }
 import "../src/buffer.jhp" as doc
@@ -30,8 +30,8 @@ pub fn test_syntax() {
 }
 
 // Paint every non-overlapping exact match without disturbing a selection or its undo state.
-pub fn test_highlights() {
-    let a = mem.arena()
+pub fn test_highlights(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let text = "x\r\ny aaa é e"
@@ -59,12 +59,11 @@ pub fn test_highlights() {
     expect(d.point == 4 && d.mark == 1 && d.index == 1)
     doc.undo(&d)
     expect(same(&d, text))
-    mem.release(a)
 }
 
 // Scrolling into a repeated multiline pattern keeps the same non-overlapping candidates.
-pub fn test_highlight_scroll() {
-    let a = mem.arena()
+pub fn test_highlight_scroll(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let text = "x\r\nx\r\nx\r\nx"
@@ -79,33 +78,32 @@ pub fn test_highlight_scroll() {
             p = doc.next(&d, p)
         }
     }
-    mem.release(a)
 }
 
 // Delete Hangul, accented text and joined emoji by cluster.
-pub fn test_unicode() -> i64 {
-    let a = mem.arena()
+pub fn test_unicode(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let s = "한é👩‍💻\n끝"
     doc.load(&d, s, length(s))
     doc.move(&d, doc.finish(&d, 0), false)
-    if doc.column(&d) != 5 { return 1 }
+    expect_equal(doc.column(&d), 5)
     doc.erase(&d, true)
-    if !same(&d, "한é\n끝") { return 2 }
+    expect(same(&d, "한é\n끝"))
     doc.erase(&d, true)
     doc.erase(&d, true)
-    if !same(&d, "\n끝") || doc.insert(&d, "\xff", 1) { return 3 }
+    expect(same(&d, "\n끝"))
+    expect(!doc.insert(&d, "\xff", 1))
     doc.vertical(&d, 1, false)
     doc.erase(&d, false)
-    if !same(&d, "\n") || d.row != 1 { return 4 }
-    mem.release(a)
-    0
+    expect(same(&d, "\n"))
+    expect_equal(d.row, 1)
 }
 
 // Keep a joined emoji with a medical symbol whole in search, Backspace and undo.
-pub fn test_joined() {
-    let a = mem.arena()
+pub fn test_joined(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let text = "a👩‍⚕️"
@@ -117,48 +115,58 @@ pub fn test_joined() {
     expect(same(&d, text))
     expect(!doc.find(&d, "👩", length("👩"), a))
     expect(doc.find(&d, "👩‍⚕️", length("👩‍⚕️"), a))
-    mem.release(a)
 }
 
 // Move, erase and search across complete CRLF pairs, including an empty line.
-pub fn test_crlf() -> i64 {
-    let a = mem.arena()
+pub fn test_crlf(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let text = "한\r\n\r\né\r\n"
     doc.load(&d, text, length(text))
-    if doc.finish(&d, 0) != 3 || doc.locate(&d, 0, 99) != 3 || doc.next(&d, 3) != 5 ||
-        doc.previous(&d, 5) != 3 { return 1 }
+    expect_equal(doc.finish(&d, 0), 3)
+    expect_equal(doc.locate(&d, 0, 99), 3)
+    expect_equal(doc.next(&d, 3), 5)
+    expect_equal(doc.previous(&d, 5), 3)
     doc.move(&d, 3, false)
     doc.vertical(&d, 1, false)
-    if d.point != 5 || d.row != 1 || doc.column(&d) != 0 { return 2 }
+    expect(d.point == 5 && d.row == 1)
+    expect_equal(doc.column(&d), 0)
     doc.vertical(&d, 1, false)
-    if d.point != 10 || d.row != 2 || doc.column(&d) != 1 { return 3 }
+    expect(d.point == 10 && d.row == 2)
+    expect_equal(doc.column(&d), 1)
     doc.erase(&d, false)
-    if !same(&d, "한\r\n\r\né") { return 4 }
+    expect(same(&d, "한\r\n\r\né"))
     doc.undo(&d)
     doc.move(&d, 5, false)
     doc.erase(&d, true)
-    if !same(&d, "한\r\né\r\n") || d.row != 0 || d.point != 3 { return 5 }
+    expect(same(&d, "한\r\né\r\n"))
+    expect(d.row == 0 && d.point == 3)
     doc.undo(&d)
-    if !same(&d, text) || d.point != 5 || d.row != 1 || doc.find(&d, "\r", 1, a) ||
-        doc.find(&d, "\n", 1, a) || !doc.find(&d, "한\r\n", 5, a) || d.mark != 0 || d.point != 5 { return 6 }
+    expect(same(&d, text))
+    expect(d.point == 5 && d.row == 1)
+    expect(!doc.find(&d, "\r", 1, a))
+    expect(!doc.find(&d, "\n", 1, a))
+    expect(doc.find(&d, "한\r\n", 5, a))
+    expect(d.mark == 0 && d.point == 5)
     // An edit can turn a lone CR into part of a line break.
     doc.load(&d, "a\rx\nb\r", 6)
     doc.move(&d, 2, false)
     doc.erase(&d, false)
-    if !same(&d, "a\r\nb\r") || d.point != 3 || d.row != 1 || doc.finish(&d, 3) != 5 { return 7 }
+    expect(same(&d, "a\r\nb\r"))
+    expect(d.point == 3 && d.row == 1)
+    expect_equal(doc.finish(&d, 3), 5)
     doc.undo(&d)
-    if !same(&d, "a\rx\nb\r") || d.point != 2 || d.row != 0 { return 8 }
+    expect(same(&d, "a\rx\nb\r"))
+    expect(d.point == 2 && d.row == 0)
     doc.redo(&d)
-    if !same(&d, "a\r\nb\r") || d.point != 3 || d.row != 1 { return 9 }
-    mem.release(a)
-    0
+    expect(same(&d, "a\r\nb\r"))
+    expect(d.point == 3 && d.row == 1)
 }
 
 // Track a bookmark through edits, undo and redo without moving the undo cursor.
-pub fn test_bookmark() -> i64 {
-    let a = mem.arena()
+pub fn test_bookmark(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     d.id = 7
@@ -171,27 +179,33 @@ pub fn test_bookmark() -> i64 {
     doc.replace(&d, 0, 0, "한\r\n", 5)
     doc.replace(&d, 11, 11, "!", 1)
     let version = d.version
-    if !doc.restore(&d, &original) || d.point != 12 || d.mark != 12 || d.row != 2 || d.goal != -1 ||
-        d.index != 2 || d.version != version { return 1 }
+    expect(doc.restore(&d, &original))
+    expect(d.point == 12 && d.mark == 12 && d.row == 2)
+    expect(d.goal == -1 && d.index == 2 && d.version == version)
     var later = doc.bookmark(&d)
     doc.undo(&d)
     doc.undo(&d)
-    if !doc.restore(&d, &later) || d.point != 6 || d.mark != 6 || d.row != 1 || d.index != 0 { return 2 }
-    if !doc.restore(&d, &original) || d.point != 6 || d.mark != 10 || d.goal != 12 || !same(&d, source) { return 3 }
+    expect(doc.restore(&d, &later))
+    expect(d.point == 6 && d.mark == 6 && d.row == 1)
+    expect_equal(d.index, 0)
+    expect(doc.restore(&d, &original))
+    expect(d.point == 6 && d.mark == 10 && d.goal == 12)
+    expect(same(&d, source))
     doc.redo(&d)
-    if !doc.restore(&d, &original) || d.point != 11 || d.mark != 11 || d.row != 2 { return 4 }
+    expect(doc.restore(&d, &original))
+    expect(d.point == 11 && d.mark == 11 && d.row == 2)
     doc.redo(&d)
-    if !doc.restore(&d, &original) || d.point != 12 || d.mark != 12 || d.index != 2 { return 5 }
+    expect(doc.restore(&d, &original))
+    expect(d.point == 12 && d.mark == 12 && d.index == 2)
     d.id = 8
     doc.move(&d, 0, false)
-    if doc.restore(&d, &later) || d.point != 0 { return 6 }
-    mem.release(a)
-    0
+    expect(!doc.restore(&d, &later))
+    expect_equal(d.point, 0)
 }
 
 // Snap joined CRLF pairs and clamp the saved visual column on a discarded redo branch.
-pub fn test_bookmark_boundaries() -> i64 {
-    let a = mem.arena()
+pub fn test_bookmark_boundaries(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     doc.load(&d, "a\rx\nb", 5)
@@ -199,45 +213,50 @@ pub fn test_bookmark_boundaries() -> i64 {
     var middle = doc.bookmark(&d)
     doc.erase(&d, false)
     doc.move(&d, 0, false)
-    if !doc.restore(&d, &middle) || d.point != 3 || d.row != 1 || !same(&d, "a\r\nb") { return 1 }
+    expect(doc.restore(&d, &middle))
+    expect(d.point == 3 && d.row == 1)
+    expect(same(&d, "a\r\nb"))
     doc.insert(&d, "123", 3)
     var discarded = doc.bookmark(&d)
     doc.undo(&d)
     doc.insert(&d, "👩‍💻한", length("👩‍💻한"))
-    if !doc.restore(&d, &discarded) || d.row != 1 || d.point != length("a\r\n👩‍💻") ||
-        doc.column(&d) != 2 || d.mark != d.point { return 2 }
+    expect(doc.restore(&d, &discarded))
+    expect_equal(d.row, 1)
+    expect_equal(d.point, length("a\r\n👩‍💻"))
+    expect_equal(doc.column(&d), 2)
+    expect_equal(d.mark, d.point)
     doc.load(&d, "z", 1)
-    if !doc.restore(&d, &discarded) || d.point != 1 || d.mark != 1 || d.row != 0 { return 3 }
-    mem.release(a)
-    0
+    expect(doc.restore(&d, &discarded))
+    expect(d.point == 1 && d.mark == 1 && d.row == 0)
 }
 
 // Restore multi-line selections and discard redo after a new edit.
-pub fn test_history() -> i64 {
-    let a = mem.arena()
+pub fn test_history(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     doc.load(&d, "a\nb\nc", 5)
     doc.move(&d, 1, false)
     doc.move(&d, 4, true)
     doc.insert(&d, "12\n", 3)
-    if !same(&d, "a12\nc") || d.row != 1 { return 1 }
+    expect(same(&d, "a12\nc"))
+    expect_equal(d.row, 1)
     doc.undo(&d)
-    if !same(&d, "a\nb\nc") || d.point != 4 || d.mark != 1 || d.saved != d.state { return 2 }
+    expect(same(&d, "a\nb\nc"))
+    expect(d.point == 4 && d.mark == 1 && d.saved == d.state)
     doc.redo(&d)
     doc.insert(&d, "x", 1)
     doc.undo(&d)
     doc.undo(&d)
     doc.insert(&d, "3", 1)
     doc.redo(&d)
-    if !same(&d, "a3c") || d.row != 0 { return 3 }
-    mem.release(a)
-    0
+    expect(same(&d, "a3c"))
+    expect_equal(d.row, 0)
 }
 
 // Restore the chosen caret within a batch edit on redo, without splitting a cluster.
-pub fn test_edit_destination() -> i64 {
-    let a = mem.arena()
+pub fn test_edit_destination(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let text = "let x = 1\r\nprintln(x)"
@@ -247,62 +266,71 @@ pub fn test_edit_destination() -> i64 {
     doc.move(&d, 5, false)
     doc.move(&d, 4, true)
     let n = length(change)
-    if doc.replace_to(&d, 4, d.size - 1, change, n, n + 1) || !same(&d, text) || d.index != 0 { return 1 }
-    if !doc.replace_to(&d, 4, d.size - 1, change, n, 3) ||
-        d.row != 0 || d.point != 7 || d.mark != 7 || !same(&d, result) { return 2 }
+    expect(!doc.replace_to(&d, 4, d.size - 1, change, n, n + 1))
+    expect(same(&d, text))
+    expect_equal(d.index, 0)
+    expect(doc.replace_to(&d, 4, d.size - 1, change, n, 3))
+    expect(d.row == 0 && d.point == 7 && d.mark == 7)
+    expect(same(&d, result))
     doc.undo(&d)
-    if !same(&d, text) || d.point != 4 || d.mark != 5 || d.state != d.saved { return 3 }
+    expect(same(&d, text))
+    expect(d.point == 4 && d.mark == 5 && d.state == d.saved)
     doc.redo(&d)
-    if !same(&d, result) || d.point != 7 || d.row != 0 || d.index != 1 { return 4 }
-    if !doc.replace_to(&d, 0, d.size, "é\r\n한", 8, 1) || d.point != 3 { return 5 }
-    if !doc.replace_to(&d, 0, d.size, "b\r\nb", 4, 2) || d.point != 3 || d.row != 1 { return 6 }
+    expect(same(&d, result))
+    expect(d.point == 7 && d.row == 0 && d.index == 1)
+    expect(doc.replace_to(&d, 0, d.size, "é\r\n한", 8, 1))
+    expect_equal(d.point, 3)
+    expect(doc.replace_to(&d, 0, d.size, "b\r\nb", 4, 2))
+    expect(d.point == 3 && d.row == 1)
     doc.undo(&d)
     doc.redo(&d)
-    if !same(&d, "b\r\nb") || d.point != 3 || d.mark != 3 || d.row != 1 { return 7 }
-    mem.release(a)
-    0
+    expect(same(&d, "b\r\nb"))
+    expect(d.point == 3 && d.mark == 3 && d.row == 1)
 }
 
 // Round trip UTF-8 and refuse to overwrite external changes.
-pub fn test_disk(ctx: *Context) -> i64 {
-    let a = mem.arena()
+pub fn test_disk(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     var f = zeroed(files.File)
     doc.init(&d, a)
     files.init(&f, a)
     let path = mem.join(a, to_c(a, ctx.tmp), "/file")
-    if !files.open(&f, path, &d, files.read(path, a, doc.LIMIT)) || f.exists { return 1 }
+    expect(files.open(&f, path, &d, files.read(path, a, doc.LIMIT)))
+    expect(!f.exists)
     doc.insert(&d, "abc", 3)
-    if files.save(&f, f.path, &d, a) != null { return 2 }
+    expect(files.save(&f, f.path, &d, a) == null)
     doc.insert(&d, "d", 1)
-    if files.save(&f, f.path, &d, a) != null ||
-       !files.open(&f, path, &d, files.read(path, a, doc.LIMIT)) || !same(&d, "abcd") { return 3 }
+    expect(files.save(&f, f.path, &d, a) == null)
+    expect(files.open(&f, path, &d, files.read(path, a, doc.LIMIT)))
+    expect(same(&d, "abcd"))
     os_unlink(path)
     let fd = os_create_private(path)
     os_write(fd, "abcd!", 5)
     os_close(fd)
     doc.insert(&d, "x", 1)
-    if files.save(&f, f.path, &d, a) == null || os_file_info(path, true).size != 5 || d.state == d.saved { return 4 }
+    expect(files.save(&f, f.path, &d, a) != null)
+    expect_equal(os_file_info(path, true).size, 5)
+    expect(d.state != d.saved)
     os_unlink(path)
-    mem.release(a)
-    0
 }
 
 // Search across the gap, wrap and skip matches inside clusters.
-pub fn test_search() -> i64 {
-    let a = mem.arena()
+pub fn test_search(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let text = "é 한글\n여기 👩‍💻"
     doc.load(&d, text, length(text))
     doc.insert(&d, "x", 1)
-    if doc.find(&d, "e", 1, a) || doc.find(&d, "💻", 4, a) { return 1 }
-    if !doc.find(&d, "글\n여", 7, a) || d.row != 1 { return 2 }
+    expect(!doc.find(&d, "e", 1, a))
+    expect(!doc.find(&d, "💻", 4, a))
+    expect(doc.find(&d, "글\n여", 7, a))
+    expect_equal(d.row, 1)
     doc.insert(&d, "!", 1)
-    if !same(&d, "xé 한!기 👩‍💻") { return 3 }
-    if !doc.find(&d, "xé", 4, a) || d.mark != 0 || d.point != 4 { return 4 }
-    mem.release(a)
-    0
+    expect(same(&d, "xé 한!기 👩‍💻"))
+    expect(doc.find(&d, "xé", 4, a))
+    expect(d.mark == 0 && d.point == 4)
 }
 
 // Fall back through a long repeated prefix and find the exact match ending at EOF.
@@ -321,60 +349,74 @@ pub fn test_search_prefix(ctx: *Context) {
 }
 
 // Search backward across the gap without selecting part of a cluster or CRLF.
-pub fn test_reverse_search() -> i64 {
-    let a = mem.arena()
+pub fn test_reverse_search(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let text = "한\r\n글 é 👩‍💻 한\r\n글"
     doc.load(&d, text, length(text))
     doc.insert(&d, "x", 1)
-    if d.gap != 6 || !doc.find_previous(&d, "한\r\n글", 8, a) ||
-        d.point != d.size || d.row != 2 { return 1 }
-    if !doc.find_previous(&d, "한\r\n글", 8, a) || d.mark != 1 || d.point != 9 || d.row != 1 { return 2 }
-    if doc.find_previous(&d, "e", 1, a) || doc.find_previous(&d, "💻", 4, a) ||
-        doc.find_previous(&d, "\n", 1, a) || doc.find_previous(&d, "", 0, a) ||
-        d.mark != 1 || d.point != 9 || d.row != 1 { return 3 }
+    expect_equal(d.gap, 6)
+    expect(doc.find_previous(&d, "한\r\n글", 8, a))
+    expect(d.point == d.size && d.row == 2)
+    expect(doc.find_previous(&d, "한\r\n글", 8, a))
+    expect(d.mark == 1 && d.point == 9 && d.row == 1)
+    expect(!doc.find_previous(&d, "e", 1, a))
+    expect(!doc.find_previous(&d, "💻", 4, a))
+    expect(!doc.find_previous(&d, "\n", 1, a))
+    expect(!doc.find_previous(&d, "", 0, a))
+    expect(d.mark == 1 && d.point == 9 && d.row == 1)
     doc.load(&d, "ababa", 5)
     doc.move(&d, 5, false)
-    if !doc.find_previous(&d, "aba", 3, a) || d.mark != 2 || d.point != 5 { return 4 }
-    mem.release(a)
-    0
+    expect(doc.find_previous(&d, "aba", 3, a))
+    expect(d.mark == 2 && d.point == 5)
 }
 
 // Replace intact matches across the gap in one step and keep undo after a no-op.
-pub fn test_replace_all() -> i64 {
-    let a = mem.arena()
+pub fn test_replace_all(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let text = "한\r\n글 x é 👩‍💻 한\r\n글!"
     let needle = "한\r\n글"
     doc.load(&d, text, length(text))
     doc.insert(&d, "x", 1)
-    if d.gap != 6 || doc.preview_all(&d, needle, 8, a) != 2 || d.mark != 1 || d.point != 9 { return 1 }
+    expect_equal(d.gap, 6)
+    expect_equal(doc.preview_all(&d, needle, 8, a), 2)
+    expect(d.mark == 1 && d.point == 9)
     doc.move(&d, 9, false)
     doc.move(&d, 1, true)
     let version = d.version
-    if doc.replace_all(&d, "e", 1, "", 0, a) != 0 || doc.replace_all(&d, "💻", 4, "", 0, a) != 0 ||
-        doc.replace_all(&d, "\n", 1, "", 0, a) != 0 || doc.replace_all(&d, "", 0, "x", 1, a) != 0 ||
-        doc.replace_all(&d, "x", 1, "\xff", 1, a) >= 0 || d.version != version { return 2 }
-    if doc.replace_all(&d, needle, 8, "둘", 3, a) != 2 || !same(&d, "x둘 x é 👩‍💻 둘!") ||
-        d.version != version + 1 || d.row != 0 || d.point != d.size - 1 || d.mark != d.point { return 3 }
+    expect_equal(doc.replace_all(&d, "e", 1, "", 0, a), 0)
+    expect_equal(doc.replace_all(&d, "💻", 4, "", 0, a), 0)
+    expect_equal(doc.replace_all(&d, "\n", 1, "", 0, a), 0)
+    expect_equal(doc.replace_all(&d, "", 0, "x", 1, a), 0)
+    expect(doc.replace_all(&d, "x", 1, "\xff", 1, a) < 0)
+    expect_equal(d.version, version)
+    expect_equal(doc.replace_all(&d, needle, 8, "둘", 3, a), 2)
+    expect(same(&d, "x둘 x é 👩‍💻 둘!"))
+    expect(d.version == version + 1 && d.row == 0 && d.point == d.size - 1)
+    expect_equal(d.mark, d.point)
     doc.undo(&d)
-    if d.mark != 9 || d.point != 1 || d.row != 0 || !same(&d, "x한\r\n글 x é 👩‍💻 한\r\n글!") { return 4 }
-    if doc.replace_all(&d, needle, 8, needle, 8, a) != 0 { return 5 }
+    expect(d.mark == 9 && d.point == 1 && d.row == 0)
+    expect(same(&d, "x한\r\n글 x é 👩‍💻 한\r\n글!"))
+    expect_equal(doc.replace_all(&d, needle, 8, needle, 8, a), 0)
     doc.redo(&d)
-    if !same(&d, "x둘 x é 👩‍💻 둘!") || d.point != d.size - 1 { return 6 }
+    expect(same(&d, "x둘 x é 👩‍💻 둘!"))
+    expect_equal(d.point, d.size - 1)
     doc.load(&d, "aaaaa", 5)
-    if doc.preview_all(&d, "aa", 2, a) != 2 || doc.replace_all(&d, "aa", 2, "aaa", 3, a) != 2 ||
-        !same(&d, "aaaaaaa") || d.point != 6 { return 7 }
-    if doc.replace_all(&d, "aa", 2, "", 0, a) != 3 || !same(&d, "a") || d.point != 0 { return 8 }
-    mem.release(a)
-    0
+    expect_equal(doc.preview_all(&d, "aa", 2, a), 2)
+    expect_equal(doc.replace_all(&d, "aa", 2, "aaa", 3, a), 2)
+    expect(same(&d, "aaaaaaa"))
+    expect_equal(d.point, 6)
+    expect_equal(doc.replace_all(&d, "aa", 2, "", 0, a), 3)
+    expect(same(&d, "a"))
+    expect_equal(d.point, 0)
 }
 
 // Reject overflow before editing and delete millions of matches in one undo step.
-pub fn test_replace_limit() -> i64 {
-    let a = mem.arena()
+pub fn test_replace_limit(ctx: *Context) {
+    let a = ctx.mem
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     let source = mem.alloc(a, doc.LIMIT)
@@ -382,19 +424,22 @@ pub fn test_replace_limit() -> i64 {
     doc.load(&d, source, doc.LIMIT)
     doc.move(&d, 2, false)
     let version = d.version
-    if doc.replace_all(&d, "aa", 2, "bbb", 3, a) >= 0 || d.point != 2 || d.size != doc.LIMIT ||
-        d.version != version || d.index != 0 || !equal_bytes(d.data, source, d.size) { return 1 }
+    expect(doc.replace_all(&d, "aa", 2, "bbb", 3, a) < 0)
+    expect(d.point == 2 && d.size == doc.LIMIT && d.version == version)
+    expect_equal(d.index, 0)
+    expect(equal_bytes(d.data, source, d.size))
     // The first two expansions fit. Refuse the whole change at the third.
     doc.load(&d, source, doc.LIMIT - 2)
-    if doc.replace_all(&d, "aa", 2, "bbb", 3, a) >= 0 || d.size != doc.LIMIT - 2 ||
-        d.index != 0 || !equal_bytes(d.data, source, d.size) { return 5 }
+    expect(doc.replace_all(&d, "aa", 2, "bbb", 3, a) < 0)
+    expect(d.size == doc.LIMIT - 2 && d.index == 0)
+    expect(equal_bytes(d.data, source, d.size))
     doc.load(&d, source, doc.LIMIT)
     doc.move(&d, 2, false)
-    if doc.replace_all(&d, "aa", 2, "", 0, a) != doc.LIMIT / 2 || d.size != 0 || d.index != 1 { return 2 }
+    expect_equal(doc.replace_all(&d, "aa", 2, "", 0, a), doc.LIMIT / 2)
+    expect(d.size == 0 && d.index == 1)
     doc.undo(&d)
-    if d.point != 2 || d.size != doc.LIMIT || d.state != d.saved || !equal_bytes(d.data, source, d.size) { return 3 }
+    expect(d.point == 2 && d.size == doc.LIMIT && d.state == d.saved)
+    expect(equal_bytes(d.data, source, d.size))
     doc.redo(&d)
-    if d.size != 0 || d.point != 0 { return 4 }
-    mem.release(a)
-    0
+    expect(d.size == 0 && d.point == 0)
 }

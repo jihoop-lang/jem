@@ -17,7 +17,7 @@ pub fn test_discover(ctx: *Context) {
     write(ctx, ".hidden/한 글", "new")
     write(ctx, "other work/change", "line\n")
     run(ctx, ["git", "-C", "other work", "add", "change"])
-    expect_equal(repo.discover(), 0)
+    repo.discover(ctx.mem)
 }
 
 // Keep rename pairs, literal pathspecs and separate staged, unstaged and new file diffs.
@@ -33,13 +33,13 @@ pub fn test_preview(ctx: *Context) {
     run(ctx, ["git", "-C", "repo", "add", "-u"])
     replace_file(ctx, "repo/:(glob)*", "work\n")
     write(ctx, "repo/-new\nline", "new content\n")
-    expect_equal(repo.preview(), 0)
+    repo.preview(ctx.mem)
 }
 
 // Read unmerged paths and reject truncated status and incomplete rename records.
 pub fn test_conflict(ctx: *Context) {
     identity(ctx)
-    expect_equal(repo.conflict(), 0)
+    repo.conflict(ctx.mem)
 }
 
 // Filter real conflicts and skip detached or behind branches in batch operations.
@@ -67,7 +67,7 @@ pub fn test_branches(ctx: *Context) {
     run(ctx, ["git", "-C", "behind", "commit", "--allow-empty", "-qm", "advance"])
     run(ctx, ["git", "-C", "behind", "checkout", "-q", "main"])
     run(ctx, ["git", "-C", "behind", "branch", "--set-upstream-to=next"])
-    expect_equal(repo.branches(), 0)
+    repo.branches(ctx.mem)
 }
 
 // Retain checked paths and discard obsolete diff output during a live reorder.
@@ -78,7 +78,7 @@ pub fn test_reorder(ctx: *Context) {
     write(ctx, "z/old", "original\n")
     write(ctx, "incoming", "incoming\n")
     write(ctx, "replace", "updated\n")
-    expect_equal(repo.reorder(), 0)
+    repo.reorder(ctx.mem)
 }
 
 // Bound binary Git output, huge checkpoints and many-line previews.
@@ -88,7 +88,7 @@ pub fn test_limits(ctx: *Context) {
     run(ctx, ["truncate", "-s", "1048600", "repo/binary"])
     run(ctx, ["git", "-C", "repo", "add", "binary"])
     run(ctx, ["truncate", "-s", "8388609", "repo/large"])
-    expect_equal(repo.limits(), 0)
+    repo.limits(ctx.mem)
 }
 
 // Stage one literal filename and unstage on an unborn branch without losing edits.
@@ -97,7 +97,7 @@ pub fn test_literal(ctx: *Context) {
     run(ctx, ["git", "init", "-q", "-b", "main", "repo"])
     write(ctx, "repo/:(glob)*", "literal\n")
     write(ctx, "repo/other", "untouched\n")
-    expect_equal(repo.literal(), 0)
+    repo.literal(ctx.mem)
     expect_command(ctx, ["git", "-C", "repo", "ls-files"], 0, exact(""), AnyOutput)
     expect_equal(read(ctx, "repo/:(glob)*"), "literal\n")
 }
@@ -111,7 +111,7 @@ pub fn test_guard(ctx: *Context) {
     write(ctx, "b/document", "old")
     write(ctx, "replacement", "new")
     write(ctx, "replacement2", "new")
-    expect_equal(repo.guard(), 0)
+    repo.guard(ctx.mem)
     expect_command(ctx, ["git", "-C", "a", "ls-files"], 0, exact(""), AnyOutput)
     expect_command(ctx, ["git", "-C", "b", "show", ":document"], 0, exact("new"), AnyOutput)
     expect_command(ctx, ["git", "-C", "b", "rev-parse", "--verify", "--quiet", "HEAD"], 1, AnyOutput, AnyOutput)
@@ -131,7 +131,7 @@ pub fn test_checkpoint(ctx: *Context) {
     write(ctx, "after", "after\n")
     write(ctx, "fresh", "new\n")
     write(ctx, "later", "later\n")
-    expect_equal(repo.checkpoint(), 0)
+    repo.checkpoint(ctx.mem)
     expect_command(ctx, ["git", "-C", "repo", "status", "--porcelain"], 0, exact(""), AnyOutput)
 }
 
@@ -143,7 +143,7 @@ pub fn test_index(ctx: *Context) {
     run(ctx, ["git", "-C", "repo", "add", "note"])
     run(ctx, ["git", "-C", "repo", "commit", "-qm", "base"])
     write(ctx, "later", "edited\n")
-    expect_equal(repo.index_only(), 0)
+    repo.index_only(ctx.mem)
     expect_command(ctx, ["git", "-C", "repo", "ls-files"], 0, exact(""), AnyOutput)
     expect_equal(read(ctx, "repo/note"), "edited\n")
 }
@@ -166,7 +166,7 @@ exit 1
     run(ctx, ["chmod", "+x", "b/.git/hooks/pre-commit"])
     run(ctx, ["git", "-C", "a", "add", "first"])
     run(ctx, ["git", "-C", "b", "add", "second"])
-    expect_equal(repo.retry(), 0)
+    repo.retry(ctx.mem)
     expect_command(ctx, ["git", "-C", "a", "log", "--format=%s"], 0, exact("first\n"), AnyOutput)
     expect_command(ctx, ["git", "-C", "b", "log", "--format=%s"], 0, exact("retry b\n"), AnyOutput)
 }
@@ -182,7 +182,7 @@ pub fn test_upstream(ctx: *Context) {
     run(ctx, ["git", "-C", "client", "remote", "add", "origin", "../remotes/original"])
     run(ctx, ["git", "-C", "client", "push", "-qu", "origin", "main"])
     run(ctx, ["git", "-C", "client", "commit", "--allow-empty", "-qm", "pending"])
-    expect_equal(repo.upstream(), 0)
+    repo.upstream(ctx.mem)
     expect_command(ctx, ["git", "-C", "remotes/original", "log", "-1", "--format=%s", "main"], 0, exact("base\n"), AnyOutput)
     expect_command(ctx, ["git", "-C", "remotes/unexpected", "for-each-ref"], 0, exact(""), AnyOutput)
 }
@@ -191,7 +191,7 @@ pub fn test_upstream(ctx: *Context) {
 pub fn test_unavailable(ctx: *Context) {
     identity(ctx)
     run(ctx, ["git", "init", "-q", "-b", "main", "repo"])
-    expect_equal(repo.unavailable(), 0)
+    repo.unavailable(ctx.mem)
 }
 
 // Commit only staged files with distinct messages and push each reviewed upstream to local remotes.
@@ -212,7 +212,7 @@ pub fn test_batch(ctx: *Context) {
     write(ctx, "b/publish", "second")
     run(ctx, ["git", "-C", "a", "add", "publish"])
     run(ctx, ["git", "-C", "b", "add", "publish"])
-    expect_equal(repo.batch(), 0)
+    repo.batch(ctx.mem)
     expect_command(ctx, ["git", "-C", "remotes/a", "log", "-1", "--format=%s", "review"], 0, exact("한 글 $USER\n"), AnyOutput)
     expect_command(ctx, ["git", "-C", "remotes/b", "log", "-1", "--format=%s", "main"], 0, exact("second\n"), AnyOutput)
     expect_command(ctx, ["git", "-C", "remotes/a", "ls-tree", "--name-only", "review"], 0, exact("publish\n"), AnyOutput)

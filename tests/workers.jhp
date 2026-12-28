@@ -1,6 +1,8 @@
 import "../src/stream.jhp" as stream
 import "../src/buffer.jhp" as doc
 import std.arena as mem
+import std.task { Context }
+import std.testing { expect, expect_equal }
 import std.atomic { load_acquire }
 import std.bytes { length }
 import libjihoop.linux *
@@ -13,8 +15,8 @@ fn frame(b: *mem.Buffer, body: *u8) {
 }
 
 // Split UTF-8 and headers, skip bad JSON and reject oversized frames.
-pub fn test_fragments() -> i64 {
-    let a = mem.arena()
+pub fn test_fragments(ctx: *Context) {
+    let a = ctx.mem
     let p = mem.alloc_one(stream.Parser, a)
     p.data = mem.alloc(a, 8192)
     var m = zeroed(stream.Monitor)
@@ -24,25 +26,27 @@ pub fn test_fragments() -> i64 {
     frame(b, "{\"params\":[}")
     var i = 0
     while i < b.len {
-        if !stream.feed(p, &m, b.data + i, 1) { return 1 }
+        expect(stream.feed(p, &m, b.data + i, 1))
         i += 1
     }
-    if m.latest != 2 || m.messages != 3 || m.invalid != 1 { return 2 }
+    expect_equal(m.latest, 2)
+    expect_equal(m.messages, 3)
+    expect_equal(m.invalid, 1)
     let bad = "Content-Length: 8388609\r\n\r\n"
-    if stream.feed(p, &m, bad, length(bad)) { return 3 }
-    mem.release(a)
-    0
+    expect(!stream.feed(p, &m, bad, length(bad)))
 }
 
 // Keep editing during 25001 notifications and observe the last empty list.
-pub fn test_flood() -> i64 {
-    let a = mem.arena()
+pub fn test_flood(ctx: *Context) {
+    let a = ctx.mem
     let b = mem.buffer(a)
     var d = zeroed(doc.Doc)
     doc.init(&d, a)
     var pipe = zeroed(Pipe)
     var m = zeroed(stream.Monitor)
-    if os_pipe(&pipe) != 0 || os_nonblocking(pipe.write_fd, true) != 0 || !stream.start(&m, pipe.read_fd) { return 1 }
+    expect_equal(os_pipe(&pipe), 0)
+    expect_equal(os_nonblocking(pipe.write_fd, true), 0)
+    expect(stream.start(&m, pipe.read_fd))
     var i = 0
     while i < 25000 {
         frame(b, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///app.jhp\",\"diagnostics\":[{\"message\":\"error\"}]}}")
@@ -66,41 +70,46 @@ pub fn test_flood() -> i64 {
     while load_acquire(&m.status) == 0 && os_millis() < deadline { os_poll(null, 0, 1) }
     stream.close(&m)
     os_close(pipe.read_fd)
-    if edits == 0 || d.size != 0 { return 2 }
-    if m.status != 1 || m.messages != 25001 || m.latest != 0 || m.invalid != 0 { return 3 }
-    mem.release(a)
-    0
+    expect_equal(sent, b.len)
+    expect(edits > 0 && d.size == 0)
+    expect_equal(m.status, 1)
+    expect_equal(m.messages, 25001)
+    expect_equal(m.latest, 0)
+    expect_equal(m.invalid, 0)
 }
 
 // Distinguish truncated input from cancellation without a writer wakeup.
-pub fn test_shutdown() -> i64 {
+pub fn test_shutdown() {
     var pipe = zeroed(Pipe)
     var m = zeroed(stream.Monitor)
-    if os_pipe(&pipe) != 0 || !stream.start(&m, pipe.read_fd) { return 1 }
+    expect_equal(os_pipe(&pipe), 0)
+    expect(stream.start(&m, pipe.read_fd))
     let prefix = "Content-Length: 20\r\n\r\n{"
-    os_write_pipe(pipe.write_fd, prefix, length(prefix))
+    let written = os_write_pipe(pipe.write_fd, prefix, length(prefix))
     os_close(pipe.write_fd)
     let deadline = os_millis() + 500
     while load_acquire(&m.status) == 0 && os_millis() < deadline { os_poll(null, 0, 1) }
     stream.close(&m)
     os_close(pipe.read_fd)
-    if m.status != -1 || m.messages != 0 { return 2 }
+    expect_equal(written, length(prefix))
+    expect_equal(m.status, -1)
+    expect_equal(m.messages, 0)
     var idle = zeroed(stream.Monitor)
     stream.close(&idle)
-    if idle.cancel != 0 { return 5 }
-    if os_pipe(&pipe) != 0 || !stream.start(&idle, pipe.read_fd) { return 3 }
+    expect_equal(idle.cancel, 0)
+    expect_equal(os_pipe(&pipe), 0)
+    expect(stream.start(&idle, pipe.read_fd))
     stream.close(&idle)
     stream.close(&idle)
     os_close_pipe(&pipe)
-    if idle.status != 2 { return 4 }
-    0
+    expect_equal(idle.status, 2)
 }
 
 // One large publishDiagnostics notification stresses the JSON walk as well
 // as framing. Keep the main thread active until the atomic publication.
 // Edit during a single multi-megabyte response with 50000 diagnostics.
-pub fn test_large() -> i64 {
-    let a = mem.arena()
+pub fn test_large(ctx: *Context) {
+    let a = ctx.mem
     let body = mem.buffer(a)
     mem.append_string(body, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///app.jhp\",\"diagnostics\":[")
     var i = 0
@@ -116,12 +125,13 @@ pub fn test_large() -> i64 {
     doc.init(&d, a)
     var pipe = zeroed(Pipe)
     var m = zeroed(stream.Monitor)
-    if os_pipe(&pipe) != 0 || !stream.start(&m, pipe.read_fd) { return 1 }
+    expect_equal(os_pipe(&pipe), 0)
+    expect(stream.start(&m, pipe.read_fd))
     var sent = 0
     while sent < b.len {
         let n = os_write_pipe(pipe.write_fd, b.data + sent, b.len - sent)
         if n == -4 { continue }
-        if n <= 0 { return 2 }
+        if n <= 0 { break }
         sent += n
     }
     os_close(pipe.write_fd)
@@ -133,7 +143,9 @@ pub fn test_large() -> i64 {
     }
     stream.close(&m)
     os_close(pipe.read_fd)
-    if d.version == 0 || d.size != 0 || m.status != 1 || m.messages != 1 || m.latest != 50000 { return 3 }
-    mem.release(a)
-    0
+    expect_equal(sent, b.len)
+    expect(d.version != 0 && d.size == 0)
+    expect_equal(m.status, 1)
+    expect_equal(m.messages, 1)
+    expect_equal(m.latest, 50000)
 }
