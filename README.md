@@ -1,4 +1,4 @@
-# Jem 0.7.0
+# Jem 0.8.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [Korean](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
@@ -19,7 +19,7 @@ failed and review the compiler's suggestion before changing it.
 ## Install with Jihoop
 
 Put Git and [Jihoop 0.21.0 or later](https://jihoop-lang.github.io/jihoop/#install)
-on `PATH` to install or build Jem 0.7.0.
+on `PATH` to install or build Jem 0.8.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
 To install your checkout, run these commands inside it.
@@ -312,7 +312,7 @@ batch after 32,768 changes or 16 MiB of change data.
 
 ## Write commands
 
-Jem 0.7.0 keeps the typed callbacks introduced in 0.4.0. If you are
+Jem 0.8.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
 `command(jem, name, callback)`. Use Jihoop 0.21.0 or later to run them.
@@ -429,8 +429,8 @@ back to the original cursor or selection. You can start with a selection
 in either direction. Jem keeps up to 48 steps from one background request.
 Moving the cursor, changing tabs or editing an open `.jhp` file ends the sequence.
 
-Use a Jihoop server that advertises `selectionRangeProvider`. If the server
-lacks it, Jem shows a notice and leaves the selection in place.
+Use Jihoop 0.23.0 or later for these commands. If the language server
+lacks `selectionRangeProvider`, Jem shows a notice and keeps the selection.
 
 Open [outline.jhp](examples/outline.jhp) and press **Ctrl+Shift+O**
 (`goto-symbol`). **Symbols** lists the current file's checked declarations

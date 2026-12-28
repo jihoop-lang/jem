@@ -2,7 +2,7 @@ import std.package *
 
 pub fn project() = Package {
     name: "jem",
-    version: "0.7.0",
+    version: "0.8.0",
     entry: "src/main.jhp",
 }
 

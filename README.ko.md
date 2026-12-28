@@ -1,4 +1,4 @@
-# Jem 0.7.0
+# Jem 0.8.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhp) · [테스트 계획](tests/main.jhp)
 
@@ -18,7 +18,7 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 
 ## Jihoop으로 설치하기
 
-Jem 0.7.0을 설치하거나 빌드하려면 Git과
+Jem 0.8.0을 설치하거나 빌드하려면 Git과
 [Jihoop 0.21.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
@@ -319,7 +319,7 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기
 
 ## 명령 만들기
 
-Jem 0.7.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
+Jem 0.8.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
 0.4.0보다 오래된 버전에서 명령을 옮길 때는
 `fn(*Context) -> Reply` 타입의 함수로 작성한 뒤 `command(jem, name, callback)`으로
 등록하세요. 확장 실행에는 Jihoop 0.21.0 이상을 사용하세요.
@@ -435,8 +435,9 @@ Escape를 누르거나 커서를 옮기면 안내가 사라집니다.
 Jem은 백그라운드에서 한 번 요청해 최대 48단계를 기억합니다. 커서를 옮기거나
 탭을 바꾸거나 열려 있는 `.jhp` 파일을 수정하면 이 기록을 지웁니다.
 
-Jihoop 언어 서버가 `selectionRangeProvider`를 지원해야 합니다.
-지원하지 않으면 안내 문구가 나타나고 선택 영역은 그대로 유지됩니다.
+두 명령을 쓰려면 Jihoop 0.23.0 이상을 사용하세요. 언어 서버가
+`selectionRangeProvider`를 지원하지 않으면 안내 문구가 나타나고
+선택 영역은 그대로 유지됩니다.
 
 [outline.jhp](examples/outline.jhp)를 열고 **Ctrl+Shift+O**(`goto-symbol`)를
 누르세요. **Symbols** 목록에는 저장하지 않은 변경 사항까지 반영해 서버가

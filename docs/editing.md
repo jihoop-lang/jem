@@ -122,8 +122,8 @@ call. Press Escape or move the cursor to dismiss the hint.
 In `println(square(4))`, put the cursor just before `4`. Press **Ctrl+E**
 to select `4`, again for `(4)`, and once more for `square(4)`. Press
 **Ctrl+Shift+E** to go back one step. If you start with text selected,
-Jem keeps the whole selection inside each larger range. These commands
-use a Jihoop server with `selectionRangeProvider` and preserve undo history.
+Jem keeps the whole selection inside each larger range. Both commands
+preserve undo history and use `selectionRangeProvider` in Jihoop 0.23.0 or later.
 
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.

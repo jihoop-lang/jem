@@ -125,7 +125,7 @@ Escape를 누르면 이동을 취소합니다.
 누를 때마다 `4`, `(4)`, `square(4)` 순서로 선택 영역이 넓어집니다.
 **Ctrl+Shift+E**를 누르면 한 단계 전으로 돌아갑니다. 이미 선택한 텍스트가
 있으면 그 전체를 포함하는 범위로 넓어집니다. 두 명령에는
-`selectionRangeProvider`를 지원하는 Jihoop 언어 서버가 필요합니다.
+`selectionRangeProvider`를 지원하는 Jihoop 0.23.0 이상이 필요합니다.
 실행 취소 기록은 그대로 유지됩니다.
 
 자동 완성을 써 보려면 Jihoop 파일에 `pri`를 입력하고 Ctrl+Space를 누른 뒤
