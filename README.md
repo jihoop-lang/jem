@@ -1,6 +1,6 @@
 # Jem 0.6.0
 
-[Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
+[Manual](https://jihoop-lang.github.io/jem/) · [Korean](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
 Jem is a Linux editor written in Jihoop. Keep text, [images](#images), scratch buffers and
 interactive terminals in one window. [Review Git changes across worktrees](#git-workspace)
@@ -241,15 +241,16 @@ and keeps processing output in the background.
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
 
-Press **Ctrl+F**, type `한글` and press **Enter**. Use **F3** to select the
-next occurrence or **Shift+F3** to go back. Both directions wrap once.
+Type `red blue red` in a scratch buffer. Press **Ctrl+F**, type `red` and
+press **Enter**. Use **F3** to select the next occurrence or **Shift+F3**
+to go back. Both directions wrap once.
 Search is case-sensitive and selects complete characters, including joined
 emoji. For example, searching for `👩` skips `👩‍⚕️`, and one **Backspace**
 deletes the entire `👩‍⚕️`. **Alt+X** lists `find`, `find-next` and `find-previous`.
 
-To change one occurrence, press **Ctrl+H** (`replace`), type `한글` and
+To change one occurrence, press **Ctrl+H** (`replace`), type `red` and
 press **Enter**. Jem highlights the match, including one already selected.
-Use **F3** or **Shift+F3** to choose a different one. Type `문자` in **With**
+Use **F3** or **Shift+F3** to choose a different one. Type `green` in **With**
 and press **Enter** to apply. Leave the replacement empty to delete the match.
 **Escape** or **Ctrl+G** cancels and restores your selection.
 
@@ -404,7 +405,7 @@ Press Escape or move the cursor to dismiss the hint.
 
 Open [outline.jhp](examples/outline.jhp) and press **Ctrl+Shift+O**
 (`goto-symbol`). **Symbols** lists the current file's checked declarations
-in source order, including unsaved changes. Filter by name (`거리`), kind
+in source order, including unsaved changes. Filter by name (`Point`), kind
 (`function`) or position (`:3:` for line 3). Press Enter or click a row
 to jump to the name. **Alt+Left** takes you back. Filtering, paging and
 cancelling work as in **References**.
