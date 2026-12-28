@@ -38,13 +38,20 @@ Closing the final buffer leaves a fresh scratch buffer.
 | --- | --- |
 | Ctrl+S, Ctrl+Shift+S | Save the current file, save to a new path |
 | Alt+X, Ctrl+P or click Commands | Find a command by prefix. Use arrows, Tab and Enter |
-| Ctrl+F | Find the next exact match, wrapping once |
+| Ctrl+F | Find exact text. Enter searches forward and Shift+Enter searches backward |
+| F3, Shift+F3 | Repeat the last search in this buffer, forward or backward |
+| Ctrl+H, Ctrl+Shift+H | Replace one match or preview and replace all matches |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
 | Ctrl+A, Ctrl+C/X/V | Select all, copy, cut, paste |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
+
+Press **Ctrl+Shift+H**, type the text to find and press **Enter**. Check
+the match count, type the replacement in **All with** and press **Enter**.
+**Ctrl+Z** undoes the whole batch. Save separately with **Ctrl+S**.
+Search is case-sensitive and skips partial characters such as `👩` in `👩‍⚕️`.
 
 Select several lines through their last line break. **Ctrl+D** duplicates
 the block without an extra blank line, and **Ctrl+Shift+C** comments only
@@ -70,6 +77,10 @@ program unexecuted. Safe mode disables this integration.
 | Keys | Alt+X command | Action |
 | --- | --- | --- |
 | F12 | `goto-definition` | Open a declaration, including a function from another open module |
+| Ctrl+F12 | `goto-type-definition` | Visit the inferred struct or enum with Jihoop 0.21.0 |
+| Shift+F12 | `find-references` | List uses of the name at the cursor |
+| Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
+| Alt+Left, Alt+Right | `go-back`, `go-forward` | Return to a previous code location or revisit a jump |
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Shift+Space | `show-signature` | Highlight the active parameter in a call |
 | Ctrl+Space | `complete-symbol` | Filter candidates and confirm one with Enter |

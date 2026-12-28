@@ -1,4 +1,4 @@
-# Jem 0.4.0
+# Jem 0.5.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhp) · [테스트 계획](tests/main.jhp)
 
@@ -15,8 +15,8 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 
 ## Jihoop으로 설치하기
 
-Jem 0.4.0을 설치하거나 빌드하려면 Git과
-[Jihoop 0.20.1 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
+Jem 0.5.0을 설치하거나 빌드하려면 Git과
+[Jihoop 0.21.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
 로컬에서 작업한 버전을 설치하려면 Jem 저장소에서 다음 명령을 실행합니다.
@@ -291,9 +291,10 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기
 
 ## 명령 만들기
 
-Jem 0.4.0은 확장 명령의 타입을 Jihoop으로 검사합니다. 기존 명령을 옮길 때는
+Jem 0.5.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
+0.4.0보다 오래된 버전에서 명령을 옮길 때는
 `fn(*Context) -> Reply` 타입의 함수로 작성한 뒤 `command(jem, name, callback)`으로
-등록하세요. 확장 실행에는 Jihoop 0.20.1 이상을 사용하세요.
+등록하세요. 확장 실행에는 Jihoop 0.21.0 이상을 사용하세요.
 
 `$XDG_CONFIG_HOME/jem/init.jhp`에 신뢰하는 Jihoop 코드를 저장하고 **F5**를
 누르세요. 기본 경로는 `~/.config/jem/init.jhp`입니다. 잠깐 써 볼 코드는
@@ -384,7 +385,7 @@ jem/out/jem --lsp jem/examples/square.jhp
 Page Up과 Page Down, Home과 End로 고른 다음 Enter를 누르거나 원하는 행을
 클릭하세요. Escape로 이동을 취소할 수 있습니다.
 
-서버가 결과를 나누어 보내면 Jem은 여러 묶음에 걸쳐 참조를 최대 32,768개까지
+Jihoop 0.21.0은 참조 목록을 나누어 보냅니다. Jem은 참조를 최대 32,768개까지
 셉니다. 마지막 응답을 받은 뒤에 목록을 표시하며 요청이 실패하면 그때까지
 받은 결과를 버립니다. Jihoop 0.20.1은 결과를 한 번에 보냅니다.
 응답이 너무 커서 읽을 수 없다면 **F1**으로 다시 연결하세요.
@@ -419,7 +420,7 @@ Jihoop 0.20.1 이상은 한 파일에서 심벌을 최대 8,192개까지 보내�
 찾아갑니다. `i64` 같은 내장 타입에는 이동할 선언이 없습니다.
 
 **Ctrl+F12**를 사용하려면 Jihoop 언어 서버가 `typeDefinitionProvider`를
-지원해야 합니다. Jem을 시작하기 전에 `JIHOOP`을 이 기능이 있는 개발 버전의
+지원해야 합니다. Jem을 시작하기 전에 `JIHOOP`을 Jihoop 0.21.0 이상 버전의
 실행 파일 경로로 설정하세요. Jihoop 0.20.1에서는 안내 문구가 나타나고
 커서는 그대로 유지됩니다. **F12**는 계속 쓸 수 있습니다.
 

@@ -39,13 +39,20 @@ Ctrl+O로 `examples/hello.jhp`를 열고 Ctrl+N으로 만든 메모에 한 줄�
 | --- | --- |
 | Ctrl+S, Ctrl+Shift+S | 현재 파일 저장, 새 경로에 저장 |
 | Alt+X, Ctrl+P 또는 Commands 클릭 | 이름 앞부분으로 명령 찾기. 방향키, Tab, Enter 사용 |
-| Ctrl+F | 다음 일치 항목 찾기. 끝에서 처음으로 한 번 순환 |
+| Ctrl+F | 정확히 일치하는 텍스트 찾기. Enter로 다음 항목, Shift+Enter로 이전 항목 찾기 |
+| F3, Shift+F3 | 현재 버퍼의 마지막 검색어로 다음 항목, 이전 항목 찾기 |
+| Ctrl+H, Ctrl+Shift+H | 한 곳 바꾸기, 일치하는 개수를 확인하고 모두 바꾸기 |
 | 방향키, Home, End, Page Up/Down | 이동. Shift로 선택. Ctrl+Home/End는 문서 처음과 끝으로 이동 |
 | Ctrl+A, Ctrl+C/X/V | 전체 선택, 복사, 잘라내기, 붙여넣기 |
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
+
+**Ctrl+Shift+H**를 누르고 찾을 내용을 입력한 뒤 **Enter**를 누르세요.
+일치하는 개수를 확인하고 **All with**에 바꿀 내용을 입력한 뒤 **Enter**를
+누르세요. 전체 변경을 한 번에 취소하려면 **Ctrl+Z**를, 파일에 저장하려면
+**Ctrl+S**를 누르세요. 검색은 대소문자를 구분하며 `👩`를 찾아도 `👩‍⚕️`는 건너뜁니다.
 
 여러 줄을 마지막 줄바꿈까지 선택해 보세요. **Ctrl+D**는 빈 줄을 추가하지
 않고 선택한 줄을 복제합니다. **Ctrl+Shift+C**는 선택한 줄만 주석으로
@@ -71,6 +78,10 @@ Jem은 컴파일러가 처음 발견한 오류에 밑줄을 긋고 하단에 원
 | 키 | Alt+X 명령 | 동작 |
 | --- | --- | --- |
 | F12 | `goto-definition` | 다른 모듈에서 가져온 함수를 포함해 선언으로 이동 |
+| Ctrl+F12 | `goto-type-definition` | Jihoop 0.21.0에서 추론된 구조체나 열거형의 선언으로 이동 |
+| Shift+F12 | `find-references` | 커서에 있는 이름을 사용한 곳 찾기 |
+| Ctrl+Shift+O | `goto-symbol` | 현재 파일의 선언 목록에서 찾기 |
+| Alt+Left, Alt+Right | `go-back`, `go-forward` | 이전 코드 위치로 돌아가거나 방문했던 곳으로 다시 이동 |
 | F1 | `show-hover` | 커서에 있는 이름의 시그니처나 타입 보기 |
 | Ctrl+Shift+Space | `show-signature` | 함수 호출에서 현재 매개변수 보기 |
 | Ctrl+Space | `complete-symbol` | 자동 완성 후보를 좁히고 Enter로 확정 |

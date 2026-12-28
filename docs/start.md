@@ -5,8 +5,8 @@ glibc 2.34+ and libxkbcommon.
 
 ## Install with Jihoop
 
-Put Git and [Jihoop 0.20.1 or later](https://jihoop-lang.github.io/jihoop/#install)
-on `PATH` to install or build Jem 0.4.0.
+Put Git and [Jihoop 0.21.0 or later](https://jihoop-lang.github.io/jihoop/#install)
+on `PATH` to install or build Jem 0.5.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
 To install your checkout, run these commands inside it.

@@ -2,9 +2,10 @@
 
 ## Set up the commands
 
-Jem 0.4.0 uses typed Jihoop callbacks for extensions. When upgrading,
-port your commands to `fn(*Context) -> Reply` and register them with
-`command(jem, name, callback)`. Use Jihoop 0.20.1 or later to run them.
+Jem 0.5.0 keeps the typed callbacks introduced in 0.4.0. If you are
+upgrading from an earlier version, port your commands to
+`fn(*Context) -> Reply` and register them with
+`command(jem, name, callback)`. Use Jihoop 0.21.0 or later to run them.
 
 Save trusted Jihoop code in `$XDG_CONFIG_HOME/jem/init.jhp` (default
 `~/.config/jem/init.jhp`) and press **F5**. To try a temporary change,

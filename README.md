@@ -1,4 +1,4 @@
-# Jem 0.4.0
+# Jem 0.5.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [한국어](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
@@ -15,8 +15,8 @@ failed and review the compiler's suggestion before changing it.
 
 ## Install with Jihoop
 
-Put Git and [Jihoop 0.20.1 or later](https://jihoop-lang.github.io/jihoop/#install)
-on `PATH` to install or build Jem 0.4.0.
+Put Git and [Jihoop 0.21.0 or later](https://jihoop-lang.github.io/jihoop/#install)
+on `PATH` to install or build Jem 0.5.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
 To install your checkout, run these commands inside it.
@@ -282,9 +282,10 @@ batch after 32,768 changes or 16 MiB of change data.
 
 ## Write commands
 
-Jem 0.4.0 uses typed Jihoop callbacks for extensions. When upgrading,
-port your commands to `fn(*Context) -> Reply` and register them with
-`command(jem, name, callback)`. Use Jihoop 0.20.1 or later to run them.
+Jem 0.5.0 keeps the typed callbacks introduced in 0.4.0. If you are
+upgrading from an earlier version, port your commands to
+`fn(*Context) -> Reply` and register them with
+`command(jem, name, callback)`. Use Jihoop 0.21.0 or later to run them.
 
 Save trusted Jihoop code in `$XDG_CONFIG_HOME/jem/init.jhp` (default
 `~/.config/jem/init.jhp`) and press **F5**. To try a temporary change,
@@ -375,8 +376,8 @@ list. The filter is case-sensitive. **Ctrl+U** clears it. Use ↑ and ↓,
 Page Up and Page Down, or Home and End. Press Enter or click a row
 to visit it. Escape cancels without moving.
 
-With a server that sends partial results, Jem can count up to 32,768
-references across batches. It waits for the final reply before showing
+Jihoop 0.21.0 sends references in batches. Jem counts up to 32,768
+references across batches and waits for the final reply before showing
 the list. If a request fails, Jem discards the incomplete results.
 Jihoop 0.20.1 sends one reply. If it is too large to read, press **F1**
 to reconnect.
@@ -410,7 +411,7 @@ Jem can follow an inferred struct or enum type into an unsaved import.
 Built-in types such as `i64` have no declaration to visit.
 
 **Ctrl+F12** requires a Jihoop language server that advertises
-`typeDefinitionProvider`. Set `JIHOOP` to a supporting development build
+`typeDefinitionProvider`. Set `JIHOOP` to the path of Jihoop 0.21.0 or later
 before starting Jem. With Jihoop 0.20.1, Jem shows a notice and keeps
 your cursor in place. **F12** still works.
 
