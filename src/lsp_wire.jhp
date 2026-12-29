@@ -142,7 +142,7 @@ fn initialize(c: *Client) -> bool {
     c.sequence = 0
     let init = begin(c, "initialize", true)
     mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]},`)
-    mem.append_string(init, `"textDocument":{"selectionRange":{}}}}`)
+    mem.append_string(init, `"textDocument":{"selectionRange":{},"formatting":{},"rangeFormatting":{}}}}`)
     let caps = json.field(json.field(call(c, init, false), "result"), "capabilities")
     let encoding = json.get(caps, "positionEncoding")
     if encoding == null || !equal(encoding, "utf-8") { return false }
@@ -151,6 +151,8 @@ fn initialize(c: *Client) -> bool {
     c.can_references = provider(caps, "referencesProvider")
     c.can_symbols = provider(caps, "documentSymbolProvider")
     c.can_expand = provider(caps, "selectionRangeProvider")
+    c.can_format = provider(caps, "documentFormattingProvider")
+    c.can_format_range = provider(caps, "documentRangeFormattingProvider")
     let ready = begin(c, "initialized", false)
     mem.append_string(ready, "{}")
     send(c, ready)
@@ -172,6 +174,7 @@ fn position(b: *mem.Buffer, row: i64, col: i64) {
 }
 
 fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
+    if kind == FORMAT { return format_source(c, uri) }
     let method = if kind == DEFINITION { "textDocument/definition" }
     else if kind == TYPE_DEFINITION { "textDocument/typeDefinition" }
     else if kind == REFERENCES { "textDocument/references" }
@@ -229,6 +232,7 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
 // needs them first. Skip queries the server did not advertise.
 fn queries_document(r: *Result) -> bool {
     let kind = r.action.kind
+    if kind == FORMAT { return r.can_format || (r.action.point != r.action.mark && r.can_format_range) }
     kind != FIX && (kind != TYPE_DEFINITION || r.can_type_definition) &&
         (kind != REFERENCES || r.can_references) && (kind != SYMBOLS || r.can_symbols) &&
         (kind != EXPAND || r.can_expand)
@@ -448,6 +452,8 @@ fn synchronize(c: *Client) -> bool {
     r.can_references = c.can_references
     r.can_symbols = c.can_symbols
     r.can_expand = c.can_expand
+    r.can_format = c.can_format
+    r.can_format_range = c.can_format_range
     let cwd = path.cwd(job.arena)
     if cwd == null { return false }
     let files = revisions(r)

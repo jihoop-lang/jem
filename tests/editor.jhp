@@ -315,6 +315,30 @@ pub fn test_edit_destination(ctx: *Context) {
     expect(d.point == 3 && d.mark == 3 && d.row == 1)
 }
 
+// Validate both endpoints before editing and restore a backward selection outside the change.
+pub fn test_edit_selection(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let source = "한\r\n  abc\r\né"
+    expect(doc.load(&d, source, length(source)))
+    doc.move(&d, 7, false)
+    doc.move(&d, 10, true)
+    expect(!doc.replace_with_selection(&d, 5, 7, " ", 1, -1, 7))
+    expect(!doc.replace_with_selection(&d, 5, 7, " ", 1, 0, d.size))
+    expect(!doc.replace_with_selection(&d, 5, 7, null, 1, 1, 7))
+    expect(d.index == 0 && d.state == d.saved && d.point == 10 && d.mark == 7)
+    expect(same(&d, source))
+    expect(doc.replace_with_selection(&d, 5, 7, " ", 1, 1, d.size - 2))
+    expect(same(&d, "한\r\n abc\r\né"))
+    expect(d.point == 3 && d.mark == d.size && d.row == 0)
+    doc.undo(&d)
+    expect(d.index == 0 && d.point == 10 && d.mark == 7 && d.row == 1)
+    doc.redo(&d)
+    expect(d.index == 1 && d.point == 3 && d.mark == d.size && d.row == 0)
+    expect(doc.replace_with_selection(&d, 5, 6, "", 0, 4, 4))
+    expect(d.point == 5 && d.mark == 5 && d.row == 1)
+}
+
 // Round trip UTF-8 and refuse to overwrite external changes.
 pub fn test_disk(ctx: *Context) {
     let a = ctx.mem

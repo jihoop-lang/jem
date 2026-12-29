@@ -266,6 +266,7 @@ paste and the edits queued behind it. The wait ends after five seconds.
 | Shift+F12 | [Find references in checked files](#jihoop-language-server) |
 | Ctrl+Shift+O | [Go to a symbol in the current file](#jihoop-language-server) |
 | Ctrl+E, Ctrl+Shift+E | [Expand the selection, shrink it one step](#jihoop-language-server) |
+| Ctrl+Shift+F | [Format the selected lines or the whole Jihoop buffer](#jihoop-language-server) |
 | Alt+Left, Alt+Right | [Go back or forward through code locations](#jihoop-language-server) |
 | F1, Ctrl+Space | [Inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
@@ -463,6 +464,17 @@ Moving the cursor, changing tabs or editing an open `.jhp` file ends the sequenc
 
 If the language server lacks `selectionRangeProvider`, Jem shows a notice
 and keeps the selection.
+
+Press **Ctrl+Shift+F** (`format-source`) in a `.jhp` file to format the
+current buffer without saving. With text selected, Jem formats only the
+lines touched by the selection. Ending at the start of a line leaves that
+line alone. **Ctrl+Z** restores the original text and selection in one step.
+
+Jem requests `textDocument/rangeFormatting` for selections when available.
+With a server that only formats whole files, Jem checks the reply against
+the original lines and takes just the selected lines. Edits can normalize
+their line endings to LF. Moving the cursor, switching buffers or editing
+while the request is pending discards the reply.
 
 Open [outline.jhp](examples/outline.jhp) and press **Ctrl+Shift+O**
 (`goto-symbol`). **Symbols** lists the current file's checked declarations

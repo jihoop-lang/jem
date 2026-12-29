@@ -1,0 +1,226 @@
+// Collect and validate all TextEdits on the worker. Only a single bounded
+// replacement and the two remapped endpoints survive the request.
+struct FormatEdit {
+    start: i64, end: i64, text: *u8, size: i64
+    point: i64, mark: i64, error: *u8
+}
+
+struct FormatPart {
+    start: *json.Value, end: *json.Value, text: *json.Value
+    line: i64, column: i64, order: i64
+}
+
+fn format_before(a: FormatPart, b: FormatPart) -> bool {
+    if a.line != b.line { return a.line < b.line }
+    if a.column != b.column { return a.column < b.column }
+    a.order < b.order
+}
+
+fn format_range(c: *Client, b: *mem.Buffer) {
+    let a = &c.next.action
+    let first = if a.point < a.mark { a.point } else { a.mark }
+    let last = if a.point > a.mark { a.point } else { a.mark }
+    var p = zeroed(SelectionPoint)
+    while p.offset < first { next_cluster(c.job, &p) }
+    mem.append_string(b, `,"range":{"start":`)
+    position(b, p.line, p.column)
+    while p.offset < last { next_cluster(c.job, &p) }
+    mem.append_string(b, `,"end":`)
+    position(b, p.line, p.column)
+    mem.push(b, 125)
+}
+
+fn line_break(ch: u8) -> bool { ch == '\r' || ch == '\n' }
+
+// A selection ending at column zero stops before that line. Count CRLF
+// as one break, just as in the server's UTF-8 position encoding.
+fn format_bounds(c: *Client, edit: *FormatEdit) {
+    let a = &c.next.action
+    let text = c.job.active_text
+    let n = c.job.active_size
+    if a.point == a.mark { edit.end = n; return }
+    var start = if a.point < a.mark { a.point } else { a.mark }
+    var end = if a.point > a.mark { a.point } else { a.mark }
+    while start > 0 && !line_break(text[start - 1]) { start -= 1 }
+    if end > 0 && !line_break(text[end - 1]) {
+        while end < n && !line_break(text[end]) { end += 1 }
+        if end < n && text[end] == '\r' { end += 1 }
+        if end < n && text[end] == '\n' { end += 1 }
+    }
+    edit.start = start
+    edit.end = end
+}
+
+// LSP ranges address the original snapshot. Sort them before a single
+// forward walk. seek_selection rejects overlaps and partial clusters.
+fn format_text(job: *Job, result: *json.Value, first: i64, end: i64) -> *mem.Buffer {
+    let parts = vec.new(FormatPart, job.arena)
+    var item = result.first
+    while item != null {
+        if parts.len >= 4096 { return null }
+        let range = json.field(item, "range")
+        let start = json.field(range, "start")
+        let text = json.field(item, "newText")
+        if text == null || text.kind != json.STRING || text.size > doc.LIMIT || !doc.valid(text.data, text.size) {
+            return null
+        }
+        vec.push(parts, FormatPart { start, end: json.field(range, "end"), text,
+            line: coordinate(start, "line"), column: coordinate(start, "character"), order: parts.len })
+        item = item.next
+    }
+    sort.by(vec.view(parts), format_before)
+    let out = mem.buffer(job.arena)
+    var p = zeroed(SelectionPoint)
+    for part in vec.view(parts) {
+        let before = p.offset
+        if !seek_selection(job, &p, part.start) || p.offset < first ||
+            (p.offset >= end && end != job.active_size) { return null }
+        let keep = p.offset - before
+        if !seek_selection(job, &p, part.end) || p.offset > end { return null }
+        if keep + part.text.size > doc.LIMIT - out.len { return null }
+        mem.append(out, job.active_text + before, keep)
+        mem.append(out, part.text.data, part.text.size)
+    }
+    let tail = job.active_size - p.offset
+    if tail > doc.LIMIT - out.len { return null }
+    mem.append(out, job.active_text + p.offset, tail)
+    out
+}
+
+struct FormatLine { start: i64, end: i64, after: i64, blank: bool }
+
+fn horizontal(text: *u8, start: i64, end: i64) -> i64 {
+    var i = start
+    while i < end && (text[i] == ' ' || text[i] == '\t') { i += 1 }
+    i
+}
+
+fn format_line(text: *u8, start: i64, size: i64) -> FormatLine {
+    var end = start
+    while end < size && !line_break(text[end]) { end += 1 }
+    var after = end
+    if after < size && text[after] == '\r' { after += 1 }
+    if after < size && text[after] == '\n' { after += 1 }
+    FormatLine { start, end, after, blank: horizontal(text, start, end) == end }
+}
+
+// Keep a caret beside its token, or at the nearest surviving space if
+// it was inside indentation. A whole-line selection retains column zero.
+fn mapped_space(pos: i64, a: i64, b: i64, x: i64, y: i64) -> i64 {
+    if pos == b || pos - a > y - x { y } else { x + pos - a }
+}
+
+fn compare_line(src: *u8, left: FormatLine, dst: *u8, right: FormatLine, a: *Action, edit: *FormatEdit) -> bool {
+    var i = left.start
+    var j = right.start
+    while true {
+        let next = horizontal(src, i, left.end)
+        let to = horizontal(dst, j, right.end)
+        if i <= a.point && a.point <= next { edit.point = mapped_space(a.point, i, next, j, to) }
+        if i <= a.mark && a.mark <= next { edit.mark = mapped_space(a.mark, i, next, j, to) }
+        if next == left.end || to == right.end {
+            if next != left.end || to != right.end { return false }
+            break
+        }
+        if src[next] != dst[to] { return false }
+        i = next + 1
+        j = to + 1
+    }
+    if a.point != a.mark {
+        if a.point == left.start { edit.point = right.start }
+        if a.mark == left.start { edit.mark = right.start }
+    }
+    true
+}
+
+// Earlier servers can only format the entire file. Jihoop preserves all
+// non-whitespace bytes on their lines and may drop blank lines. Match
+// lines in order and take only the requested span from the full reply.
+fn project_format(c: *Client, out: *mem.Buffer, ranged: bool, edit: *FormatEdit) -> bool {
+    let job = c.job
+    let src = job.active_text
+    let dst = out.data
+    let stop = if ranged { edit.end } else { job.active_size }
+    let limit = out.len - (job.active_size - stop)
+    var i = if ranged { edit.start } else { 0 }
+    var j = i
+    var first = -1
+    var after = -1
+    let a = &c.next.action
+    while i < stop {
+        if i == edit.start { first = j }
+        let left = format_line(src, i, stop)
+        var right = format_line(dst, j, limit)
+        if left.blank && !right.blank {
+            right = FormatLine { start: j, end: j, after: j, blank: true }
+        }
+        if !compare_line(src, left, dst, right, a, edit) { return false }
+        i = left.after
+        j = right.after
+        if i == edit.end { after = j }
+    }
+    if j != limit || first < 0 || after < first { return false }
+    // A range may drop blank lines but must not join the last token
+    // to the first line outside the selection.
+    if edit.end < job.active_size && after > first && !line_break(dst[after - 1]) { return false }
+    if a.point == edit.end && (a.point != a.mark || line_break(src[edit.end - 1])) { edit.point = after }
+    if a.mark == edit.end && (a.point != a.mark || line_break(src[edit.end - 1])) { edit.mark = after }
+    edit.point += edit.start - first
+    edit.mark += edit.start - first
+    if edit.point < edit.start || edit.mark < edit.start || edit.point > edit.start + after - first ||
+        edit.mark > edit.start + after - first || after - first > doc.LIMIT - job.active_size + edit.end - edit.start {
+        return false
+    }
+
+    // Keep unchanged bytes out of the undo log, including when the server
+    // replaced the entire file. Never cut a CRLF pair in half.
+    while edit.start < edit.end && first < after && src[edit.start] == dst[first] {
+        edit.start += 1
+        first += 1
+    }
+    if edit.start == edit.end && first == after { return true }
+    if edit.start > 0 && src[edit.start - 1] == '\r' &&
+        ((edit.start < edit.end && src[edit.start] == '\n') || (first < after && dst[first] == '\n')) {
+        edit.start -= 1
+        first -= 1
+    }
+    while edit.end > edit.start && after > first && src[edit.end - 1] == dst[after - 1] {
+        edit.end -= 1
+        after -= 1
+    }
+    if edit.end < job.active_size && src[edit.end] == '\n' &&
+        ((edit.end > 0 && src[edit.end - 1] == '\r') || (after > 0 && dst[after - 1] == '\r')) {
+        edit.end += 1
+        after += 1
+    }
+    edit.size = after - first
+    edit.text = mem.substring(c.next.storage, dst + first, edit.size)
+    true
+}
+
+fn format_source(c: *Client, uri: *u8) -> bool {
+    let r = c.next
+    let ranged = r.action.point != r.action.mark && r.can_format_range
+    let method = if ranged { "textDocument/rangeFormatting" } else { "textDocument/formatting" }
+    let b = document(c, method, uri, true)
+    mem.push(b, 125)
+    if ranged { format_range(c, b) }
+    mem.append_string(b, `,"options":{"tabSize":4,"insertSpaces":true}}`)
+    let reply = call(c, b, false)
+    if reply == null { return false }
+    let edit = &r.formatting
+    if json.field(reply, "error") != null {
+        edit.error = "Server could not format this source"
+        return true
+    }
+    let result = json.field(reply, "result")
+    if result != null && result.kind == json.NIL { return true }
+    if result == null || result.kind != json.ARRAY { edit.error = "Invalid formatting edits"; return true }
+    if result.first == null { return true }
+    format_bounds(c, edit)
+    let first = if ranged { edit.start } else { 0 }
+    let end = if ranged { edit.end } else { c.job.active_size }
+    let out = format_text(c.job, result, first, end)
+    if out == null || !project_format(c, out, ranged, edit) { edit.error = "Invalid formatting edits" }
+    true
+}

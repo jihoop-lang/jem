@@ -119,6 +119,7 @@ program unexecuted. Safe mode disables this integration.
 | Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
 | Ctrl+E | `expand-selection` | Select the next enclosing part of the code |
 | Ctrl+Shift+E | `shrink-selection` | Restore the previous selection or cursor |
+| Ctrl+Shift+F | `format-source` | Format selected lines or the whole `.jhp` buffer |
 | Alt+Left, Alt+Right | `go-back`, `go-forward` | Return to a previous code location or revisit a jump |
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Shift+Space | `show-signature` | Highlight the active parameter in a call |
@@ -140,6 +141,14 @@ to select `4`, again for `(4)`, and once more for `square(4)`. Press
 **Ctrl+Shift+E** to go back one step. If you start with text selected,
 Jem keeps the whole selection inside each larger range. Both commands
 preserve undo history and use the language server's `selectionRangeProvider`.
+
+Type `let  answer=42` in a `.jhp` buffer. Select any part of that line and
+press **Ctrl+Shift+F** to get `let answer = 42`. Jem formats complete lines
+and leaves a line out if your selection ends at its first column. With
+no selection, the command formats the whole buffer. Formatted lines can
+change to LF line endings. **Ctrl+Z** restores the text and selection.
+**Ctrl+Y** reapplies the change. Save with **Ctrl+S** when you're ready.
+Formatting needs the language server and is disabled in `--safe-mode`.
 
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.

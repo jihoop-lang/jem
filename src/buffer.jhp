@@ -12,7 +12,7 @@ const STEPS = 32768
 
 struct Change {
     start: i64, removed: i64, added: i64, offset: i64
-    point: i64, mark: i64, destination: i64, before: i64, after: i64
+    point: i64, mark: i64, destination: i64, anchor: i64, before: i64, after: i64
 }
 
 pub struct Doc {
@@ -37,6 +37,7 @@ pub fn init(d: *Doc, a: *mem.Arena) {
 }
 
 pub fn valid(s: *u8, n: i64) -> bool {
+    if n < 0 || (s == null && n > 0) { return false }
     var i = 0
     while i < n {
         if s[i] == 0 { return false }
@@ -216,7 +217,15 @@ pub fn replace(d: *Doc, p: i64, end: i64, s: *u8, n: i64) -> bool {
 // chosen byte in the replacement and restore that position on redo.
 pub fn replace_to(d: *Doc, p: i64, end: i64, s: *u8, n: i64, caret: i64) -> bool {
     if caret < 0 || caret > n { return false }
+    replace_with_selection(d, p, end, s, n, p + caret, p + caret)
+}
+
+// Both endpoints are absolute byte offsets in the resulting document.
+// They may lie outside the changed span, for example after formatting.
+pub fn replace_with_selection(d: *Doc, p: i64, end: i64, s: *u8, n: i64, point: i64, mark: i64) -> bool {
     if p < 0 || p > end || end > d.size || n < 0 || n > LIMIT - d.size + end - p || !valid(s, n) { return false }
+    let size = d.size - (end - p) + n
+    if point < 0 || point > size || mark < 0 || mark > size { return false }
     if p == end && n == 0 { return true }
     var offset = 0
     if d.index > 0 {
@@ -235,8 +244,10 @@ pub fn replace_to(d: *Doc, p: i64, end: i64, s: *u8, n: i64, caret: i64) -> bool
     copy(d, p, end, d.log + offset)
     copy_bytes(d.log + (offset + c.removed), s, n)
     splice(d, p, c.removed, d.log + (offset + c.removed), n)
-    if caret != n { move(d, match_boundary(d, start(d, p + caret), p + caret), false) }
+    if point != p + n { move(d, match_boundary(d, start(d, point), point), false) }
+    if mark != point { d.mark = match_boundary(d, start(d, mark), mark) }
     c.destination = d.point
+    c.anchor = d.mark
     c.after = d.version
     d.state = c.after
     d.index += 1
@@ -270,6 +281,7 @@ pub fn redo(d: *Doc) {
     let c = &d.changes[d.index]
     splice(d, c.start, c.removed, d.log + (c.offset + c.removed), c.added)
     move(d, c.destination, false)
+    d.mark = c.anchor
     d.state = c.after
     d.index += 1
 }
