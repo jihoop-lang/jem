@@ -12,7 +12,7 @@ pub fn dependencies() = [
     git("image", "https://github.com/jihoop-lang/image.git", rev("c2a7a57444fba0f385d9d7320ce38cd7cec1a52a")),
     git("gui", "https://github.com/jihoop-lang/gui.git", rev("cc0a16dfebd1cb0ac7c6d0600d51275f6b05475b")),
     git("tui", "https://github.com/jihoop-lang/tui.git", rev("543ae8f6e6e882c3575177ca2ccd31cb524708a6")),
-    git("jterm", "https://github.com/jihoop-lang/jterm.git", rev("cd79d2dedc52e0fb164c1acc42348b707d85a048")),
+    git("jterm", "https://github.com/jihoop-lang/jterm.git", rev("53ae9afd84d2b93b3beb41a6c406f8c456d1e070")),
 ]
 
 pub fn resources() = [
