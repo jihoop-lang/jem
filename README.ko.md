@@ -280,6 +280,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
 | F12, Ctrl+F12 | [심벌 정의로 이동, 타입 정의로 이동](#jihoop-언어-서버) |
 | Shift+F12 | [검사한 파일에서 참조 찾기](#jihoop-언어-서버) |
+| Alt+I / Alt+O | [호출하는 함수와 호출되는 함수 찾기](#jihoop-언어-서버) |
 | F2 | [열려 있는 파일에서 심벌 이름 변경 검토 및 적용](#jihoop-언어-서버) |
 | Ctrl+Shift+O | [현재 파일의 심벌로 이동](#jihoop-언어-서버) |
 | Ctrl+T | [열어 둔 Jihoop 파일에서 선언 찾기](#jihoop-언어-서버) |
@@ -475,6 +476,13 @@ Jihoop은 참조 목록을 나누어 보냅니다. Jem은 참조를 최대 32,76
 목록에는 앞에서부터 최대 128개 위치를 담으며 경로와 표시 문구의 합계는
 60,000바이트까지입니다. 결과가 더 있으면 하단에 표시합니다. 필터는 목록에
 담긴 항목에서만 찾습니다.
+
+[checkout.jhp](examples/checkout.jhp)의 `checkout` 위에서 **Alt+O**(`find-callees`)를
+누르세요. `subtotal`을 두 번 부르므로 두 호출이 각각 표시됩니다. `dis`를 입력하고
+**Enter**로 `discount` 정의로 이동하세요. 여기서 **Alt+I**(`find-callers`)를 누르고
+**Shift+Enter**로 9행의 호출로 돌아갈 수 있습니다. [호출 목록](examples/call-hierarchy.png)은
+열어 둔 버퍼와 Jihoop이 검사한 의존 파일을 대상으로 합니다. 다른 파일에서 부르는
+곳도 찾으려면 그 파일을 여세요.
 
 `square.jhp`와 `math.jhp`를 함께 여세요. `square` 위에서 **F2**(`rename-symbol`)를
 누르고 `area`를 입력한 다음 **Enter**로 미리 보세요. ↑와 ↓ 또는 마우스 휠로

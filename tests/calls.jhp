@@ -1,0 +1,327 @@
+import gui as ui
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/lsp.jhp" as lsp
+import "../src/workspace.jhp" as ws
+import "../testing/language.jhp" { exercise, settle, matches }
+import std.arena as mem
+import std.bytes { equal, length }
+import std.task { Context, write, jihoop }
+import std.testing { expect, expect_equal }
+import libjihoop.linux { os_millis, os_unlink }
+
+fn ask(e: *ed.Editor, incoming: bool) {
+    ed.key(e, if incoming { 'i' } else { 'o' }, ui.ALT)
+    expect(settle(e))
+    expect(e.language.last != null && e.language.last.ok && e.language.last.can_calls)
+}
+
+fn filter(e: *ed.Editor, s: *u8) {
+    ed.event(e, ui.Commit(s, length(s)))
+}
+
+fn direct(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "fn step(x: i64) = x + 1\r\nfn twice(x: i64) = step(step(x))\r\nprintln(twice(0))\r\n"
+    expect(doc.insert(d, code, length(code)))
+    doc.move(d, 5, false)
+    doc.move(d, 3, true)
+    ask(e, true)
+    expect(e.prompt == ed.LOCATIONS && ed.call_picker(e) && e.language.last.offered == 2)
+    let pid = e.language.child.pid
+    expect(pid > 0)
+    expect_equal(ed.suggestion(e, 0), "twice")
+    expect_equal(ed.suggestion(e, 1), "twice")
+    let item = lsp.choice(&e.language, "TWICE MAIN", 1)
+    expect(item != null && item.call.buffer == d.id && item.target.buffer == d.id)
+    let start = length("fn step(x: i64) = x + 1\r\n")
+    expect_equal(item.target.offset, start + 3)
+    expect_equal(item.call.offset, start + length("fn twice(x: i64) = step("))
+    filter(e, "twIce")
+    ed.key(e, ui.END, 0)
+    expect_equal(e.menu, 1)
+    ed.key(e, 13, ui.SHIFT)
+    expect(e.prompt == 0 && d.point == start + length("fn twice(x: i64) = step("))
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect(d.point == 3 && d.mark == 5)
+    ed.key(e, ui.RIGHT, ui.ALT)
+    expect(d.point == start + length("fn twice(x: i64) = step("))
+    // On a use the server resolves the called routine, not its enclosing body.
+    ask(e, true)
+    expect(e.prompt == ed.LOCATIONS)
+    ed.key(e, 13, 0)
+    expect_equal(d.point, start + 3)
+    ask(e, false)
+    expect(e.prompt == ed.LOCATIONS && lsp.location_count(&e.language, "StEP") == 2)
+    filter(e, "not-found")
+    ed.key(e, 13, ui.SHIFT)
+    expect(e.prompt == ed.LOCATIONS && d.point == start + 3)
+    ed.key(e, 'u', ui.CTRL)
+    ed.event(e, ui.Click(105, ed.menu_top(e, 1) + 9))
+    expect(e.prompt == 0 && d.point == 3 && e.language.child.pid == pid)
+    ask(e, false)
+    expect(e.prompt == 0 && equal(e.notice, "No direct calls from this function"))
+    expect(matches(d, code))
+    0
+}
+
+fn module(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let d = &src.d
+    let imports = "import \"연산 #%.jhp\" as m\r\nimport \"연산 #%.jhp\" { 두배 as 별칭 }\r\n"
+    let first = "println(\"🌱\", 4 |> "
+    let rest = "별칭, m.두배(5))\r\n"
+    expect(doc.insert(d, imports, length(imports)) && doc.insert(d, first, length(first)) &&
+           doc.insert(d, rest, length(rest)))
+    let alias = length(imports) + length(first)
+    doc.move(d, alias, false)
+    ask(e, true)
+    expect(e.prompt == ed.LOCATIONS && e.language.last.offered == 2 && w.count == 1)
+    expect_equal(ed.suggestion(e, 0), "시작.jhp")
+    let second = lsp.choice(&e.language, "시작", 1)
+    expect(second != null && second.call.offset == alias + length("별칭, m."))
+    ed.key(e, ui.UP, 0)
+    ed.key(e, 13, ui.SHIFT)
+    expect(d.point == alias + length("별칭, m."))
+    // A script item has a zero-width selection at the start of the file.
+    ask(e, true)
+    ed.key(e, 13, 0)
+    expect_equal(d.point, 0)
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect_equal(d.point, alias + length("별칭, m."))
+    0
+}
+
+fn imports(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let code = "import \"left.jhp\" as a\nimport \"right.jhp\" as b\nfn sum() = a.value() + b.value()\nprintln(sum())\n"
+    expect(doc.insert(&src.d, code, length(code)))
+    let pos = length("import \"left.jhp\" as a\nimport \"right.jhp\" as b\nfn ")
+    doc.move(&src.d, pos, false)
+    ask(e, false)
+    expect(e.prompt == ed.LOCATIONS && w.count == 1)
+    expect_equal(lsp.location_count(&e.language, "VALUE"), 2)
+    expect_equal(lsp.location_count(&e.language, "value RIGHT"), 1)
+    expect_equal(lsp.location_count(&e.language, "left value"), 1)
+    filter(e, "right")
+    ed.key(e, 13, 0)
+    let dest = w.active
+    expect(w.count == 2 && dest != src && dest.d.point == 7 && matches(&dest.d, "pub fn value() = 3\n"))
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect(w.active == src && src.d.point == pos)
+    // The next request must check the new, unsaved declaration position.
+    doc.move(&dest.d, 0, false)
+    expect(doc.insert(&dest.d, "\r\n", 2))
+    ask(e, false)
+    expect(e.prompt == ed.LOCATIONS)
+    filter(e, "right")
+    ed.key(e, 13, 0)
+    expect(w.active == dest && dest.d.point == 9 && dest.d.row == 1)
+    ask(e, true)
+    expect(e.prompt == ed.LOCATIONS && e.language.last.offered == 1)
+    expect_equal(ed.suggestion(e, 0), "sum")
+    ed.key(e, 13, ui.SHIFT)
+    expect(w.active == src && src.d.point == pos + length("sum() = a.value() + b."))
+    doc.move(&src.d, pos, false)
+    ask(e, false)
+    filter(e, "left")
+    expect_equal(ed.suggestion(e, 0), "value")
+    os_unlink(mem.join(w.arena, root, "/left.jhp"))
+    ed.key(e, 13, 0)
+    expect(w.active == src && w.count == 2 && src.d.point == pos)
+    expect_equal(e.notice, "Call location has changed")
+    0
+}
+
+fn typing(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "fn ping() {}\nfn main() { ping() }\n"
+    expect(doc.insert(d, code, length(code)))
+    doc.move(d, 3, false)
+    ed.key(e, 'i', ui.ALT)
+    expect(e.prompt == ed.SEARCH_SYMBOLS && ed.call_picker(e) && !ed.workspace_picker(e))
+    filter(e, "missing")
+    ed.key(e, 'u', ui.CTRL)
+    filter(e, "MAIN")
+    ed.key(e, 13, ui.SHIFT)
+    expect(settle(e) && e.prompt == 0 && d.row == 1 && doc.column(d) == 12)
+    expect(matches(d, code))
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect_equal(d.point, 3)
+    ed.run(e, "find-callers")
+    filter(e, "no-match")
+    ed.key(e, 13, 0)
+    expect(settle(e) && e.prompt == ed.LOCATIONS && ed.suggestion(e, 0) == null)
+    ed.key(e, 'u', ui.CTRL)
+    ed.key(e, 13, 0)
+    expect(d.row == 1 && doc.column(d) == 3)
+    ed.run(e, "find-callees")
+    filter(e, "PING")
+    ed.key(e, 13, 0)
+    expect(settle(e) && e.prompt == 0 && d.point == 3 && matches(d, code))
+    ed.run(e, "find-callers")
+    filter(e, "main")
+    ed.key(e, 27, 0)
+    expect(settle(e) && e.prompt == 0 && d.point == 3 && matches(d, code))
+    0
+}
+
+fn slow_paste(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "fn ping() {}\nfn other() { ping() }\nfn main() { ping() }\n"
+    expect(doc.insert(d, code, length(code)))
+    doc.move(d, 3, false)
+    ed.key(e, 'i', ui.ALT)
+    expect(e.prompt == ed.SEARCH_SYMBOLS)
+    let p = &e.after_paste
+    e.paste_id = d.id
+    p.deadline = os_millis() + 10000
+    p.prompt = e.prompt
+    p.keymap = e.host.active.storage
+    p.version = d.version
+    p.point = d.point
+    p.mark = d.mark
+    ed.event(e, ui.Stroke(13, ui.SHIFT))
+    expect_equal(p.count, 1)
+    expect(settle(e) && e.prompt == ed.LOCATIONS)
+    ed.event(e, ui.Clipboard("MAIN", 4))
+    expect_equal(e.prompt, 0)
+    expect_equal(d.row, 2)
+    expect_equal(doc.column(d), 12)
+    expect(matches(d, code))
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect_equal(d.point, 3)
+    0
+}
+
+fn changed(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let code = "fn ping() {}\nfn main() { ping() }\n"
+    expect(doc.insert(&src.d, code, length(code)))
+    doc.move(&src.d, 3, false)
+    expect(ed.visit(e, mem.join(w.arena, root, "/other.jhp")))
+    let other = w.active
+    ed.select_buffer(e, src)
+    ask(e, true)
+    expect(e.prompt == ed.LOCATIONS)
+    expect(doc.insert(&other.d, "// changed", 10))
+    ed.key(e, 13, ui.SHIFT)
+    expect(w.active == src && src.d.point == 3 && e.prompt == 0)
+    expect_equal(e.notice, "Calls changed. Repeat the call hierarchy request.")
+    ed.run(e, "find-callers")
+    expect(ed.poll_language(e, os_millis()) > 0 && e.language.busy)
+    doc.undo(&other.d)
+    expect(settle(e) && e.prompt == 0 && w.active == src && matches(&src.d, code))
+    ed.run(e, "find-callers")
+    expect(ed.poll_language(e, os_millis()) > 0 && e.language.busy)
+    ed.key(e, 27, 0)
+    expect(settle(e) && e.prompt == 0)
+    ask(e, true)
+    expect(e.prompt == ed.LOCATIONS)
+    ws.remove(w, other)
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && src.d.point == 3 && w.count == 1)
+    e.safe = true
+    ed.run(e, "find-callees")
+    expect_equal(e.notice, "Language server disabled in safe mode")
+    0
+}
+
+fn unsupported(e: *ed.Editor, root: *u8) -> i64 {
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    let code = "fn main() {}\n"
+    let d = &e.buffers.active.d
+    expect(doc.insert(d, code, length(code)))
+    doc.move(d, 3, false)
+    ed.run(e, "find-callees")
+    expect(settle(e) && e.prompt == 0 && e.language.last.ok && !e.language.last.can_calls)
+    expect_equal(e.notice, "This server does not support call hierarchy")
+    expect(matches(d, code) && d.point == 3)
+    0
+}
+
+fn replies(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "fn 한() = 1\r\nfn use() = 한()\r\n"
+    expect(doc.insert(d, code, length(code)))
+    doc.move(d, 3, false)
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for i in 0..10 {
+        ask(e, true)
+        if i == 0 { pid = e.language.child.pid }
+        expect(pid > 0 && pid == e.language.child.pid && e.prompt == 0)
+        let r = e.language.last
+        expect(r.location_error != null && r.offered == 0 && r.choices.len == 0)
+        expect_equal(e.notice, r.location_error)
+        expect(d.point == 3 && matches(d, code))
+    }
+    ask(e, true)
+    expect(pid == e.language.child.pid && e.prompt == ed.LOCATIONS && e.language.last.offered == 1)
+    expect_equal(ed.suggestion(e, 0), "use")
+    ed.key(e, 13, ui.SHIFT)
+    expect_equal(d.point, length("fn 한() = 1\r\nfn use() = "))
+    0
+}
+
+fn many(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = mem.buffer(e.buffers.arena)
+    let count = 12345
+    mem.append_string(source, "fn ping() {}\nfn main() {\n")
+    for i in 0..count { mem.append_string(source, "    ping()\n") }
+    mem.append_string(source, "}\n")
+    expect(doc.insert(d, source.data, source.len))
+    doc.move(d, 3, false)
+    ask(e, true)
+    expect(e.prompt == ed.LOCATIONS && e.language.last.offered == count)
+    filter(e, "MAIN")
+    ed.key(e, ui.END, 0)
+    expect_equal(e.menu, count - 1)
+    ed.key(e, 13, ui.SHIFT)
+    expect(e.prompt == 0 && d.row == count + 1 && doc.column(d) == 4)
+    0
+}
+
+// Avoid sending a hierarchy request to a server that advertised only workspace symbols.
+pub fn test_unsupported(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/workspace_symbol_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/main.jhp", unsupported)
+}
+
+// Drain malformed streams, retry in the same session and preserve the prepared item's data.
+pub fn test_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/call_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/한 #%.jhp", replies)
+}
+
+// Reach the last call from a large single caller with classic or streaming servers.
+pub fn test_many(ctx: *Context) -> i64 { exercise(ctx, "/main.jhp", many) }
+
+// Keep early filter text and Enter actions out of the source while awaiting the language server.
+pub fn test_typing(ctx: *Context) -> i64 { exercise(ctx, "/main.jhp", typing) }
+
+// Keep a queued Shift+Enter attached to the same filter as the call hierarchy arrives.
+pub fn test_slow_paste(ctx: *Context) -> i64 { exercise(ctx, "/callers.jhp", slow_paste) }
+
+// Reject a stale call site or a cancelled request after a change in a different open file.
+pub fn test_changed(ctx: *Context) -> i64 { exercise(ctx, "/main.jhp", changed) }
+
+// Navigate nested calls, restore a directional selection, and filter without touching source.
+pub fn test_direct(ctx: *Context) -> i64 { exercise(ctx, "/main.jhp", direct) }
+
+// Track a top-level Korean alias and a qualified call across CRLF and emoji.
+pub fn test_script(ctx: *Context) -> i64 {
+    write(ctx, format(ctx.mem, f"{ctx.tmp}/연산 #%.jhp"), "pub fn 두배(x: i64) = x + x\r\n")
+    exercise(ctx, "/시작.jhp", module)
+}
+
+// Resolve same-named callees in closed imports and then follow an unsaved declaration.
+pub fn test_imports(ctx: *Context) -> i64 {
+    write(ctx, format(ctx.mem, f"{ctx.tmp}/left.jhp"), "pub fn value() = 1\n")
+    write(ctx, format(ctx.mem, f"{ctx.tmp}/right.jhp"), "pub fn value() = 3\n")
+    exercise(ctx, "/main.jhp", imports)
+}

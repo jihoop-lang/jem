@@ -1,0 +1,105 @@
+// A peer can add opaque data to the prepared item. Check that it reaches
+// the second request intact, even though the client resets its frame arena.
+import "lsp_peer.jhp" { diagnostics, receive, reply, send }
+import std.arena as mem
+import std.bytes { equal, length }
+import std.json
+import std.text { join, replace }
+
+fn item(a: *mem.Arena, uri: *u8, source: bool) -> str {
+    if uri == null { return "" }
+    let fields: str = if source {
+        `"name":"한","kind":12,"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":12}},"selectionRange":{"start":{"line":0,"character":3},"end":{"line":0,"character":6}}`
+    } else {
+        `"name":"use","kind":12,"range":{"start":{"line":1,"character":3},"end":{"line":1,"character":16}},"selectionRange":{"start":{"line":1,"character":3},"end":{"line":1,"character":6}}`
+    }
+    join(a, [`{"uri":`, json.encode_string(a, str(uri)), ",", fields,
+        `,"data":["한\u0000글",1.20,null,{"path":"a\"b"}]}`], "")
+}
+
+fn progress(a: *mem.Arena, id: i64, sites: str) {
+    send(a, join(a, [`{"jsonrpc":"2.0","method":"$/progress","params":{"token":`, format(a, id),
+        `,"value":`, sites, "}}"], ""))
+}
+
+fn answer(a: *mem.Arena, id: i64, step: i64, uri: *u8) {
+    let caller = item(a, uri, false)
+    let group = join(a, [`[{"from":`, caller,
+        `,"fromRanges":[{"start":{"line":1,"character":11},"end":{"line":1,"character":14}}]}]`], "")
+    // A notification for another token must never affect the current list.
+    progress(a, id + 1, "[false]")
+    if step == 3 {
+        reply(a, id, replace(a, group, `"character":14`, `"character":12`))
+    } else if step == 4 {
+        reply(a, id, replace(a, group, `"character":11`, `"character":2`))
+    } else if step == 5 {
+        reply(a, id, replace(a, group, "file://", "file://other"))
+    } else if step == 6 {
+        progress(a, id, group)
+        progress(a, id, "[null]")
+        reply(a, id, "null")
+    } else if step == 7 {
+        progress(a, id, group)
+        reply(a, id, group)
+    } else if step == 8 {
+        progress(a, id, group)
+        send(a, join(a, [`{"jsonrpc":"2.0","id":`,format(a, id),
+            `,"error":{"code":-32803,"message":"Too many sites"}}`], ""))
+    } else if step == 9 {
+        reply(a, id, replace(a, group, `"fromRanges"`, `"unused"`))
+    } else if step == 10 {
+        reply(a, id, replace(a, group, `"from":`, `"to":`))
+    } else {
+        progress(a, id, group)
+        reply(a, id, "null")
+    }
+}
+
+fn run(a: *mem.Arena, keep: *mem.Arena) -> i64 {
+    var active: *u8 = null
+    var step = 0
+    while true {
+        mem.reset_arena(a)
+        let message = receive(a)
+        let method = json.get(message, "method")
+        if method == null || equal(method, "exit") { return 0 }
+        let id = json.integer(json.field(message, "id"))
+        let params = json.field(message, "params")
+        if equal(method, "initialize") {
+            let caps = json.field(params, "capabilities")
+            if json.field(json.field(caps, "textDocument"), "callHierarchy") == null { return 1 }
+            reply(a, id, `{"capabilities":{"positionEncoding":"utf-8","callHierarchyProvider":{}}}`)
+        } else if equal(method, "textDocument/didOpen") {
+            let uri = json.get(json.field(params, "textDocument"), "uri")
+            if uri == null { return 2 }
+            active = mem.substring(keep, uri, length(uri))
+            diagnostics(a, params)
+        } else if equal(method, "textDocument/prepareCallHierarchy") {
+            step += 1
+            let pos = json.field(params, "position")
+            if json.integer(json.field(pos, "line")) != 0 || json.integer(json.field(pos, "character")) != 3 { return 3 }
+            let focus = item(a, active, true)
+            if step == 1 { reply(a, id, join(a, ["[",focus,",",focus,"]"], "")) }
+            else if step == 2 { reply(a, id, "[{}]") }
+            else { reply(a, id, join(a, ["[",focus,"]"], "")) }
+        } else if equal(method, "callHierarchy/incomingCalls") {
+            let returned = json.encode(a, json.field(params, "item"))
+            let expected = json.encode(a, json.decode(a, item(a, active, true)))
+            if returned != expected || json.integer(json.field(params, "partialResultToken")) != id { return 4 }
+            answer(a, id, step, active)
+        } else if id != json.INVALID {
+            if !equal(method, "shutdown") && !equal(method, "textDocument/hover") { return 5 }
+            reply(a, id, "null")
+        }
+    }
+    0
+}
+
+fn main() -> i64 {
+    let a = mem.arena()
+    let keep = mem.arena()
+    let status = run(a, keep)
+    mem.release(a)
+    mem.release(keep)
+    status
+}
