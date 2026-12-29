@@ -104,6 +104,7 @@ Jem은 컴파일러가 처음 발견한 오류에 밑줄을 긋고 하단에 원
 | Ctrl+Shift+O | `goto-symbol` | 현재 파일의 선언 목록에서 찾기 |
 | Ctrl+E | `expand-selection` | 현재 코드를 감싸는 범위로 선택 영역 확대 |
 | Ctrl+Shift+E | `shrink-selection` | 이전 선택 영역 또는 커서 위치로 복원 |
+| Ctrl+Shift+F | `format-source` | 선택한 줄이나 `.jhp` 버퍼 전체의 서식 정리 |
 | Alt+Left, Alt+Right | `go-back`, `go-forward` | 이전 코드 위치로 돌아가거나 방문했던 곳으로 다시 이동 |
 | F1 | `show-hover` | 커서에 있는 이름의 시그니처나 타입 보기 |
 | Ctrl+Shift+Space | `show-signature` | 함수 호출에서 현재 매개변수 보기 |
@@ -127,6 +128,14 @@ Escape를 누르면 이동을 취소합니다.
 있으면 그 전체를 포함하는 범위로 넓어집니다. 두 명령에는
 `selectionRangeProvider`를 지원하는 언어 서버가 필요합니다.
 실행 취소 기록은 그대로 유지됩니다.
+
+`.jhp` 버퍼에 `let  answer=42`를 입력하세요. 이 줄의 일부를 선택한 뒤
+**Ctrl+Shift+F**를 누르면 줄 전체가 `let answer = 42`로 바뀝니다.
+다음 줄 맨 앞까지 선택했다면 그 줄은 제외합니다. 선택 영역이 없으면
+버퍼 전체의 서식을 정리합니다. 정리한 줄의 줄바꿈은 LF로 바뀔 수 있습니다.
+**Ctrl+Z**를 누르면 내용과 선택 영역이 돌아오고 **Ctrl+Y**를 누르면
+다시 적용됩니다. 결과를 확인한 뒤 **Ctrl+S**로 저장하세요. 서식 정리에는
+언어 서버가 필요하므로 `--safe-mode`에서는 사용할 수 없습니다.
 
 자동 완성을 써 보려면 Jihoop 파일에 `pri`를 입력하고 Ctrl+Space를 누른 뒤
 `println`을 고르세요.

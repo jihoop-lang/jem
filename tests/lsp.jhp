@@ -291,6 +291,120 @@ fn selection_replies(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+fn format_source(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let   first=1\r\nlet   이름=first+2\r\nprintln(  이름 )\r\n"
+    let selected = "let   first=1\r\nlet 이름 = first + 2\nprintln(  이름 )\r\n"
+    let formatted = "let first = 1\nlet 이름 = first + 2\nprintln(이름)\n"
+    expect(doc.insert(d, source, length(source)))
+    let start = length("let   first=1\r\nlet   ")
+    let end = length("let   first=1\r\nlet   이름=first+2\r\n")
+    doc.move(d, end, false)
+    doc.move(d, start, true)
+    ed.key(e, 'f', ui.CTRL | ui.SHIFT)
+    expect(settle(e) && matches(d, selected))
+    let point = length("let   first=1\r\nlet ")
+    let mark = length("let   first=1\r\nlet 이름 = first + 2\n")
+    expect(d.point == point && d.mark == mark && d.row == 1 && d.index == 2)
+    doc.undo(d)
+    expect(matches(d, source) && d.point == start && d.mark == end && d.index == 1)
+    doc.redo(d)
+    expect(matches(d, selected) && d.point == point && d.mark == mark && d.index == 2)
+    let pid = e.language.child.pid
+    ed.run(e, "format-source")
+    expect(settle(e) && d.index == 2 && d.point == point && d.mark == mark)
+    expect_equal(e.notice, "Already formatted")
+    doc.move(d, point, false)
+    ed.run(e, "format-source")
+    expect(settle(e) && matches(d, formatted))
+    expect(d.point == length("let first = 1\nlet ") && d.mark == d.point && d.row == 1)
+    expect(d.index == 3 && pid > 0 && e.language.child.pid == pid)
+    expect(os_file_info(e.buffers.active.file.path, false).status == -2)
+    expect(doc.insert(d, "x", 1))
+    doc.undo(d)
+    ed.run(e, "format-source")
+    expect(settle(e) && matches(d, formatted) && d.index == 3 && d.count == 4)
+    expect_equal(e.notice, "Already formatted")
+    doc.redo(d)
+    expect(d.index == 4 && d.size == length(formatted) + 1)
+    doc.undo(d)
+    doc.undo(d)
+    expect(matches(d, selected) && d.point == point && d.mark == point)
+    0
+}
+
+fn format_changes(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let  n=42\n"
+    expect(doc.insert(d, source, length(source)))
+    e.safe = true
+    ed.key(e, 'f', ui.CTRL | ui.SHIFT)
+    expect_equal(e.notice, "Language server disabled in safe mode")
+    expect(!e.language.enabled && !e.language.busy)
+    e.safe = false
+    let original = e.buffers.active
+    expect(ed.visit(e, mem.join(e.buffers.arena, root, "/other.jhp")))
+    let other = e.buffers.active
+    ed.select_buffer(e, original)
+    for i in 0..7 {
+        doc.move(d, 0, false)
+        ed.run(e, "format-source")
+        expect(ed.poll_language(e, os_millis()) > 0 && e.language.busy)
+        if i == 0 { doc.move(d, 1, false) }
+        if i == 1 { doc.move(d, 1, true) }
+        if i == 2 { expect(doc.insert(d, "//", 2)); doc.undo(d) }
+        if i == 3 { ed.event(e, ui.Preedit("한", 3, 0, 3)) }
+        if i == 4 { ed.select_buffer(e, other); ed.select_buffer(e, original) }
+        if i == 5 { expect(doc.insert(&other.d, " ", 1)) }
+        if i == 6 { ed.key(e, 'p', ui.CTRL) }
+        expect(settle(e) && matches(d, source))
+        if i == 3 {
+            ed.run(e, "format-source")
+            expect(e.pending.len == 3 && e.language.pending.kind == 0)
+            ed.event(e, ui.Preedit("", 0, 0, 0))
+        }
+        if i == 6 { expect(e.prompt == ed.COMMAND); ed.key(e, 27, 0) }
+    }
+    doc.move(d, 0, false)
+    ed.run(e, "format-source")
+    expect(settle(e) && matches(d, "let n = 42\n"))
+    expect(d.index == 2 && d.point == 0 && d.mark == 0)
+    0
+}
+
+fn format_replies(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let   한é=1\r\nprintln(한é)\r\n"
+    let end = length("let   한é=1\r\n")
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, end, false)
+    doc.move(d, 6, true)
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for step in 0..13 {
+        ed.run(e, "format-source")
+        expect(ed.poll_language(e, os_millis()) > 0)
+        let deadline = os_millis() + 6000
+        while e.language.busy && os_millis() < deadline {
+            os_poll(null, 0, 2)
+            ed.poll_language(e, os_millis());
+        }
+        expect(!e.language.busy && e.language.last != null && e.language.last.ok)
+        if step == 0 { pid = e.language.child.pid }
+        expect(pid > 0 && e.language.child.pid == pid)
+        if step == 12 { break }
+        let message = if step == 9 { "Already formatted" }
+            else if step == 10 { "Server could not format this source" } else { "Invalid formatting edits" }
+        expect_equal(e.notice, message)
+        expect(matches(d, source) && d.index == 1 && d.point == 6 && d.mark == end)
+    }
+    expect(matches(d, "let 한é = 1\r\nprintln(한é)\r\n"))
+    expect(d.point == 4 && d.mark == end && d.index == 2)
+    doc.undo(d)
+    expect(matches(d, source) && d.point == 6 && d.mark == end)
+    0
+}
+
 fn signature(e: *ed.Editor, root: *u8) -> i64 {
     let d = &e.buffers.active.d
     let code = "fn add(a: i64, b: i64) -> i64 { a + b }\r\nlet 값 = 20\r\n값 |> add(2)"
@@ -1346,6 +1460,18 @@ pub fn test_selection_changes(ctx: *Context) -> i64 { exercise(ctx, "/draft.jhp"
 pub fn test_selection_replies(ctx: *Context) -> i64 {
     jihoop(ctx, ["build", "--offline", "testing/selection_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
     exercise(ctx, "/reply.jhp", selection_replies)
+}
+
+// Format a reversed selection, undo and redo it, then format the unsaved file in one edit.
+pub fn test_format_source(ctx: *Context) -> i64 { exercise(ctx, "/서식 #%.jhp", format_source) }
+
+// Ignore stale edits across tabs, versions, prompts, selections and IME composition.
+pub fn test_format_changes(ctx: *Context) -> i64 { exercise(ctx, "/draft.jhp", format_changes) }
+
+// Reject overlapping, off-selection or malformed edits, then accept sorted or unsorted replies.
+pub fn test_format_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/format_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/reply.jhp", format_replies)
 }
 
 // Show the active parameter after a pipe and in an unfinished call without editing.

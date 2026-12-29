@@ -146,6 +146,12 @@ pub fn test_shortcuts() {
     expect(equal(commands.binding(a, m, true, "reload-config"), ""))
     expect_equal(commands.binding(a, m, false, "expand-selection"), "Ctrl+E")
     expect_equal(commands.binding(a, m, false, "shrink-selection"), "Ctrl+Shift+E")
+    expect_equal(commands.binding(a, m, false, "format-source"), "Ctrl+Shift+F")
+    expect_equal(commands.binding(a, m, true, "format-source"), "")
+    expect_equal(commands.suggestion(m, false, "format-", 0), "format-source")
+    expect(commands.suggestion(m, true, "format-", 0) == null)
+    m.keys[2] = "C-S-f"
+    expect_equal(commands.binding(a, m, false, "format-source"), "")
     expect(commands.shortcut(m, true, 'e', 'e', ui.CTRL) == null)
     expect(commands.shortcut(m, true, 'E', 'e', ui.CTRL | ui.SHIFT) == null)
     expect(commands.suggestion(m, true, "expand-", 0) == null)

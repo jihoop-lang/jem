@@ -32,6 +32,7 @@ pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
 pub const FIX = 70 // F
+pub const FORMAT = 87 // W
 
 struct Diagnostic { row: i64, start: i64, last: i64, end: i64, text: *u8 }
 struct Revision {
@@ -62,11 +63,13 @@ pub struct Result {
     choices: [var]Choice, offered: i64, locations: i64, location_error: *u8, fix: Fix
     filter: Filter, symbol_limit: bool
     selection: [var]SelectionStep, selection_error: *u8
+    can_format: bool, can_format_range: bool, formatting: FormatEdit
 }
 
 pub struct Client {
     enabled: bool, runtime: *u8, entries: **u8, sequence: i64
     can_fix: bool, can_type_definition: bool, can_references: bool, can_symbols: bool, can_expand: bool
+    can_format: bool, can_format_range: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -164,7 +167,8 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     let r = mem.alloc_one(Result, a)
     r.storage = a
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
-    if r.action.kind != SYMBOLS && r.action.kind != EXPAND {
+    let needs_text = r.action.kind == SYMBOLS || r.action.kind == EXPAND || r.action.kind == FORMAT
+    if !needs_text {
         r.choices = mem.alloc_slice(Choice, a, 128)
     }
     c.pending.kind = 0
@@ -186,7 +190,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         }
         if b == w.active {
             job.active = slot
-            if r.action.kind != EXPAND {
+            if r.action.kind != EXPAND && r.action.kind != FORMAT {
                 job.row = b.d.row
                 job.col = b.d.point - doc.start(&b.d, b.d.point)
             }
@@ -200,7 +204,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         let old = previous(c.last, file.id, file.name)
         if old != null && c.last.ok { file.generation = old.generation }
         let updated = file.generation == 0 || old.version != file.version
-        let check_ranges = (r.action.kind == SYMBOLS || r.action.kind == EXPAND) && b == w.active
+        let check_ranges = needs_text && b == w.active
         if updated || check_ranges {
             let text = mem.alloc(storage, b.d.size + 1)
             doc.copy(&b.d, 0, b.d.size, text)
@@ -272,6 +276,7 @@ fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
 include "lsp_wire.jhp"
 include "lsp_symbols.jhp"
 include "lsp_selection.jhp"
+include "lsp_format.jhp"
 
 fn worker(c: *Client) {
     let job = c.job
@@ -415,6 +420,18 @@ pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
         !same_cursor(c, w, &r.action) { return null }
     let choices = offered_choices(r)
     if index < choices.len { &choices[index] } else { null }
+}
+
+pub fn apply_format(c: *Client, w: *ws.Workspace) -> *u8 {
+    let r = report(c, w)
+    if r == null || !r.ok || r.action.kind != FORMAT || !same_cursor(c, w, &r.action) { return null }
+    if !queries_document(r) { return "This server does not support formatting" }
+    let change = &r.formatting
+    if change.error != null { return change.error }
+    if change.text == null { return "Already formatted" }
+    if !doc.replace_with_selection(&w.active.d, change.start, change.end, change.text, change.size,
+            change.point, change.mark) { return "Could not apply formatting" }
+    if r.action.point == r.action.mark { "Formatted buffer" } else { "Formatted selection" }
 }
 
 fn selection_current(c: *Client, w: *ws.Workspace) -> bool {
