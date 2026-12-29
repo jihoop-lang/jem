@@ -26,6 +26,8 @@ pub fn desktop(ctx: *Context, width: i64, height: i64) -> *way.Display {
     set_env(ctx, "HOME", ctx.tmp)
     set_env(ctx, "XDG_CONFIG_HOME", format(ctx.mem, f"{ctx.tmp}/config"))
     unset_env(ctx, "JEM_FONT")
+    unset_env(ctx, "JIHOOP_GUI_SYSTEM_EMOJI")
+    unset_env(ctx, "JIHOOP_GUI_EMOJI_FONT")
     mkdir(ctx, "out")
     cd(ctx, ctx.tmp)
     way.session(ctx, width, height)

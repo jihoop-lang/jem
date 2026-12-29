@@ -17,7 +17,7 @@ export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-The installation includes IBM Plex Mono, IBM Plex Sans, Nanum Gothic and the default extensions.
+The installation includes Jihoop Gori, Gori Mono and the default extensions.
 Jem uses Jihoop for extensions and its language server. Run `jem --safe-mode`
 to keep both off. Set `JIHOOP` to select a specific compiler executable.
 

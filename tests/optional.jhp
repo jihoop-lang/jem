@@ -10,7 +10,7 @@ pub import "lsp_ui.jhp" as lsp_ui
 pub import "stress.jhp" as stress
 // Buffers and interactive PTYs on a private jway display.
 pub import "workspace.jhp" as workspace
-// PangoCairo and Noto Color Emoji on a private jway display.
+// Built-in color emoji on a private jway display.
 pub import "emoji.jhp" as emoji
 // Git dashboard on a private jway display.
 pub import "git_ui.jhp" as git_ui

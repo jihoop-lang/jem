@@ -30,7 +30,7 @@ export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-IBM Plex Mono와 IBM Plex Sans, 나눔고딕, 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
+Jihoop Gori와 Gori Mono, 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
 실행합니다. 둘 다 끄려면 `jem --safe-mode`를 사용하세요. 특정 컴파일러를
 사용하려면 `JIHOOP`에 실행 파일 경로를 지정하세요.
 
@@ -58,11 +58,12 @@ Wayland 세션을 사용합니다. [project.jhp](project.jhp)에 지정한 Git �
 이를 공개 저장소에서 받으려면 Jem 디렉터리에서 `jihoop fetch`를
 사용하세요. 개발 빌드는 빌드에 사용한 Jihoop을 실행 파일 옆에 연결합니다.
 `JIHOOP`이 우선하며 둘 다 없으면 `PATH`에서 찾습니다.
-편집기와 터미널은 IBM Plex Mono를 쓰고 표시할 수 없는 글자는 나눔고딕으로
-표시합니다. `JEM_FONT`로 다른 고정폭 TrueType 글꼴을 지정할 수 있습니다.
-편집기와 내장 터미널은 이모지 글꼴을 공유합니다. 컬러로 표시하려면 Noto Color Emoji와
-호환되는 PangoCairo(`libpangocairo-1.0.so.0`)를 설치하세요. 흑백 대체 글꼴로는
-Noto Emoji와 Symbola를 지원합니다. `jihoop test emoji/terminal`로 전용 jway 화면에서
+화면의 메뉴와 버튼은 Jihoop Gori를 씁니다. 편집기와 내장 터미널은 한글 한 글자를
+두 칸에 그리는 Gori Mono와 내장 컬러 이모지를 공유합니다.
+`JEM_FONT`로 다른 고정폭 TrueType 글꼴을 지정할 수 있습니다. 더 많은 이모지가
+필요하면 `JIHOOP_GUI_EMOJI_FONT`에 TrueType 윤곽선 글꼴 경로를 지정하거나
+`JIHOOP_GUI_SYSTEM_EMOJI=1`로 PangoCairo를 통한 시스템 글꼴 사용을 켜세요.
+`jihoop test emoji/terminal`로 전용 jway 화면에서
 이모지 색상과 복사를 확인할 수 있습니다.
 
 ## 버퍼

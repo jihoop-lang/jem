@@ -30,7 +30,7 @@ export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-The installation includes IBM Plex Mono, IBM Plex Sans, Nanum Gothic and the default extensions.
+The installation includes Jihoop Gori, Gori Mono and the default extensions.
 Jem uses Jihoop for extensions and its language server. Run `jem --safe-mode`
 to keep both off. Set `JIHOOP` to select a specific compiler executable.
 
@@ -58,11 +58,11 @@ use the commits in [jihoop.lock](jihoop.lock). To fetch those from the
 published repositories, run `jihoop fetch` from Jem.
 Development builds link the compiler next to Jem. An explicit
 `JIHOOP` takes precedence. If neither is available, Jem searches `PATH`.
-The editor and terminal use IBM Plex Mono with Nanum Gothic as a fallback.
+The interface uses Jihoop Gori. The editor and embedded terminals share
+Gori Mono, with two cells per Hangul syllable, and built-in color emoji.
 Set `JEM_FONT` to a monospaced TrueType file to change the primary face.
-The editor and its terminals share emoji fonts. Install Noto Color Emoji
-and a compatible PangoCairo (`libpangocairo-1.0.so.0`) for color. Jem can
-also use Noto Emoji or Symbola for monochrome fallback. Run
+For extra emoji, set `JIHOOP_GUI_EMOJI_FONT` to a TrueType outline file or
+enable system fonts through PangoCairo with `JIHOOP_GUI_SYSTEM_EMOJI=1`. Run
 `jihoop test emoji/terminal` on a private jway display to check color and copying.
 
 ## Buffers

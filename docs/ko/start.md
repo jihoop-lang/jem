@@ -17,7 +17,7 @@ export PATH="$HOME/.local/bin:$PATH"
 jem
 ```
 
-IBM Plex Mono와 IBM Plex Sans, 나눔고딕, 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
+Jihoop Gori와 Gori Mono, 기본 확장이 함께 설치됩니다. 확장과 언어 서버는 Jihoop으로
 실행합니다. 둘 다 끄려면 `jem --safe-mode`를 사용하세요. 특정 컴파일러를
 사용하려면 `JIHOOP`에 실행 파일 경로를 지정하세요.
 
