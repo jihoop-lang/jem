@@ -1,11 +1,14 @@
-// One visible line at a time. Classify text independently of the palette
-// and font family so a quote or comment never changes the editor's bytes.
+// Classify text independently of the palette and font family.
 import std.bytes { ascii_digit, ascii_lower }
 
 pub type Role = Plain | Keyword | Value | Declaration | Punctuation | Literal | Comment
 
+pub struct State {
+    private blocks: i64, private raw: bool
+}
+
 pub struct Line {
-    private quote: u8, private escaped: bool
+    private state: State, private initial: bool
     private until: i64, private role: Role
     private declares: bool
 }
@@ -39,6 +42,126 @@ fn classify(token: str, c: u8, before_quote: bool) -> Role {
     if c >= 'A' && c <= 'Z' { Value } else { Plain }
 }
 
+// Return one past the closing delimiter. A missing delimiter consumes
+// the rest of this line, so unfinished input stays easy to edit.
+fn quote_end(data: []u8, pos: i64, quote: u8) -> i64 {
+    var i = pos
+    while i >= 0 && i < data.len {
+        let c = data[i]
+        i += 1
+        if c == quote { return i }
+        if c == '\\' && quote != 96 && i < data.len { i += 1 }
+    }
+    data.len + 1
+}
+
+fn comment_end(data: []u8, pos: i64, state: *State) -> i64 {
+    var i = pos
+    while i >= 0 && i < data.len && i + 1 < data.len {
+        if data[i] == '/' && data[i + 1] == '*' {
+            state.blocks += 1
+            i += 2
+        } else if data[i] == '*' && data[i + 1] == '/' {
+            state.blocks -= 1
+            i += 2
+            if state.blocks == 0 { return i }
+        } else { i += 1 }
+    }
+    data.len
+}
+
+fn formatted(data: []u8, i: i64) -> bool {
+    i > 0 && i < data.len && data[i - 1] == 'f' && (i == 1 || !identifier_byte(data[i - 2]))
+}
+
+// A hole in formatted output may contain its own quoted strings.
+// Keep the existing literal color throughout, without carrying a
+// delimiter inside a hole across a line break. Jihoop allows 32 levels.
+fn format_end(data: []u8, pos: i64, depth: i64) -> i64 {
+    if depth > 32 { return data.len + 1 }
+    var i = pos
+    var braces = 0
+    while i >= 0 && i < data.len {
+        let c = data[i]
+        if braces == 0 {
+            if c == '"' { return i + 1 }
+            if c == '{' && i + 1 < data.len && data[i + 1] == '{' { i += 2; continue }
+            if c == '{' { braces = 1 }
+            if c == '\\' { i += 1 }
+        } else if c == '"' || c == '\'' || c == 96 {
+            i = if c == '"' && formatted(data, i) { format_end(data, i + 1, depth + 1) }
+                else { quote_end(data, i + 1, c) }
+            continue
+        } else if c == '/' && i + 1 < data.len && data[i + 1] == '*' {
+            var state = zeroed(State)
+            i = comment_end(data, i, &state)
+            continue
+        } else if c == '{' { braces += 1 }
+        else if c == '}' { braces -= 1 }
+        i += 1
+    }
+    data.len + 1
+}
+
+// Only block comments and raw strings can continue on another line.
+// Both the visible highlighter and the off-screen scan use these rules.
+fn span(line: *Line, data: []u8, i: i64) -> bool {
+    if i < 0 || i >= data.len { return false }
+    let c = data[i]
+    let state = &line.state
+    if state.raw || (state.blocks == 0 && c == 96) {
+        let end = quote_end(data, if state.raw { i } else { i + 1 }, 96)
+        state.raw = end > data.len
+        line.until = end
+        line.role = Literal
+    } else if state.blocks > 0 || (c == '/' && i + 1 < data.len && data[i + 1] == '*') {
+        line.until = comment_end(data, i, state)
+        line.role = Comment
+    } else if c == '"' || c == '\'' {
+        line.until = if c == '"' && formatted(data, i) { format_end(data, i + 1, 1) }
+                     else { quote_end(data, i + 1, c) }
+        line.role = Literal
+    } else if (c == '/' && i + 1 < data.len && data[i + 1] == '/') ||
+              (line.initial && i == 0 && c == '#' && data.len > 1 && data[1] == '!') {
+        line.until = data.len
+        line.role = Comment
+    } else { return false }
+    true
+}
+
+pub fn begin(state: State, initial: bool) -> Line {
+    var line = zeroed(Line)
+    line.state = state
+    line.initial = initial
+    line
+}
+
+// A clipped or hidden row still affects subsequent lines. Skip ordinary
+// code without classifying identifiers, decoding clusters or allocating.
+pub fn after(state: State, data: []u8, initial: bool) -> State {
+    var line = begin(state, initial)
+    var i = 0
+    var end = 0
+    while i >= 0 && i < data.len {
+        let c = data[i]
+        if line.state.raw || line.state.blocks != 0 || c == 96 ||
+           (c == '/' && i + 1 < data.len && data[i + 1] == '*') {
+            if span(&line, data, i) { i = line.until; continue }
+        } else if c == '"' || c == '\'' || (initial && i == 0 && c == '#') ||
+                  (c == '/' && i + 1 < data.len && data[i + 1] == '/') {
+            // Quoted strings, formatted output and line comments stop
+            // here, even when a quote is missing during an edit.
+            if i >= end {
+                end = i
+                while end >= 0 && end < data.len && data[end] != '\n' { end += 1 }
+            }
+            if end >= i && end <= data.len && span(&line, data[..end], i) { i = line.until; continue }
+        }
+        i += 1
+    }
+    line.state
+}
+
 // The caller advances by display clusters. Byte ranges work for both
 // identifiers and clusters containing more than one Unicode scalar.
 pub fn at(line: *Line, data: []u8, i: i64) -> Role {
@@ -46,17 +169,7 @@ pub fn at(line: *Line, data: []u8, i: i64) -> Role {
     if i < 0 || i >= n { return Plain }
     if i < line.until { return line.role }
     let c = data[i]
-    if line.quote != 0 {
-        if !line.escaped && c == line.quote { line.quote = 0 }
-        line.escaped = line.quote != 96 && !line.escaped && c == '\\'
-        return Literal
-    }
-    if c == '"' || c == '\'' || c == 96 { line.quote = c; return Literal }
-    if c == '/' && i + 1 < n && data[i + 1] == '/' {
-        line.until = n
-        line.role = Comment
-        return Comment
-    }
+    if span(line, data, i) { return line.role }
     if !identifier_byte(c) { return Punctuation }
     let token = identifier(data[i..])
     let end = i + token.len

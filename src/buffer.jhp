@@ -6,6 +6,8 @@ import std.utf8
 import libjihoop.cstring { memmove }
 import tui
 import "folds.jhp" as folds
+import "syntax.jhp" as syntax
+include "source_lines.jhp"
 
 pub const LIMIT = 8388608
 const HISTORY = 2 * LIMIT
@@ -26,6 +28,7 @@ pub struct Doc {
     folds: folds.State
     version: i64, state: i64, saved: i64
     changes: *Change, log: *u8, index: i64, count: i64
+    colors: ColorIndex
 }
 
 // Navigation outlives edits and even the arena holding this document.
@@ -35,6 +38,7 @@ pub struct Bookmark {
 }
 
 pub fn init(d: *Doc, a: *mem.Arena) {
+    d.colors.arena = a
     d.data = mem.alloc(a, LIMIT + 1)
     d.changes = mem.alloc_array(Change, a, STEPS)
     d.log = mem.alloc(a, HISTORY)
@@ -56,6 +60,7 @@ pub fn valid(s: *u8, n: i64) -> bool {
 
 pub fn load(d: *Doc, s: *u8, n: i64) -> bool {
     if n > LIMIT || n < 0 || !valid(s, n) { return false }
+    forget_lines(d, 0)
     copy_bytes(d.data, s, n)
     d.size = n
     d.gap = n
@@ -131,6 +136,8 @@ pub fn glyph(d: *Doc, p: i64, col: i64) -> tui.Glyph {
 }
 
 pub fn next(d: *Doc, p: i64) -> i64 { p + glyph(d, p, 0).bytes }
+
+pub fn syntax_line(d: *Doc, start: i64) -> syntax.Line { color_at(d, start) }
 
 pub fn column(d: *Doc) -> i64 {
     var p = start(d, d.point)
@@ -241,6 +248,7 @@ fn shift(d: *Doc, p: i64) {
 }
 
 fn splice(d: *Doc, p: i64, removed: i64, data: *u8, n: i64) {
+    forget_lines(d, p)
     move(d, p, false)
     if folds.active(&d.folds) {
         var rows = 0

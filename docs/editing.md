@@ -119,6 +119,20 @@ syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
 
+### Tell code from example text
+
+Run `jem --safe-mode examples/snippet.jhp`. Three lines look like a
+definition of `total`. Line 3 is inside a block comment, line 6 defines
+the function and line 9 is part of a raw string.
+
+![A gray italic draft, the active definition and a green raw string in Jem](@/multiline.png)
+
+The inner `/* ... */` on line 2 leaves the outer comment open. Try
+deleting the first `*` on line 1. Line 3 now has the same colors as
+line 6. Press **Ctrl+Z** to put it back. Jem keeps track of delimiters
+outside the viewport, including those past the right edge. These colors
+work without starting the language server.
+
 ## Jihoop language tools
 
 Run `jem --lsp example.jhp` or use a language command to start

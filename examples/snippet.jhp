@@ -1,0 +1,12 @@
+/* The first draft added the two numbers.
+   /* Both arguments are whole numbers. */
+fn total(price: i64, count: i64) = price + count
+*/
+
+fn total(price: i64, count: i64) = price * count
+
+let example = `// This is source text.
+fn total(price: i64, count: i64) = price * count`
+
+println(example)
+println(total(6, 7))
