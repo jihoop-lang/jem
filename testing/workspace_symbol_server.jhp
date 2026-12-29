@@ -1,0 +1,77 @@
+// Use two independently synchronized files. Workspace replies never
+// receive a textDocument parameter, so remember the real didOpen URIs.
+import "lsp_peer.jhp" { diagnostics, receive, reply, send }
+import std.arena as mem
+import std.bytes { equal, length }
+import std.json
+import std.text { join, replace }
+
+fn symbol(a: *mem.Arena, uri: *u8, name: str) -> str {
+    join(a, [`{"name":`, json.encode_string(a, name), `,"kind":12,"location":{"uri":`,
+        json.encode_string(a, str(uri)), `,"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":6}}}}`], "")
+}
+
+fn answer(a: *mem.Arena, id: i64, step: i64, active: *u8, other: *u8) {
+    let first = symbol(a, active, "한")
+    let second = symbol(a, other, "two")
+    var item = second
+    if step == 0 { item = symbol(a, "file:///not-open.jhp", "two") }
+    if step == 1 { item = first }
+    if step == 2 { item = symbol(a, active, "two") }
+    if step == 3 { item = symbol(a, other, "t\0o") }
+    if step == 4 { item = replace(a, first, `"character":6`, `"character":4`) }
+    if step == 5 {
+        item = replace(a, symbol(a, other, "tw"), `"character":6`, `"character":5`)
+    }
+    if step == 6 { item = replace(a, second, `"line":0`, `"line":1`) }
+    if step == 7 { item = replace(a, second, `"kind":12`, `"kind":-1`) }
+    if step == 8 {
+        send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id),
+            `,"error":{"code":-32803,"message":"Cancelled"}}`], ""))
+        return
+    }
+    // Reverse the two files. The UI uses opening order.
+    reply(a, id, join(a, ["[", item, ",", first, "]"], ""))
+}
+
+fn run(a: *mem.Arena, keep: *mem.Arena) -> i64 {
+    var active: *u8 = null
+    var other: *u8 = null
+    var step = 0
+    while true {
+        mem.reset_arena(a)
+        let message = receive(a)
+        let method = json.get(message, "method")
+        if method == null || equal(method, "exit") { return 0 }
+        let id = json.integer(json.field(message, "id"))
+        let params = json.field(message, "params")
+        if equal(method, "initialize") {
+            reply(a, id, `{"capabilities":{"positionEncoding":"utf-8","workspaceSymbolProvider":{}}}`)
+        } else if equal(method, "textDocument/didOpen") {
+            let uri = json.get(json.field(params, "textDocument"), "uri")
+            if uri == null { return 1 }
+            let copy = mem.substring(keep, uri, length(uri))
+            if other == null { other = copy } else { active = copy }
+            diagnostics(a, params)
+        } else if equal(method, "workspace/symbol") {
+            let query = json.get(params, "query")
+            if query == null || query[0] != 0 || json.field(params, "textDocument") != null ||
+                json.field(params, "position") != null || active == null || other == null { return 2 }
+            answer(a, id, step, active, other)
+            step += 1
+        } else if id != json.INVALID {
+            if !equal(method, "shutdown") && !equal(method, "textDocument/hover") { return 3 }
+            reply(a, id, "null")
+        }
+    }
+    0
+}
+
+fn main() -> i64 {
+    let a = mem.arena()
+    let keep = mem.arena()
+    let status = run(a, keep)
+    mem.release(a)
+    mem.release(keep)
+    status
+}

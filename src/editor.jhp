@@ -43,6 +43,7 @@ pub const WITH = 14
 pub const LOCATIONS = 15
 pub const NEW_NAME = 16
 pub const REVIEW_RENAME = 17
+pub const SEARCH_SYMBOLS = 18
 pub const DIVIDER = 28
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -61,6 +62,7 @@ pub struct Editor {
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
     picker: Picker, prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
     replacement: Replacement, prompt_error: *u8
+    open_symbol: bool
     notice: *u8, clip: *u8, paste_id: i64, menu: i64
 }
 
@@ -229,6 +231,8 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 }
 
 fn reset_input(e: *Editor, mode: i64) {
+    if e.prompt == SEARCH_SYMBOLS { lsp.dismiss(&e.language) }
+    e.open_symbol = false
     if e.prompt == WITH && preview_current(e) { restore_selection(e) }
     release_picker(e)
     e.prompt = mode
@@ -377,7 +381,12 @@ pub fn lists_choices(mode: i64) -> bool {
 
 pub fn symbol_picker(e: *Editor) -> bool {
     let r = e.language.last
-    r != null && r.action.kind == lsp.SYMBOLS
+    r != null && lsp.symbol_list(r.action.kind)
+}
+
+pub fn workspace_picker(e: *Editor) -> bool {
+    let r = e.language.last
+    e.prompt == SEARCH_SYMBOLS || (e.prompt == LOCATIONS && r != null && r.action.kind == lsp.WORKSPACE_SYMBOLS)
 }
 
 // The list grows upward from the footer. Page movement and hit testing
@@ -449,12 +458,19 @@ pub fn run(e: *Editor, name: *u8) {
         else if equal(name, "goto-type-definition") { lsp.TYPE_DEFINITION }
         else if equal(name, "find-references") { lsp.REFERENCES }
         else if equal(name, "goto-symbol") { lsp.SYMBOLS }
+        else if equal(name, "goto-workspace-symbol") { lsp.WORKSPACE_SYMBOLS }
         else if equal(name, "show-hover") { lsp.HOVER }
         else if equal(name, "complete-symbol") { lsp.COMPLETE } else { 0 }
     if action != 0 {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
         if action == lsp.FIX && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
         if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
+        if action == lsp.WORKSPACE_SYMBOLS {
+            if e.pending.len != 0 { return }
+            prompt(e, SEARCH_SYMBOLS)
+            workspace_search(e, false)
+            return
+        }
         if (action == lsp.FORMAT || action == lsp.PREPARE_RENAME) && e.pending.len != 0 { return }
         if action == lsp.EXPAND {
             if e.pending.len == 0 { e.notice = lsp.step_selection(&e.language, w, !shrink) }
@@ -582,6 +598,7 @@ fn insert(e: *Editor, s: *u8, n: i64) {
     e.notice = null
     e.confirm = 0
     if e.prompt != 0 {
+        e.open_symbol = false
         if e.prompt_error != null { return }
         if e.prompt == NEW_NAME && (n > 256 - e.input.len || !doc.valid(s, n)) {
             e.prompt_error = "Name must fit in 256 UTF-8 bytes. Ctrl+U Clear   Esc Cancel"
@@ -608,6 +625,7 @@ fn insert(e: *Editor, s: *u8, n: i64) {
 }
 
 fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
+    if workspace_picker(e) && workspace_key(e, code, mods, c) { return }
     if e.prompt == NEW_NAME && mods == ui.CTRL && c == 'u' {
         e.input.len = 0
         e.prompt_error = null
@@ -624,7 +642,7 @@ fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
     }
     if mods == ui.CTRL && c == 'v' {
         paste(e)
-        if (search_prompt(e.prompt) || e.prompt == NEW_NAME) && e.paste_id == 0 {
+        if (search_prompt(e.prompt) || e.prompt == NEW_NAME || workspace_picker(e)) && e.paste_id == 0 {
             e.prompt_error = "Clipboard unavailable. Ctrl+U Clear   Esc Cancel"
         }
         return
@@ -947,7 +965,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if term { terminal_event(e, ev) }
             // An unavailable or oversized offer may arrive with zero bytes.
             // Never mistake a failed paste for a request to delete matches.
-            else if (search_prompt(e.prompt) || e.prompt == NEW_NAME) && n == 0 {
+            else if (search_prompt(e.prompt) || e.prompt == NEW_NAME || workspace_picker(e)) && n == 0 {
                 e.prompt_error = "Empty or unavailable clipboard. Ctrl+U Clear   Esc Cancel"
                 e.dirty = true
             }
@@ -1019,7 +1037,9 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
     if action != 0 {
         e.dirty = true
         let r = c.last
-        if e.prompt == 0 && e.confirm == 0 {
+        if action == lsp.WORKSPACE_SYMBOLS {
+            if e.prompt == SEARCH_SYMBOLS { show_workspace(e) }
+        } else if e.prompt == 0 && e.confirm == 0 {
             if lsp.is_location(action) && e.pending.len == 0 {
                 show_locations(e, action)
             } else if action == lsp.EXPAND && e.pending.len == 0 {
@@ -1054,7 +1074,12 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
             }
         }
     }
-    lsp.tick(c, &e.buffers, now)
+    let wait = lsp.tick(c, &e.buffers, now)
+    if e.prompt == SEARCH_SYMBOLS && wait < 0 {
+        prompt(e, 0)
+        if c.issue == null && c.last != null && c.last.ok { e.notice = "Workspace changed. Press Ctrl+T to retry." }
+    }
+    wait
 }
 
 pub fn poll_extension(e: *Editor) -> *u8 {

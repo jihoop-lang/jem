@@ -21,13 +21,14 @@ import std.path
 import std.sort
 import std.vec
 import std.string { from_c }
-import std.text { contains }
+import std.text { contains, casefold_nfc, unicode_words }
 
 pub const SYNC = 83 // S
 pub const DEFINITION = 68 // D
 pub const TYPE_DEFINITION = 84 // T
 pub const REFERENCES = 82 // R
 pub const SYMBOLS = 79 // O
+pub const WORKSPACE_SYMBOLS = 65 // A
 pub const EXPAND = 69 // E
 pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
@@ -57,7 +58,7 @@ struct Action {
     kind: i64, serial: i64, visits: i64, id: i64, version: i64, point: i64, mark: i64
 }
 
-pub struct Location { path: *u8, line: i64, column: i64 }
+pub struct Location { path: *u8, line: i64, column: i64, buffer: i64, offset: i64 }
 pub struct Choice { label: *u8, detail: *u8, target: *Location }
 pub struct RenameSite { id: i64, start: i64, path: *u8, line: i64, column: i64, text: *u8 }
 pub struct Rename {
@@ -71,6 +72,7 @@ pub struct Result {
     error: *u8, row: i64, start: i64, end: i64, hover: *u8
     choices: [var]Choice, offered: i64, locations: i64, location_error: *u8, fix: Fix
     filter: Filter, symbol_limit: bool
+    can_workspace_symbols: bool, symbol_query: *u8, symbol_keys: []SymbolKey
     selection: [var]SelectionStep, selection_error: *u8
     can_format: bool, can_format_range: bool, formatting: FormatEdit
     can_rename: bool, rename: Rename
@@ -81,6 +83,7 @@ pub struct Client {
     can_fix: bool, can_type_definition: bool, can_references: bool, can_symbols: bool, can_expand: bool
     can_format: bool, can_format_range: bool
     can_rename: bool, new_name: [257]u8
+    can_workspace_symbols: bool, symbol_query: [257]u8
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -128,6 +131,14 @@ pub fn request(c: *Client, w: *ws.Workspace, kind: i64) {
 pub fn dismiss(c: *Client) {
     c.serial += 1
     c.pending.kind = 0
+}
+
+pub fn search_workspace(c: *Client, w: *ws.Workspace, text: *u8, n: i64) -> bool {
+    if n < 0 || n >= c.symbol_query.len || !doc.valid(text, n) { return false }
+    copy_bytes(&c.symbol_query[0], text, n)
+    c.symbol_query[n] = 0
+    request(c, w, WORKSPACE_SYMBOLS)
+    true
 }
 
 fn revisions(r: *Result) -> [var]Revision {
@@ -180,7 +191,10 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
     let kind = r.action.kind
     let renaming = kind == PREPARE_RENAME || kind == RENAME
-    let needs_text = kind == SYMBOLS || kind == EXPAND || kind == FORMAT || renaming
+    let needs_text = symbol_list(kind) || kind == EXPAND || kind == FORMAT || renaming
+    if kind == WORKSPACE_SYMBOLS {
+        r.symbol_query = mem.substring(a, &c.symbol_query[0], length(&c.symbol_query[0]))
+    }
     if kind == RENAME {
         let old = &c.last.rename
         r.rename.before = mem.substring(a, old.before, length(old.before))
@@ -227,7 +241,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         if old != null && c.last.ok { file.generation = old.generation }
         let updated = file.generation == 0 || old.version != file.version
         let check_ranges = needs_text && b == w.active
-        if updated || check_ranges || kind == RENAME {
+        if updated || check_ranges || kind == RENAME || kind == WORKSPACE_SYMBOLS {
             let text = mem.alloc(storage, b.d.size + 1)
             doc.copy(&b.d, 0, b.d.size, text)
             change.source = Snapshot { text, size: b.d.size }
@@ -397,6 +411,10 @@ fn filtered(r: *Result, text: *u8) -> []*Choice {
     mem.append_string(f.input, text)
     vec.clear(f.rows)
     let query = str(from_c(text))
+    if r.action.kind == WORKSPACE_SYMBOLS {
+        filter_workspace(f, choices, r.symbol_keys, query)
+        return vec.view(f.rows)
+    }
     for i in 0..choices.len {
         let item = &choices[i]
         if contains(str(from_c(item.label)), query) ||
@@ -483,11 +501,10 @@ pub fn apply_rename(c: *Client, w: *ws.Workspace) -> *u8 {
     let count = changes.len
     if count <= 0 || count > edits.len { return "No edits to apply" }
     for i, change in changes {
-        var j = 0
-        while j < w.count && w.items[j].d.id != change.id { j += 1 }
-        if j == w.count { return "Rename expired. Press F2 to retry" }
+        let b = ws.by_id(w, change.id)
+        if b == null { return "Rename expired. Press F2 to retry" }
         edits[i] = change.edit
-        edits[i].target = &w.items[j].d
+        edits[i].target = &b.d
     }
     if !ws.edit_together(w, edits[..count]) { return "Could not apply rename" }
     w.active.follow = true
@@ -572,7 +589,9 @@ pub fn step_selection(c: *Client, w: *ws.Workspace, expand: bool) -> *u8 {
     null
 }
 
-fn is_list(kind: i64) -> bool { kind == REFERENCES || kind == SYMBOLS }
+pub fn symbol_list(kind: i64) -> bool { kind == SYMBOLS || kind == WORKSPACE_SYMBOLS }
+
+fn is_list(kind: i64) -> bool { kind == REFERENCES || symbol_list(kind) }
 
 pub fn is_location(kind: i64) -> bool {
     kind == DEFINITION || kind == TYPE_DEFINITION || is_list(kind)

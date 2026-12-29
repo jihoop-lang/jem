@@ -38,13 +38,77 @@ fn show_locations(e: *Editor, action: i64) {
 }
 
 fn expired_locations(e: *Editor) {
+    let workspace = workspace_picker(e)
     prompt(e, 0)
-    e.notice = if symbol_picker(e) { "Symbols changed. Press Ctrl+Shift+O to retry." }
+    e.notice = if workspace { "Workspace changed. Press Ctrl+T to retry." }
+        else if symbol_picker(e) { "Symbols changed. Press Ctrl+Shift+O to retry." }
         else { "References changed. Press Shift+F12 to retry." }
 }
 
+// Keep early typing in the picker while the worker synchronizes the files.
+// At the server limit, Ctrl+Enter can ask for a narrower list by name.
+fn workspace_search(e: *Editor, narrow: bool) {
+    let size = if narrow { e.input.len } else { 0 }
+    if !lsp.search_workspace(&e.language, &e.buffers, mem.as_c_string(e.input), size) {
+        e.prompt_error = "Name search accepts 256 UTF-8 bytes. Ctrl+U Clear   Esc Cancel"
+        return
+    }
+    e.open_symbol = false
+    e.menu = 0
+    e.prompt = SEARCH_SYMBOLS
+}
+
+fn workspace_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
+    let waiting = e.prompt == SEARCH_SYMBOLS
+    let r = e.language.last
+    let scoped = !waiting && r != null && r.symbol_query != null && r.symbol_query[0] != 0
+    e.open_symbol = false
+    if mods == ui.CTRL && c == 'u' {
+        e.prompt_error = null
+        e.paste_id = 0
+        e.input.len = 0
+        e.menu = 0
+        if scoped || waiting { workspace_search(e, false) }
+        return true
+    }
+    if e.prompt_error != null { return true }
+    if code == 8 && scoped { workspace_search(e, false) }
+    if code != 13 { return false }
+    if e.pending.len != 0 || e.paste_id != 0 { return true }
+    if waiting { e.open_symbol = mods == 0; return true }
+    if mods != 0 {
+        if mods == ui.CTRL && r != null && r.symbol_limit && e.input.len != 0 { workspace_search(e, true) }
+        return true
+    }
+    false
+}
+
+fn show_workspace(e: *Editor) {
+    let r = e.language.last
+    let problem = if !r.can_workspace_symbols { "This server does not support workspace symbols" }
+        else if r.location_error != null { r.location_error }
+        else if r.offered == 0 && r.symbol_query[0] == 0 { "No symbols in open files" } else { null }
+    if problem != null {
+        prompt(e, 0)
+        e.notice = problem
+        return
+    }
+    e.prompt = LOCATIONS
+    if e.open_symbol && e.pending.len == 0 && e.paste_id == 0 && e.prompt_error == null {
+        follow_location(e, mem.as_c_string(e.input), 0)
+    }
+    e.open_symbol = false
+}
+
+fn jump_to(b: *ws.Buffer, target: *lsp.Location) -> bool {
+    if target.buffer == 0 { return lsp.jump(&b.d, target.line, target.column) }
+    if b.d.id != target.buffer || target.offset < 0 || target.offset >= b.d.size { return false }
+    doc.move(&b.d, target.offset, false)
+    true
+}
+
 fn follow_location(e: *Editor, filter: *u8, index: i64) {
-    if e.pending.len != 0 { return }
+    if e.pending.len != 0 || e.paste_id != 0 || e.prompt_error != null { return }
     let w = &e.buffers
     let list = e.prompt == LOCATIONS
     let valid = lsp.locations_current(&e.language, w, list)
@@ -55,13 +119,13 @@ fn follow_location(e: *Editor, filter: *u8, index: i64) {
     if item == null || item.target == null { e.notice = "No matching definition"; return }
     let target = item.target
     let count = w.count
-    let b = if symbol_picker(e) { w.active } else { open_buffer(e, target.path) }
+    let b = if target.buffer != 0 { ws.by_id(w, target.buffer) } else { open_buffer(e, target.path) }
     if b == null { return }
     // Validate a newly opened target before leaving the source. A missing
     // file may still be valid if it was already open as an unsaved draft.
     let source = doc.bookmark(&w.active.d)
     if !ws.editable(b) || (w.count != count && !b.file.exists) ||
-        !lsp.jump(&b.d, target.line, target.column) {
+        !jump_to(b, target) {
         if w.count != count { ws.remove(w, b) }
         e.notice = if symbol_picker(e) { "Symbol location has changed" }
             else if list { "Reference location has changed" } else { "Definition location has changed" }
