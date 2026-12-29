@@ -127,7 +127,7 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
     var col = 0
     var p = start
     let colors = has_suffix(b.file.path, ".jhp")
-    var state = zeroed(syntax.Line)
+    var state = if colors { doc.syntax_line(d, start) } else { zeroed(syntax.Line) }
     var indent = colors
     let data = doc.at(d, start)
     let size = end - start

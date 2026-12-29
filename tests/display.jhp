@@ -47,6 +47,32 @@ pub fn test_highlight(ctx: *Context) {
     way.close(d)
 }
 
+fn row_color(img: str, row: i64, color: i64) -> bool {
+    let y = ed.TOP + row * ed.CH
+    px.has(img, 820, ed.LEFT, y, ed.LEFT + 480, y + ed.CH, color)
+}
+
+// Paint the same syntax as a nested comment, real code and multiline source text.
+pub fn test_multiline(ctx: *Context) {
+    let code = read(ctx, "examples/snippet.jhp")
+    let d = desktop(ctx, 820, 520)
+    write(ctx, "snippet.jhp", code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "snippet.jhp"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 820, 520)
+    way.wait_pixels(w, fn img => row_color(img, 2, design.QUIET) &&
+        row_color(img, 5, design.YELLOW) && row_color(img, 8, design.GREEN))
+    screenshot(d, "multiline")
+    way.key(w, "Right")
+    way.key(w, "Delete")
+    way.wait_pixels(w, fn img => row_color(img, 2, design.YELLOW) && row_color(img, 8, design.GREEN))
+    way.key(w, "Ctrl+z")
+    way.wait_pixels(w, fn img => row_color(img, 2, design.QUIET) && !row_color(img, 2, design.YELLOW))
+    way.request_close(w)
+    finish(w)
+    expect_equal(read(ctx, "snippet.jhp"), code)
+}
+
 // Typing a query paints all visible matches without moving the selection or editing the file.
 pub fn test_find_preview(ctx: *Context) {
     let d = desktop(ctx, 720, 300)

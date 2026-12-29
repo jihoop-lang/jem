@@ -296,6 +296,11 @@ syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
 
+Jem tracks nested block comments and multiline raw strings across
+scrolls and edits. In [snippet.jhp](examples/snippet.jhp), only line 6
+defines `total`. The [highlighted example](examples/multiline.png)
+shows an earlier draft on line 3 and source text on line 9.
+
 Jem accepts regular UTF-8 files up to 8 MiB without NUL. Cursor movement,
 selection and deletion treat CRLF as one line break. Enter follows the
 current line's ending, or the previous line's ending on the last line.
