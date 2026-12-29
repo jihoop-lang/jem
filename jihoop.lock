@@ -11,7 +11,7 @@ pin "gui/image" git "https://github.com/jihoop-lang/image.git" rev "c2a7a57444fb
 pin "gui/image/compress" git "https://github.com/jihoop-lang/compress.git" rev "34a294a027458eeb2aaab16fde5c87b7211af7ef" commit "34a294a027458eeb2aaab16fde5c87b7211af7ef"
 pin "gui/tui" git "https://github.com/jihoop-lang/tui.git" rev "c4afd986644064145b087bafcd83bac17f6baf56" commit "c4afd986644064145b087bafcd83bac17f6baf56"
 pin "tui" git "https://github.com/jihoop-lang/tui.git" rev "c4afd986644064145b087bafcd83bac17f6baf56" commit "c4afd986644064145b087bafcd83bac17f6baf56"
-pin "jterm" git "https://github.com/jihoop-lang/jterm.git" rev "e5039d1fa79a5ab8f744d9de93753d382a08a026" commit "e5039d1fa79a5ab8f744d9de93753d382a08a026"
+pin "jterm" git "https://github.com/jihoop-lang/jterm.git" rev "42ef7249d3f719053eb1630d1e5f4e55224e912e" commit "42ef7249d3f719053eb1630d1e5f4e55224e912e"
 pin "jterm/canvas" git "https://github.com/jihoop-lang/canvas.git" rev "d9bf260ed002c53d9f3fa8fa79adef98724308a3" commit "d9bf260ed002c53d9f3fa8fa79adef98724308a3"
 pin "jterm/compress" git "https://github.com/jihoop-lang/compress.git" rev "34a294a027458eeb2aaab16fde5c87b7211af7ef" commit "34a294a027458eeb2aaab16fde5c87b7211af7ef"
 pin "jterm/image" git "https://github.com/jihoop-lang/image.git" rev "c2a7a57444fba0f385d9d7320ce38cd7cec1a52a" commit "c2a7a57444fba0f385d9d7320ce38cd7cec1a52a"
