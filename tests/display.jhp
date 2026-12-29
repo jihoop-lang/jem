@@ -10,7 +10,7 @@ import std.string { append, view }
 import std.task { Context, getenv, unset_env, read, write }
 import std.testing { expect_equal, expect, fail }
 import std.time { millis, sleep_ms }
-import std.text { ends_with }
+import std.text { ends_with, repeat }
 import std.result { Ok, Err }
 
 // Compare the first row, excluding the title bar and cursor.
@@ -135,6 +135,31 @@ pub fn test_scratch(ctx: *Context) {
     finish(w)
     expect_equal(read(ctx, "one file.txt"), "one\n한글 끝")
     expect_equal(read(ctx, "copy.txt"), "one\n한글 끝!")
+}
+
+// Edit an existing 255-byte filename and save a second full-length name from the prompt.
+pub fn test_save_names(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let original = repeat(ctx.mem, "한", 85)
+    let copy = repeat(ctx.mem, "x", 255)
+    write(ctx, original, "one\ntwo")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", original])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "End")
+    way.type_text(w, "!")
+    way.key(w, "Ctrl+s")
+    wait_file(original, "one!\ntwo")
+    way.key(w, "Ctrl+Shift+s")
+    way.text(w, copy, "", -1, -1)
+    way.key(w, "Return")
+    wait_file(copy, "one!\ntwo")
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "?")
+    way.key(w, "Ctrl+s")
+    wait_file(copy, "one!\ntwo?")
+    way.request_close(w)
+    finish(w)
+    expect_equal(read(ctx, original), "one!\ntwo")
 }
 
 // Find and replace Hangul through the IME in safe mode, then undo a whole batch on disk.

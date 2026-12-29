@@ -3,8 +3,11 @@ import std.arena as mem
 import std.bytes { equal, equal_bytes, length, copy_bytes }
 import std.file
 import std.io { write_all }
+import std.path as paths
+import std.string { to_c }
 import libjihoop.linux *
-import libjihoop.numbers { LINUX_NR_GETUID, LINUX_NR_RENAMEAT2 }
+import libjihoop.numbers { LINUX_NR_GETUID, LINUX_NR_OPENAT, LINUX_NR_RENAMEAT,
+    LINUX_NR_RENAMEAT2, LINUX_NR_UNLINKAT, LINUX_O_DIRECTORY }
 
 pub struct File {
     path: *u8, original: *u8, size: i64, exists: bool
@@ -12,23 +15,15 @@ pub struct File {
 
 pub struct Input { data: *u8, len: i64, exists: bool }
 
-fn leaf(path: *u8) -> i64 {
-    var i = length(path)
-    while i > 0 && path[i - 1] != '/' { i -= 1 }
-    i
-}
-
-pub fn basename(path: *u8) -> *u8 { path + leaf(path) }
+pub fn basename(path: *u8) -> *u8 { paths.base(path) }
 
 // Compare the directory entries, including paths that don't exist yet.
 // The kernel resolves parent aliases such as "." and symbolic links.
 pub fn same_path(left: *u8, right: *u8, a: *mem.Arena) -> bool {
     if equal(left, right) { return true }
-    let l = leaf(left)
-    let r = leaf(right)
-    if !equal(left + l, right + r) { return false }
-    let x = os_file_info(if l == 0 { "." } else { mem.substring(a, left, l) }, true)
-    let y = os_file_info(if r == 0 { "." } else { mem.substring(a, right, r) }, true)
+    if !equal(basename(left), basename(right)) { return false }
+    let x = os_file_info(paths.dir(a, left), true)
+    let y = os_file_info(paths.dir(a, right), true)
     x.status == 0 && y.status == 0 && x.device == y.device && x.inode == y.inode
 }
 
@@ -67,15 +62,42 @@ pub fn open(f: *File, path: *u8, d: *doc.Doc, input: *Input) -> bool {
     true
 }
 
+// Use short names relative to one open parent. Either the filename or
+// the whole path may already be at the filesystem limit. Only remove
+// a sibling we created, never a name left over from an earlier session.
+fn save_at(dir: i64, name: *u8, d: *doc.Doc, replace: bool, mode: i64, a: *mem.Arena) -> *u8 {
+    let id = os_id()
+    let flags = 1 | 0x40 | 0x80 | 0x80000 // O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
+    for i in 0..32 {
+        let temp = to_c(a, format(a, f".jem-{id}-{i}"))
+        if equal(temp, name) { continue }
+        let fd = syscall(LINUX_NR_OPENAT, dir, temp, flags, 0o600)
+        if fd == -17 { continue } // EEXIST
+        if fd < 0 { break }
+        var ok = write_all(fd, d.data, d.gap) && write_all(fd, doc.at(d, d.gap), d.size - d.gap)
+        if ok && replace { ok = os_set_permissions(fd, mode) == 0 }
+        if os_close(fd) != 0 { ok = false }
+        if ok {
+            if replace { ok = syscall(LINUX_NR_RENAMEAT, dir, temp, dir, name) == 0 }
+            else { ok = syscall(LINUX_NR_RENAMEAT2, dir, temp, dir, name, 1) == 0 } // RENAME_NOREPLACE
+        }
+        if ok { return null }
+        syscall(LINUX_NR_UNLINKAT, dir, temp, 0)
+        return "Save failed. Original file kept."
+    }
+    "Cannot create temporary file"
+}
+
 // Create a private sibling first. Never truncate the original in place.
 pub fn save(f: *File, path: *u8, d: *doc.Doc, a: *mem.Arena) -> *u8 {
     if f.original == null { return "Read-only buffer" }
-    if path[0] == 0 || length(path) > 4095 { return "Invalid path" }
+    let name = basename(path)
+    if name[0] == 0 || length(path) > 4095 { return "Invalid path" }
     let info = os_file_info(path, false)
     let replace = f.exists && equal(path, f.path)
     if replace {
         if info.status != 0 || info.kind != OS_REGULAR || info.links != 1 ||
-           info.uid != syscall(LINUX_NR_GETUID) || (info.mode & 0o7200) != 0o200 {
+            info.uid != syscall(LINUX_NR_GETUID) || (info.mode & 0o7200) != 0o200 {
             return "Cannot safely replace this file"
         }
         let current = file.read(a, path, doc.LIMIT)
@@ -83,17 +105,14 @@ pub fn save(f: *File, path: *u8, d: *doc.Doc, a: *mem.Arena) -> *u8 {
             return "File changed on disk. Save to a new path."
         }
     } else if info.status != -2 { return "Path unavailable or already exists" }
-    let temp = mem.join(a, mem.join(a, path, ".jem-"), mem.int_string(a, os_id()))
-    let fd = os_create_private(temp)
-    if fd < 0 { return "Cannot create temporary file" }
-    var ok = write_all(fd, d.data, d.gap) && write_all(fd, doc.at(d, d.gap), d.size - d.gap)
-    if ok && replace { ok = os_set_permissions(fd, info.mode & 0o777) == 0 }
-    if os_close(fd) != 0 { ok = false }
-    if ok {
-        if replace { ok = os_rename(temp, path) == 0 }
-        else { ok = syscall(LINUX_NR_RENAMEAT2, -100, temp, -100, path, 1) == 0 }
-    }
-    if !ok { os_unlink(temp); return "Save failed. Original file kept." }
+    // O_PATH avoids requiring read access to a writable directory.
+    // O_CLOEXEC keeps the directory handle private to the editor.
+    let dir = os_open_flags(paths.dir(a, path), 0x200000 | LINUX_O_DIRECTORY | 0x80000, 0)
+    if dir < 0 { return "Cannot open file directory" }
+    let mode = if replace { info.mode & 0o777 } else { 0o600 }
+    let error = save_at(dir, name, d, replace, mode, a)
+    os_close(dir)
+    if error != null { return error }
     remember(f, path, d, true)
     null
 }

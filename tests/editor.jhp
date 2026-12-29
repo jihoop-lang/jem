@@ -1,4 +1,4 @@
-import std.task { Context }
+import std.build { Context, entries, mkdir, read, write }
 import std.testing { expect, expect_equal }
 import std.string { to_c }
 import std.text { repeat }
@@ -312,6 +312,99 @@ pub fn test_disk(ctx: *Context) {
     expect_equal(os_file_info(path, true).size, 5)
     expect(d.state != d.saved)
     os_unlink(path)
+}
+
+// Create and replace a full 255-byte Hangul filename without changing its access bits.
+pub fn test_long_name(ctx: *Context) {
+    let a = ctx.mem
+    let dir = format(a, f"{ctx.tmp}/긴 이름")
+    mkdir(ctx, dir)
+    let name = repeat(a, "한", 85)
+    expect_equal(name.len, 255)
+    let target = format(a, f"{dir}/{name}")
+    let path = to_c(a, target)
+    var d = zeroed(doc.Doc)
+    var f = zeroed(files.File)
+    doc.init(&d, a)
+    files.init(&f, a)
+    expect(files.open(&f, path, &d, files.read(path, a, doc.LIMIT)))
+    expect(!f.exists && doc.insert(&d, "a\r\nb", 4))
+    expect(files.save(&f, f.path, &d, a) == null)
+    expect(f.exists && d.saved == d.state)
+    expect_equal(read(ctx, target), "a\r\nb")
+    let fd = os_open_private(path)
+    expect(fd >= 0 && os_set_permissions(fd, 0o640) == 0)
+    expect_equal(os_close(fd), 0)
+    doc.move(&d, 1, false)
+    expect(doc.insert(&d, "글", 3) && d.gap < d.size)
+    expect(files.save(&f, f.path, &d, a) == null)
+    expect_equal(read(ctx, target), "a글\r\nb")
+    expect_equal(os_file_info(path, false).mode & 0o777, 0o640)
+    expect_equal(entries(ctx, dir).len, 1)
+    expect(files.open(&f, path, &d, files.read(path, a, doc.LIMIT)))
+    expect(same(&d, "a글\r\nb"))
+}
+
+// Leave room for the temporary name even when the file path already uses 4,095 bytes.
+pub fn test_long_path(ctx: *Context) {
+    let a = ctx.mem
+    let extra = 4095 - ctx.tmp.len - 2
+    let slash = if extra % 2 == 0 { "/" } else { "//" }
+    let padding = repeat(a, "./", extra / 2)
+    let target = format(a, f"{ctx.tmp}{slash}{padding}x")
+    expect_equal(target.len, 4095)
+    let path = to_c(a, target)
+    var d = zeroed(doc.Doc)
+    var f = zeroed(files.File)
+    doc.init(&d, a)
+    files.init(&f, a)
+    expect(doc.insert(&d, "abc", 3))
+    expect(files.save(&f, path, &d, a) == null)
+    expect_equal(f.path, path)
+    expect(doc.insert(&d, "d", 1))
+    expect(files.save(&f, f.path, &d, a) == null)
+    expect_equal(read(ctx, format(a, f"{ctx.tmp}/x")), "abcd")
+}
+
+// An occupied sibling and a conflicting Save As must leave both files and the edit intact.
+pub fn test_save_collision(ctx: *Context) {
+    let a = ctx.mem
+    let dir = format(a, f"{ctx.tmp}/saved")
+    mkdir(ctx, dir)
+    let first = format(a, f"{dir}/.jem-{os_id()}-0")
+    let other = format(a, f"{dir}/.jem-{os_id()}-1")
+    let link = to_c(a, format(a, f"{dir}/.jem-{os_id()}-2"))
+    write(ctx, other, "keep me")
+    expect_equal(os_symlink(to_c(a, other), link), 0)
+    var d = zeroed(doc.Doc)
+    var f = zeroed(files.File)
+    doc.init(&d, a)
+    files.init(&f, a)
+    expect(doc.insert(&d, "stored", 6))
+    expect(files.save(&f, to_c(a, first), &d, a) == null)
+    expect(doc.insert(&d, "!", 1))
+    expect(files.save(&f, to_c(a, other), &d, a) != null)
+    expect(files.save(&f, link, &d, a) != null)
+    expect_equal(f.path, to_c(a, first))
+    expect(d.saved != d.state && same(&d, "stored!"))
+    expect_equal(read(ctx, first), "stored")
+    expect(files.save(&f, f.path, &d, a) == null)
+    expect_equal(read(ctx, first), "stored!")
+    expect_equal(read(ctx, other), "keep me")
+    expect_equal(os_file_info(link, false).kind, OS_SYMLINK)
+    expect_equal(entries(ctx, dir).len, 3)
+    // All candidate names are occupied. A failed replacement must leave
+    // the saved snapshot usable for the next attempt.
+    for i in 3..32 { write(ctx, format(a, f"{dir}/.jem-{os_id()}-{i}"), "occupied") }
+    expect(doc.insert(&d, "?", 1))
+    expect(files.save(&f, f.path, &d, a) != null)
+    expect(d.saved != d.state && same(&d, "stored!?"))
+    expect_equal(entries(ctx, dir).len, 32)
+    expect_equal(read(ctx, first), "stored!")
+    os_unlink(to_c(a, format(a, f"{dir}/.jem-{os_id()}-31")))
+    expect(files.save(&f, f.path, &d, a) == null)
+    expect_equal(read(ctx, first), "stored!?")
+    expect_equal(entries(ctx, dir).len, 31)
 }
 
 // Search across the gap, wrap and skip matches inside clusters.

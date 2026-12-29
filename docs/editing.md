@@ -191,6 +191,10 @@ current line's ending, or the previous line's ending on the last line.
 If you remove all line breaks, Jem remembers the first ending from the
 original file. New files start with LF. Pasting keeps the supplied bytes.
 
+Paths can use up to 4,095 bytes, subject to filesystem limits. Jem uses
+a short temporary name, so a filesystem with a 255-byte filename limit
+can save a name containing 85 Hangul syllables.
+
 Open and save use synchronous local file I/O. Saving compares the original
 bytes with the current disk contents before replacing an owned, writable,
 single-link file with a sibling temporary file. Existing symbolic links
