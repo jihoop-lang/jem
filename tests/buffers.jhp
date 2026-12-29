@@ -38,6 +38,146 @@ fn contents(d: *doc.Doc, s: *u8) -> bool {
         equal_bytes(doc.at(d, d.gap), s + d.gap, d.size - d.gap)
 }
 
+// Indent a backward selection across the gap without including the row at its far edge.
+pub fn test_indent() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let before = "한글\r\n\t🌳\n\r\n  \n끝"
+    let after = "    한글\r\n\t\t🌳\n\r\n  \n끝"
+    expect(doc.load(d, before, length(before)))
+    expect(doc.replace(d, 0, 3, "한", 3))
+    expect(d.gap == 8)
+    doc.move(d, d.size - 3, false)
+    doc.move(d, 3, true)
+    ed.key(e, 9, 0)
+    expect(contents(d, after))
+    expect(d.point == 7 && d.mark == d.size - 3 && d.row == 0 && d.index == 2)
+    ed.run(e, "undo")
+    expect(contents(d, before) && d.point == 3 && d.mark == d.size - 3 && d.index == 1)
+    ed.run(e, "redo")
+    expect(contents(d, after) && d.point == 7 && d.mark == d.size - 3)
+    ed.key(e, 9, ui.SHIFT)
+    expect(contents(d, before) && d.point == 3 && d.mark == d.size - 3 && d.index == 3)
+    ed.run(e, "select-all")
+    ed.key(e, 9, 0)
+    expect(contents(d, "    한글\r\n\t\t🌳\n\r\n  \n    끝"))
+    expect(d.mark == 0 && d.point == d.size && d.row == 4)
+    ed.key(e, 9, ui.SHIFT)
+    expect(contents(d, before) && d.mark == 0 && d.point == d.size)
+    finish(e)
+}
+
+// A tab stop may span both spaces and a tab. Keep endpoints inside a removed prefix on that row.
+pub fn test_unindent() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let before = "  \t가\n      b\n c\r\n\tz"
+    expect(doc.load(d, before, length(before)))
+    doc.move(d, 1, false)
+    doc.move(d, d.size - 1, true)
+    ed.key(e, 9, ui.SHIFT)
+    expect(contents(d, "가\n  b\nc\r\nz"))
+    expect(d.mark == 0 && d.point == d.size - 1 && d.row == 3)
+    ed.run(e, "undo")
+    expect(contents(d, before) && d.mark == 1 && d.point == d.size - 1)
+    doc.move(d, 2, false)
+    ed.key(e, 9, ui.SHIFT)
+    expect(d.mark == 0 && d.point == 0 && contents(d, "가\n      b\n c\r\n\tz"))
+    ed.run(e, "undo")
+    expect(d.mark == 2 && d.point == 2 && contents(d, before))
+    ed.key(e, 9, 0)
+    expect(contents(d, "  \t\t가\n      b\n c\r\n\tz") && d.point == 3 && d.mark == 3)
+    finish(e)
+}
+
+// Blank selections, composition and no-op outdents leave text, redo and prompt completion alone.
+pub fn test_indent_commands() {
+    let e = editor(mem.arena())
+    let m = &e.host.active
+    let d = &e.buffers.active.d
+    let before = "abc\n  \r\n"
+    expect(doc.load(d, before, length(before)))
+    doc.move(d, 1, false)
+    ed.run(e, "indent-lines")
+    expect(contents(d, "    abc\n  \r\n") && d.point == 5 && d.mark == 5)
+    ed.run(e, "undo")
+    let version = d.version
+    ed.key(e, 9, ui.SHIFT)
+    doc.move(d, 4, false)
+    doc.move(d, d.size, true)
+    ed.key(e, 9, 0)
+    ed.run(e, "unindent-lines")
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    ed.run(e, "select-all")
+    ed.key(e, 9, 0)
+    ed.key(e, 9, ui.SHIFT)
+    ed.run(e, "indent-lines")
+    expect(d.version == version && d.index == 0 && d.count == 1 && contents(d, before))
+    expect(d.point == d.size && d.mark == 0 && e.pending.len == 3)
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    ed.run(e, "redo")
+    expect(d.point == 5 && d.mark == 5)
+    ed.key(e, 'x', ui.ALT)
+    text(e, "unind")
+    ed.key(e, 9, 0)
+    expect_equal(mem.as_c_string(e.input), "unindent-lines")
+    ed.key(e, 13, 0)
+    expect(contents(d, before) && d.mark == 1 && d.point == 1)
+    expect_equal(commands.binding(e.temp, m, false, "unindent-lines"), "Shift+Tab")
+    expect_equal(commands.binding(e.temp, m, true, "unindent-lines"), "")
+    expect(commands.suggestion(m, true, "indent-", 0) == null)
+    expect(commands.shortcut(m, true, 9, 9, ui.SHIFT) == null)
+    expect_equal(commands.shortcut(m, false, 9, 9, ui.CTRL | ui.SHIFT), "previous-buffer")
+    finish(e)
+}
+
+// Exercise every pair of cluster boundaries in both directions with mixed line endings.
+pub fn test_indent_roundtrip() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let before = "\t가\r\n  é\n\n  \r\n👩‍⚕️x"
+    expect(doc.load(d, before, length(before)))
+    var mark = 0
+    while mark <= d.size {
+        var point = 0
+        while point <= d.size {
+            doc.move(d, mark, false)
+            doc.move(d, point, true)
+            let row = d.row
+            ed.run(e, "indent-lines")
+            ed.run(e, "unindent-lines")
+            expect(contents(d, before) && d.point == point && d.mark == mark && d.row == row)
+            if point == d.size { break }
+            point = doc.next(d, point)
+        }
+        if mark == d.size { break }
+        mark = doc.next(d, mark)
+    }
+    finish(e)
+}
+
+// The entire selection must fit, even when adding the first prefix would succeed.
+pub fn test_indent_limit(ctx: *Context) {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let s = mem.alloc(ctx.mem, doc.LIMIT)
+    for i in 0..doc.LIMIT { s[i] = 'x' }
+    s[1] = 10
+    s[3] = 10
+    expect(doc.load(d, s, doc.LIMIT - 4))
+    let version = d.version
+    doc.move(d, 4, true)
+    ed.key(e, 9, 0)
+    expect(e.notice != null && d.size == doc.LIMIT - 4 && d.version == version && d.index == 0)
+    expect(d.mark == 0 && d.point == 4 && equal_bytes(d.data, s, d.size))
+    doc.move(d, 2, true)
+    ed.key(e, 9, 0)
+    expect(e.notice == null && d.size == doc.LIMIT && d.mark == 0 && d.point == 6)
+    ed.run(e, "undo")
+    expect(d.size == doc.LIMIT - 4 && d.point == 2 && d.mark == 0)
+    finish(e)
+}
+
 // Even at the minimum width, overflow keeps the active document and every action reachable.
 pub fn test_tab_layout() {
     let a = mem.arena()
