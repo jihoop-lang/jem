@@ -247,6 +247,7 @@ and keeps processing output in the background.
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
+| Enter, Shift+Enter | Indent a new Jihoop line, insert a plain line break |
 | F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
 | Shift+F12 | [Find references in checked files](#jihoop-language-server) |
 | Ctrl+Shift+O | [Go to a symbol in the current file](#jihoop-language-server) |
@@ -300,6 +301,11 @@ Jem tracks nested block comments and multiline raw strings across
 scrolls and edits. In [snippet.jhp](examples/snippet.jhp), only line 6
 defines `total`. The [highlighted example](examples/multiline.png)
 shows an earlier draft on line 3 and source text on line 9.
+
+In a `.jhp` file, press **Enter** between the braces of `fn demo() {}`.
+Jem puts the closing brace on its own line and the cursor on an indented
+line inside. This works for `()` and `[]` too. Press **Ctrl+Z** to undo
+the split in one step. **Shift+Enter** inserts only the line break.
 
 Jem accepts regular UTF-8 files up to 8 MiB without NUL. Cursor movement,
 selection and deletion treat CRLF as one line break. Enter follows the

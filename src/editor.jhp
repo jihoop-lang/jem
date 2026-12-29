@@ -2,6 +2,7 @@ import gui as ui
 import tui
 import jterm
 import "buffer.jhp" as doc
+import "newline.jhp" as newline
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
@@ -702,6 +703,11 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         if code == ui.END { doc.move(d, if ctrl { d.size } else { doc.finish(d, d.point) }, extend); return }
         if code == 8 || code == ui.DELETE { doc.erase(d, code == 8); return }
         if code == 13 {
+            if mods == 0 && has_suffix(b.file.path, ".jhp") {
+                mem.reset_arena(e.temp)
+                if !newline.split(e.temp, d) { e.notice = "Indentation would exceed 8 MiB" }
+                return
+            }
             if doc.use_crlf(d) { insert(e, "\r\n", 2) }
             else { insert(e, "\n", 1) }
             return
