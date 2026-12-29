@@ -41,6 +41,8 @@ pub const REPLACE = 12
 pub const REPLACE_ALL = 13
 pub const WITH = 14
 pub const LOCATIONS = 15
+pub const OPEN_SEARCH = 16
+pub const SEARCH_STEP = 65536
 pub const DIVIDER = 28
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -59,6 +61,7 @@ pub struct Editor {
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
     picker: Picker, prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
     replacement: Replacement, prompt_error: *u8
+    matches: OpenSearch
     notice: *u8, clip: *u8, paste_id: i64, menu: i64
     after_paste: PendingPaste
 }
@@ -161,6 +164,7 @@ include "buffer_picker.jhp"
 include "sessions.jhp"
 include "git_panel.jhp"
 include "search.jhp"
+include "open_search.jhp"
 include "navigation.jhp"
 include "paste.jhp"
 
@@ -371,7 +375,7 @@ fn paste(e: *Editor) {
 }
 
 pub fn lists_choices(mode: i64) -> bool {
-    mode == COMMAND || mode == COMPLETE || mode == DEFINITIONS || mode == LOCATIONS
+    mode == COMMAND || mode == COMPLETE || mode == DEFINITIONS || mode == LOCATIONS || mode == OPEN_SEARCH
 }
 
 pub fn symbol_picker(e: *Editor) -> bool {
@@ -394,7 +398,22 @@ pub fn search_prompt(mode: i64) -> bool {
     mode == FIND || mode == REPLACE || mode == REPLACE_ALL || mode == WITH
 }
 
+pub fn open_hit(e: *Editor, index: i64) -> *OpenHit {
+    if e.prompt != OPEN_SEARCH || !current_search(e) { return null }
+    let hits = e.matches.hits
+    if index < 0 || index >= e.matches.count || index >= hits.len { return null }
+    let hit = &hits[index]
+    if hit.slot < 0 || hit.slot >= e.buffers.count { return null }
+    let b = e.buffers.items[hit.slot]
+    if !ws.editable(b) || b.d.id != hit.id || b.d.version != hit.version { return null }
+    hit
+}
+
 pub fn suggestion(e: *Editor, index: i64) -> *u8 {
+    if e.prompt == OPEN_SEARCH {
+        let hit = open_hit(e, index)
+        return if hit == null { null } else { ws.name(e.buffers.items[hit.slot]) }
+    }
     let prefix = mem.as_c_string(e.input)
     if e.prompt == COMPLETE || e.prompt == DEFINITIONS || e.prompt == LOCATIONS {
         let item = lsp.choice(&e.language, prefix, index)
@@ -438,6 +457,7 @@ pub fn run(e: *Editor, name: *u8) {
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
     if equal(name, "go-back") { navigate(e, false); return }
     if equal(name, "go-forward") { navigate(e, true); return }
+    if equal(name, "find-in-buffers") { find_in_buffers(e); return }
     let shrink = equal(name, "shrink-selection")
     let action = if equal(name, "quick-fix") { lsp.FIX }
         else if shrink || equal(name, "expand-selection") { lsp.EXPAND }
@@ -518,6 +538,7 @@ fn accept(e: *Editor) {
     let text = mem.as_c_string(e.input)
     let n = e.input.len
     if mode == MESSAGE { accept_message(e, text, n); return }
+    if mode == OPEN_SEARCH { accept_match(e); return }
     if mode == DEFINITIONS || mode == LOCATIONS { follow_location(e, text, e.menu); return }
     if mode == COMPLETE {
         let name = suggestion(e, e.menu)
@@ -554,6 +575,7 @@ fn insert(e: *Editor, s: *u8, n: i64) -> bool {
         if n + e.input.len <= 4095 && doc.valid(s, n) {
             mem.append(e.input, s, n)
             e.menu = 0
+            if e.prompt == OPEN_SEARCH { reset_matches(e) }
             return true
         } else {
             e.prompt_error = "Expected UTF-8 up to 4095 bytes. Ctrl+U Clear   Esc Cancel"
@@ -573,16 +595,20 @@ fn clear_input(e: *Editor) {
     e.menu = 0
     e.pending.len = 0
     e.after_paste.deadline = 0
+    if e.prompt == OPEN_SEARCH { reset_matches(e) }
 }
 
 fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
     if mods == ui.CTRL && c == 'u' { clear_input(e); e.paste_id = 0; return }
     if e.prompt_error != null { return }
     if search_prompt(e.prompt) && search_key(e, code, mods, c) { return }
-    if e.prompt == LOCATIONS && location_key(e, code) { return }
+    if (e.prompt == LOCATIONS || e.prompt == OPEN_SEARCH) && location_key(e, code) { return }
     if code == 13 { accept(e); return }
     if code == 8 {
-        e.input.len = tui.previous(e.input.data, e.input.len)
+        if (search_prompt(e.prompt) || e.prompt == OPEN_SEARCH) && e.input.len >= 2 && e.input.data[e.input.len - 2] == '\r' &&
+           e.input.data[e.input.len - 1] == '\n' { e.input.len -= 2 }
+        else { e.input.len = tui.previous(e.input.data, e.input.len) }
+        if e.prompt == OPEN_SEARCH { reset_matches(e) }
         e.menu = 0
         return
     }
@@ -594,9 +620,14 @@ fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
         return
     }
     if lists_choices(e.prompt) {
+        if e.prompt == OPEN_SEARCH && (code == ui.UP || code == ui.DOWN) {
+            e.matches.enter = false
+            e.matches.follow_end = false
+            if code == ui.UP && e.menu + 1 >= e.matches.count { scan_open_buffers(e); }
+        }
         if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
         if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
-        if code == 9 {
+        if code == 9 && e.prompt != OPEN_SEARCH {
             let name = suggestion(e, e.menu)
             if name != null { e.input.len = 0; mem.append_string(e.input, name); e.menu = 0 }
         }
@@ -778,6 +809,7 @@ fn click(e: *Editor, x: i64, y: i64) {
            row >= 0 && row < menu_rows(e) &&
            suggestion(e, e.menu + row) != null {
             e.menu += row
+            if e.prompt == OPEN_SEARCH { e.matches.follow_end = false }
             accept(e)
         } else { prompt(e, 0) }
         return
@@ -952,6 +984,25 @@ pub fn event(e: *Editor, ev: ui.Event) {
         ui.Scroll(_, dy) => { wheel(e, ev, dy) }
         _ => {}
     }
+}
+
+// If Enter arrived immediately after a paste, take the first result as
+// soon as one exists. A changed query or cancelled prompt drops the request.
+pub fn scan_open_buffers(e: *Editor) -> bool {
+    if e.prompt != OPEN_SEARCH || e.prompt_error != null { return false }
+    let s = &e.matches
+    if !current_search(e) {
+        e.prompt_error = "Text changed. Ctrl+U Clear   Esc Cancel"
+        e.dirty = true
+        return false
+    }
+    if !s.scanning { return false }
+    let count = s.count
+    scan_tabs(e)
+    if count != s.count || !s.scanning { e.dirty = true }
+    if s.follow_end && s.count > 0 { e.menu = s.count - 1 }
+    if s.enter && ((!s.follow_end && s.count != 0) || !s.scanning) { visit_match(e) }
+    e.prompt == OPEN_SEARCH && s.scanning
 }
 
 pub fn poll_language(e: *Editor, now: i64) -> i64 {
