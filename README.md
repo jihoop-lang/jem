@@ -249,6 +249,7 @@ and keeps processing output in the background.
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
 | Shift+F12 | [Find references in checked files](#jihoop-language-server) |
+| F2 | [Review and rename a symbol across open files](#jihoop-language-server) |
 | Ctrl+Shift+O | [Go to a symbol in the current file](#jihoop-language-server) |
 | Ctrl+E, Ctrl+Shift+E | [Expand the selection, shrink it one step](#jihoop-language-server) |
 | Ctrl+Shift+F | [Format the selected lines or the whole Jihoop buffer](#jihoop-language-server) |
@@ -422,6 +423,20 @@ to reconnect.
 The list keeps the first 128 locations or 60,000 bytes of paths and labels,
 whichever limit comes first. The footer shows when the list is cut short.
 Filtering searches the retained rows.
+
+Open both `square.jhp` and `math.jhp`. On `square`, press **F2**
+(`rename-symbol`), type `area` and press **Enter** to preview. Use ↑ and ↓
+or the wheel to inspect the declaration, import and call. Press **Enter**
+again to apply all changes, or **Esc** to cancel. No file is saved.
+**Ctrl+Z** in either tab undoes the rename together while it is the last
+edit in both. **Ctrl+Y** redoes it. If another affected tab has a later
+edit or was closed, Jem changes only the current buffer and tells you.
+
+Open the declaration and callers you want to update before starting.
+The server checks the proposed name against the open files. It can refuse
+a conflict, a compile error or a change requiring a closed file. Check
+other consumers of a public API separately. Renaming requires a server
+that supports `prepareRename` and versioned edits. Safe mode disables it.
 
 Place the cursor just before the `4` in `square(4)`. **Ctrl+Shift+Space**
 (`show-signature`) highlights `x: i64` in the footer next to the signature.
@@ -597,8 +612,10 @@ Use `jihoop test lsp/symbols lsp/symbol_changes lsp/symbol_replies lsp/large_sym
 for outlines, changed buffers, invalid replies and the server's symbol limit.
 Use `jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`
 for selection direction, stale ranges and Unicode boundaries.
+Use `jihoop test rename/workspace rename/shorthand rename/replies rename/stale`
+for grouped undo, shorthand fields, invalid responses and changed buffers.
 With jway and Vulkan, `jihoop test lsp_ui` checks the underline, F12,
-Ctrl+F12, Shift+F12, Ctrl+Shift+O, Back and Forward, the definition picker,
+Ctrl+F12, Shift+F12, F2, Ctrl+Shift+O, Back and Forward, the definition picker,
 selection expansion and shrinking, parameter hints, completion and both
 quick fix previews in a private display.
 

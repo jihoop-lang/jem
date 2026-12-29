@@ -100,6 +100,7 @@ program unexecuted. Safe mode disables this integration.
 | F12 | `goto-definition` | Open a declaration, including a function from another open module |
 | Ctrl+F12 | `goto-type-definition` | Visit the declaration of the inferred struct or enum |
 | Shift+F12 | `find-references` | List uses of the name at the cursor |
+| F2 | `rename-symbol` | Preview a new name across open files |
 | Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
 | Ctrl+E | `expand-selection` | Select the next enclosing part of the code |
 | Ctrl+Shift+E | `shrink-selection` | Restore the previous selection or cursor |
@@ -137,6 +138,34 @@ Formatting needs the language server and is disabled in `--safe-mode`.
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
 If the name already matches, Jem moves to its end and keeps your redo history.
+
+## Rename a symbol
+
+Open the declaration and all callers you want to edit. The server includes
+unsaved changes. Check other projects separately when changing a public API.
+
+1. Place the cursor on the name or select it. Press **F2**. Type a new
+   identifier of up to 256 UTF-8 bytes. **Ctrl+U** clears the input.
+2. Press **Enter** to check the name. Use ↑ and ↓ or the wheel to inspect
+   each location. **Source** highlights the original occurrence. Compare
+   **Before** and **After**. **Esc** cancels at either step.
+3. Press **Enter** again to change all listed buffers. Review the tabs
+   before saving. Use **Ctrl+S** per file or **Alt+X** → `save-all-buffers`
+   to save all modified files, including unrelated edits.
+
+![Reviewing the call to twice before renaming it to double in two files](@/rename.png)
+
+In `Point { x }`, renaming the local variable to `left` produces
+`Point { x: left }`. Start at the field declaration instead to get
+`Point { left: x }`.
+
+**Ctrl+Z** in any affected buffer undoes the group. **Ctrl+Y** redoes it.
+If the histories no longer line up, for example after another edit or closing
+a tab, Jem changes only the current buffer and shows a notice.
+
+If the server refuses the change, check for errors or name conflicts and
+open any missing files. If an open buffer changes during review, press
+**F2** to start again. Safe mode disables renaming.
 
 ## Try a quick fix
 
