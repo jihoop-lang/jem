@@ -5,6 +5,7 @@ import "buffer.jhp" as doc
 import "words.jhp" as words
 import "indent.jhp" as indent
 import "folds.jhp" as folds
+import "newline.jhp" as newline
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
@@ -865,6 +866,11 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             return
         }
         if code == 13 {
+            if mods == 0 && has_suffix(b.file.path, ".jhp") {
+                mem.reset_arena(e.temp)
+                if !newline.split(e.temp, d) { e.notice = "Indentation would exceed 8 MiB" }
+                return
+            }
             if doc.use_crlf(d) { insert(e, "\r\n", 2) }
             else { insert(e, "\n", 1) }
             return

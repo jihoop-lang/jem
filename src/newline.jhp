@@ -1,0 +1,66 @@
+// Enter in a Jihoop buffer. Build a single edit so undo restores both
+// selection edges and redo returns to the inner line of an empty block.
+import "buffer.jhp" as doc
+import "syntax.jhp" as syntax
+import std.arena as mem
+
+fn blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+fn spaces(d: *doc.Doc, start: i64, end: i64) -> i64 {
+    var p = start
+    while p < end && blank(*doc.at(d, p)) { p += 1 }
+    // A space followed by a combining mark belongs to the text.
+    if p > start && doc.next(d, p - 1) != p { p -= 1 }
+    p
+}
+
+pub fn split(a: *mem.Arena, d: *doc.Doc) -> bool {
+    var p = doc.first(d)
+    var end = doc.last(d)
+    let start = doc.start(d, p)
+    let indent = spaces(d, start, p) - start
+    let crlf = doc.use_crlf(d)
+    let eol = if crlf { "\r\n" } else { "\n" }
+    let n = if crlf { 2 } else { 1 }
+    var left = p
+    while left > start && blank(*doc.at(d, left - 1)) { left -= 1 }
+    let length = left - start
+    let data = doc.at(d, start)
+    if length < 0 || length > doc.LIMIT || data == null { return false }
+    var close = 0 as u8
+    match syntax.indentation(doc.syntax_line(d, start), slice_from(data, length)) {
+        syntax.LiteralBreak => { return doc.insert(d, eol, n) }
+        syntax.KeepIndent => {}
+        syntax.Nest(c) => { close = c }
+    }
+    if indent == 0 && close == 0 { return doc.insert(d, eol, n) }
+    var pair = false
+    if close != 0 {
+        let right = spaces(d, end, d.size)
+        if right < d.size && *doc.at(d, right) == close && doc.next(d, right) == right + 1 {
+            // Replace just the whitespace between the delimiters.
+            pair = true
+            p = left
+            end = right
+        }
+    } else if p == start + indent {
+        // Move a split prefix to the next line, leaving the old line empty.
+        p = start
+    }
+    let tab = indent > 0 && data[0] == '\t'
+    let extra = if close == 0 { 0 } else if tab { 1 } else { 4 }
+    let caret = n + indent + extra
+    let size = caret + if pair { n + indent } else { 0 }
+    if size > doc.LIMIT - d.size + end - p { return false }
+    let b = mem.buffer(a)
+    mem.reserve(b, size)
+    mem.append(b, eol, n)
+    mem.append(b, data, indent)
+    if extra == 1 { mem.push(b, '\t') }
+    if extra == 4 { mem.append(b, "    ", 4) }
+    if pair {
+        mem.append(b, eol, n)
+        mem.append(b, data, indent)
+    }
+    doc.replace_to(d, p, end, b.data, b.len, caret)
+}

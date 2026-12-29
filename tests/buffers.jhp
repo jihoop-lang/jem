@@ -530,6 +530,113 @@ pub fn test_click_reset() {
     finish(e)
 }
 
+fn newline_case(e: *ed.Editor, before: *u8, caret: *u8, after: *u8, destination: *u8) {
+    let d = &e.buffers.active.d
+    expect(doc.load(d, before, length(before)))
+    let pos = length(caret)
+    doc.move(d, pos, false)
+    ed.key(e, 13, 0)
+    expect(contents(d, after))
+    expect_equal(d.point, length(destination))
+    expect_equal(d.mark, d.point)
+    expect_equal(d.index, 1)
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, before) && d.point == pos && d.mark == pos)
+    ed.key(e, 'y', ui.CTRL)
+    expect(contents(d, after) && d.point == length(destination) && d.mark == d.point)
+}
+
+// Put the caret inside matching delimiters and keep a tab prefix and the local line ending.
+pub fn test_newline_pairs() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, "examples/hello.jhp"))
+    newline_case(e, "fn 함() {}\n", "fn 함() {", "fn 함() {\n    \n}\n", "fn 함() {\n    ")
+    newline_case(e, "first\n\tcall(  \t )\r\n", "first\n\tcall(  ", "first\n\tcall(\r\n\t\t\r\n\t)\r\n", "first\n\tcall(\r\n\t\t")
+    newline_case(e, "first\r\n    let a = []", "first\r\n    let a = [", "first\r\n    let a = [\r\n        \r\n    ]", "first\r\n    let a = [\r\n        ")
+    newline_case(e, "  f(한글)", "  f(", "  f(\n      한글)", "  f(\n      ")
+    newline_case(e, "  if x {", "  if x {", "  if x {\n      ", "  if x {\n      ")
+    newline_case(e, "  [}", "  [", "  [\n      }", "  [\n      ")
+}
+
+// Follow existing indentation without duplicating a split prefix or changing text in a string.
+pub fn test_newline_syntax() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, "examples/hello.jhp"))
+    newline_case(e, "  글", "  글", "  글\n  ", "  글\n  ")
+    newline_case(e, "\t  글", "\t ", "\n\t  글", "\n\t ")
+    newline_case(e, "    ", "    ", "\n    ", "\n    ")
+    newline_case(e, " \t \t", " \t", "\n \t \t", "\n \t")
+    // A space with an acute accent is a single display cluster.
+    newline_case(e, " ́x", " ́x", " ́x\n", " ́x\n")
+    newline_case(e, "{ ́}", "{", "{\n     ́}", "{\n    ")
+    newline_case(e, "{}́", "{", "{\n    }́", "{\n    ")
+    newline_case(e, "  // {}", "  // {", "  // {\n  }", "  // {\n  ")
+    newline_case(e, "if x { // why", "if x { // why", "if x { // why\n    ", "if x { // why\n    ")
+    newline_case(e, "    f( /* */", "    f( /* */", "    f( /* */\n        ", "    f( /* */\n        ")
+    newline_case(e, "  f(\"{\"", "  f(\"{\"", "  f(\"{\"\n  ", "  f(\"{\"\n  ")
+    newline_case(e, "/* 가\n  /* [] */\n*/", "/* 가\n  /* [", "/* 가\n  /* [\n  ] */\n*/", "/* 가\n  /* [\n  ")
+    newline_case(e, "  \"{}\"", "  \"{", "  \"{\n}\"", "  \"{\n")
+    newline_case(e, "  f\"{{}}\"", "  f\"{{", "  f\"{{\n}}\"", "  f\"{{\n")
+    newline_case(e, "`raw\n   []`", "`raw\n   [", "`raw\n   [\n]`", "`raw\n   [\n")
+    newline_case(e, "`raw\n  ` + []", "`raw\n  ` + [", "`raw\n  ` + [\n      \n  ]", "`raw\n  ` + [\n      ")
+}
+
+// A reversed selection is replaced in one undo step, even across a CRLF.
+pub fn test_newline_selection() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, "examples/hello.jhp"))
+    let d = &e.buffers.active.d
+    let code = "  bar(한글\r\n  other) // 🐧"
+    let start = length("  bar(")
+    let end = length("  bar(한글\r\n  other")
+    expect(doc.load(d, code, length(code)))
+    doc.move(d, end, false)
+    doc.move(d, start, true)
+    ed.key(e, 13, 0)
+    expect(contents(d, "  bar(\r\n      \r\n  ) // 🐧"))
+    expect(d.point == start + 8 && d.mark == d.point && d.row == 1)
+    ed.run(e, "undo")
+    expect(contents(d, code) && d.point == start && d.mark == end)
+    ed.run(e, "redo")
+    expect(d.row == 1 && doc.column(d) == 6 && d.mark == d.point)
+}
+
+// Keep ordinary text and committed input literal. Shift+Enter is the plain line break in Jihoop.
+pub fn test_plain_newline() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    newline_case(e, "  {}", "  {", "  {\n}", "  {\n")
+    expect(ed.visit(e, "examples/hello.jhp"))
+    let d = &e.buffers.active.d
+    expect(doc.load(d, "  {}\r\n", 6))
+    doc.move(d, 3, false)
+    ed.key(e, 13, ui.SHIFT)
+    expect(contents(d, "  {\r\n}\r\n"))
+    ed.run(e, "undo")
+    text(e, "\n")
+    expect(contents(d, "  {\n}\r\n"))
+}
+
+// Reject a paired edit atomically if the whole replacement cannot fit.
+pub fn test_newline_limit(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, "examples/hello.jhp"))
+    let d = &e.buffers.active.d
+    let fill = repeat(ctx.mem, "x", doc.LIMIT - 5)
+    let code = to_c(ctx.mem, format(ctx.mem, f"{{}}\n{fill}"))
+    expect(doc.load(d, code, length(code)))
+    doc.move(d, 1, false)
+    ed.key(e, 13, 0)
+    expect(contents(d, code) && d.point == 1 && d.index == 0 && d.state == d.saved)
+    expect_equal(e.notice, "Indentation would exceed 8 MiB")
+    ed.key(e, 13, ui.SHIFT)
+    expect(d.size == doc.LIMIT - 1 && d.row == 1 && d.point == 2)
+}
+
 // Repeat exact text in either direction and keep each buffer's last search.
 pub fn test_find() {
     let e = editor(mem.arena())

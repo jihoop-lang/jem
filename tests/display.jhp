@@ -358,6 +358,36 @@ pub fn test_clicks(ctx: *Context) {
     finish(w)
 }
 
+// Split a Jihoop function, commit an IME edit and restore both the caret and CRLFs on undo.
+pub fn test_newline(ctx: *Context) {
+    let d = desktop(ctx, 820, 520)
+    let file = "새 줄.jhp"
+    let before = "fn demo() {}\r\n"
+    write(ctx, file, before)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", file])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 820, 520)
+    way.key(w, "End")
+    way.key(w, "Left")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => px.caret(img, 820, 1, 4))
+    way.text(w, "", "하", 3, 3)
+    way.text(w, "// 한글", "", -1, -1)
+    way.key(w, "Ctrl+s")
+    wait_file(file, "fn demo() {\r\n    // 한글\r\n}\r\n")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Ctrl+z")
+    way.wait_pixels(w, fn img => px.caret(img, 820, 0, 11))
+    way.key(w, "Ctrl+s")
+    wait_file(file, before)
+    way.key(w, "Ctrl+y")
+    way.wait_pixels(w, fn img => px.caret(img, 820, 1, 4))
+    way.key(w, "Ctrl+s")
+    wait_file(file, "fn demo() {\r\n    \r\n}\r\n")
+    way.request_close(w)
+    finish(w)
+}
+
 // Copy a whole CRLF, rejoin and split its lines, duplicate and save.
 pub fn test_crlf(ctx: *Context) {
     let d = desktop(ctx, 980, 660)

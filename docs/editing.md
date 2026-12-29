@@ -82,6 +82,7 @@ paste and the edits queued behind it. The wait ends after five seconds.
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
+| Enter, Shift+Enter | Indent a new Jihoop line, insert a plain line break |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
 
 In `let 이름_2 = 42`, start at the left and press **Ctrl+Right** twice.
@@ -118,6 +119,28 @@ follow gui. Only Jihoop (`.jhp`) files receive
 syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
+
+### Make room for a function body
+
+In a `.jhp` file, type `fn demo() {}` and press **Left** once. Press
+**Enter** between the braces and type `println(42)`. You should have three
+lines.
+
+```jihoop
+fn demo() {
+    println(42)
+}
+```
+
+**Enter** copies the current indentation. After `{`, `(` or `[` in code,
+Jem adds four spaces, or one tab if the line begins with a tab. A trailing
+comment can follow the opener. If the matching closer is next, Jem puts
+it on its own line and leaves the cursor inside. **Ctrl+Z** undoes the
+line break and the indentation together, restoring any selection.
+
+Use **Shift+Enter** for a plain line break. Newlines inside strings and
+in other file types stay plain. Pasting preserves the original bytes.
+This also works in safe mode.
 
 ### Tell code from example text
 

@@ -162,6 +162,35 @@ pub fn after(state: State, data: []u8, initial: bool) -> State {
     line.state
 }
 
+pub type Indentation = LiteralBreak | KeepIndent | Nest(u8)
+
+// Only the surviving prefix matters when Enter replaces a selection.
+// Ignore trailing comments, but never count an opener inside one.
+// An unfinished quote owns the newline, including all of its whitespace.
+pub fn indentation(row: Line, prefix: []u8) -> Indentation {
+    var line = row
+    var c = 0 as u8
+    var i = 0
+    while i >= 0 && i < prefix.len {
+        if span(&line, prefix, i) {
+            if line.role == Literal {
+                if line.until > prefix.len { return LiteralBreak }
+                c = 0
+            }
+            i = line.until
+        } else {
+            if prefix[i] != ' ' && prefix[i] != '\t' { c = prefix[i] }
+            i += 1
+        }
+    }
+    if line.state.raw { return LiteralBreak }
+    if line.state.blocks != 0 { return KeepIndent }
+    if c == '{' { Nest('}') }
+    else if c == '(' { Nest(')') }
+    else if c == '[' { Nest(']') }
+    else { KeepIndent }
+}
+
 // The caller advances by display clusters. Byte ranges work for both
 // identifiers and clusters containing more than one Unicode scalar.
 pub fn at(line: *Line, data: []u8, i: i64) -> Role {
