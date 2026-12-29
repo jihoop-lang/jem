@@ -274,6 +274,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Shift+F12 | [검사한 파일에서 참조 찾기](#jihoop-언어-서버) |
 | F2 | [열려 있는 파일에서 심벌 이름 변경 검토 및 적용](#jihoop-언어-서버) |
 | Ctrl+Shift+O | [현재 파일의 심벌로 이동](#jihoop-언어-서버) |
+| Ctrl+T | [열어 둔 Jihoop 파일에서 선언 찾기](#jihoop-언어-서버) |
 | Ctrl+E, Ctrl+Shift+E | [선택 영역 확대, 한 단계 축소](#jihoop-언어-서버) |
 | Ctrl+Shift+F | [선택한 줄이나 Jihoop 버퍼 전체의 서식 정리](#jihoop-언어-서버) |
 | Alt+Left, Alt+Right | [코드 이동 기록에서 뒤로 가기, 앞으로 가기](#jihoop-언어-서버) |
@@ -511,6 +512,18 @@ Jihoop은 한 파일에서 심벌을 최대 8,192개까지 보내며 응답 크�
 약 8 MiB까지입니다. 받은 행 전체에서 검색할 수 있습니다. **Server limit**이
 표시되면 서버가 보내지 못한 선언이 더 있을 수 있습니다.
 
+열려 있는 모든 `.jhp` 파일에서 찾으려면 **Ctrl+T**(`goto-workspace-symbol`)를
+누르세요. `math.jhp`와 `square.jhp`를 열어 놓고 `math square`를 입력하면
+함수가 선언된 파일을 찾을 수 있습니다. 목록이 나타나기 전부터 입력해도 됩니다.
+각 단어는 이름, 종류, 경로, 위치 중 어느 곳과 일치해도 됩니다. 대소문자를
+구분하지 않고 유니코드 조합 방식이 다른 같은 글자도 찾습니다.
+**Enter**로 이동하고 **Alt+Left**로 돌아오세요. **Esc**로 취소합니다.
+
+전체 목록에도 같은 개수와 용량 제한이 적용됩니다. **Server limit**이 보이면
+이름의 일부를 입력하고 **Ctrl+Enter**로 서버에 직접 검색을 요청하세요.
+**Ctrl+U**로 처음 목록을 다시 봅니다. 안전 모드에서는 언어 서버를 사용할 수
+없습니다. 터미널에서는 Ctrl+T가 실행 중인 프로그램에 전달됩니다.
+
 [points.jhp](examples/points.jhp)를 열고 `println(point.x)`의 `point`에
 커서를 놓으세요. **F12**를 누르면 `let point`로 이동합니다. 같은 위치에서
 **Ctrl+F12**(`goto-type-definition`)를 누르면 `struct Point`로 이동합니다.
@@ -646,6 +659,8 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 그사이에 도착한 진단, 오류 처리를 검사합니다.
 `jihoop test lsp/symbols lsp/symbol_changes lsp/symbol_replies lsp/large_symbols`로
 심벌 목록과 버퍼 변경, 잘못된 응답, 서버의 심벌 개수 제한을 확인합니다.
+`jihoop test workspace_symbols/navigation workspace_symbols/limit lsp_ui/workspace_symbols`로
+여러 파일의 선언 검색과 제한을 넘긴 이름 검색, 비공개 화면 동작을 검사합니다.
 `jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`로
 선택 방향과 유니코드 문자 경계를 확인하고 오래된 응답을 무시하는지 검사합니다.
 `jihoop test rename/workspace rename/shorthand rename/replies rename/stale`로

@@ -266,6 +266,7 @@ paste and the edits queued behind it. The wait ends after five seconds.
 | Shift+F12 | [Find references in checked files](#jihoop-language-server) |
 | F2 | [Review and rename a symbol across open files](#jihoop-language-server) |
 | Ctrl+Shift+O | [Go to a symbol in the current file](#jihoop-language-server) |
+| Ctrl+T | [Find a declaration across open Jihoop files](#jihoop-language-server) |
 | Ctrl+E, Ctrl+Shift+E | [Expand the selection, shrink it one step](#jihoop-language-server) |
 | Ctrl+Shift+F | [Format the selected lines or the whole Jihoop buffer](#jihoop-language-server) |
 | Alt+Left, Alt+Right | [Go back or forward through code locations](#jihoop-language-server) |
@@ -503,6 +504,18 @@ Jihoop returns up to 8,192 symbols per file with a reply
 limit of about 8 MiB. You can filter every returned row. **Server limit**
 means there may be more declarations than the server returned.
 
+For all open `.jhp` files, press **Ctrl+T** (`goto-workspace-symbol`).
+With `math.jhp` and `square.jhp` open, type `math square` to find the
+function in its defining file. You can start typing immediately. Each
+word can match the name, kind, path or position. Matching ignores case
+and treats equivalent Unicode spellings alike. Press **Enter** to jump,
+**Alt+Left** to go back, or **Esc** to cancel.
+
+The same size and count limits apply to the combined list. If you see
+**Server limit**, type part of a name and press **Ctrl+Enter** to search
+the server directly. **Ctrl+U** restores the original list. Safe mode
+disables the language server. In a terminal, Ctrl+T goes to the program.
+
 Open [points.jhp](examples/points.jhp) and put the cursor on `point` in
 `println(point.x)`. **F12** takes you to `let point`. From the same use,
 **Ctrl+F12** (`goto-type-definition`) takes you to `struct Point`.
@@ -637,6 +650,8 @@ for unsaved callers, filtering, result limits and recovery.
 diagnostics and errors against a local test server.
 Use `jihoop test lsp/symbols lsp/symbol_changes lsp/symbol_replies lsp/large_symbols`
 for outlines, changed buffers, invalid replies and the server's symbol limit.
+Use `jihoop test workspace_symbols/navigation workspace_symbols/limit lsp_ui/workspace_symbols`
+for cross-file filters, name searches beyond the limit and the private display.
 Use `jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`
 for selection direction, stale ranges and Unicode boundaries.
 Use `jihoop test rename/workspace rename/shorthand rename/replies rename/stale`

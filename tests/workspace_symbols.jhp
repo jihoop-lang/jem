@@ -1,0 +1,247 @@
+import gui as ui
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/lsp.jhp" as lsp
+import "../src/workspace.jhp" as ws
+import "../testing/language.jhp" { exercise, settle, matches }
+import std.arena as mem
+import std.bytes { length }
+import std.task { Context, jihoop }
+import std.testing { expect, expect_equal }
+import libjihoop.linux { os_millis, os_file_info }
+
+fn type_filter(e: *ed.Editor, text: *u8) {
+    ed.event(e, ui.Commit(text, length(text)))
+}
+
+fn open(e: *ed.Editor) {
+    ed.key(e, 't', ui.CTRL)
+    expect(e.prompt == ed.SEARCH_SYMBOLS && ed.workspace_picker(e))
+}
+
+fn navigation(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let d = &src.d
+    let code = "fn score() = 42\nprintln(score())\n"
+    expect(doc.insert(d, code, length(code)))
+    doc.move(d, 8, false)
+    doc.move(d, 3, true)
+    expect(ed.visit(e, mem.join(w.arena, root, "/숲 #%.jhp")))
+    let other = w.active
+    let content = "const 값 = 4\r\nfn score() = 값\r\nfn Café() = 1\r\n"
+    expect(doc.insert(&other.d, content, length(content)))
+    expect(ed.visit(e, mem.join(w.arena, root, "/hidden.txt")))
+    let plain = w.active
+    expect(doc.insert(&plain.d, code, length(code)))
+    ed.select_buffer(e, src)
+    open(e)
+    expect(settle(e) && e.prompt == ed.LOCATIONS && ed.symbol_picker(e) && ed.workspace_picker(e))
+    let r = e.language.last
+    let pid = e.language.child.pid
+    if pid <= 0 || !r.ok || r.offered != 4 { return 1 }
+    expect_equal(ed.suggestion(e, 0), "score")
+    expect_equal(ed.suggestion(e, 1), "값")
+    expect_equal(ed.suggestion(e, 2), "score")
+    expect_equal(ed.suggestion(e, 3), "Café")
+    expect(lsp.location_count(&e.language, "SCoRE") == 2)
+    expect(lsp.location_count(&e.language, "SCORE  score SCORE") == 2)
+    expect(lsp.location_count(&e.language, "숲　FUNCTION") == 2)
+    expect(lsp.location_count(&e.language, "café :3:") == 1)
+    type_filter(e, "숲 Score")
+    let choice = lsp.choice(&e.language, "숲 Score", 0)
+    expect(choice != null && choice.target.buffer == other.d.id && ed.suggestion(e, 1) == null)
+    expect_equal(choice.target.path, other.file.path)
+    ed.key(e, 13, 0)
+    expect(w.active == other && w.count == 3 && other.d.row == 1 && doc.column(&other.d) == 3)
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect(w.active == src && d.point == 3 && d.mark == 8)
+    ed.key(e, ui.RIGHT, ui.ALT)
+    expect(w.active == other && other.d.row == 1)
+    ed.run(e, "goto-workspace-symbol")
+    expect(settle(e) && e.prompt == ed.LOCATIONS && pid == e.language.child.pid)
+    ed.key(e, ui.END, 0)
+    expect(e.menu == 3)
+    ed.key(e, 'u', ui.CTRL)
+    type_filter(e, "CAFÉ")
+    ed.event(e, ui.Click(110, ed.menu_top(e, 0) + 8))
+    expect(w.active == other && other.d.row == 2 && doc.column(&other.d) == 3)
+    expect(matches(&other.d, content) && matches(d, code) && matches(&plain.d, code))
+    expect(os_file_info(src.file.path, false).status == -2 && os_file_info(other.file.path, false).status == -2)
+    0
+}
+
+fn typing(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "const COUNT = 7\nfn 두배(x) = x + x\n"
+    expect(doc.insert(d, code, length(code)))
+    e.safe = true
+    ed.key(e, 't', ui.CTRL)
+    expect(!e.language.enabled && e.prompt == 0)
+    e.safe = false
+    open(e)
+    type_filter(e, "두")
+    ed.key(e, 13, 0)
+    expect(settle(e) && e.prompt == 0 && d.row == 1 && doc.column(d) == 3 && matches(d, code))
+    open(e)
+    expect(ed.poll_language(e, os_millis()) > 0 && e.language.busy)
+    type_filter(e, "COUNT")
+    ed.key(e, 13, 0)
+    ed.key(e, 27, 0)
+    expect(settle(e) && e.prompt == 0 && d.row == 1)
+    open(e)
+    type_filter(e, "COUNT")
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    ed.key(e, 13, 0)
+    expect(settle(e) && e.prompt == ed.LOCATIONS && d.row == 1)
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && d.row == 0 && doc.column(d) == 6)
+    open(e)
+    type_filter(e, "none")
+    ed.key(e, 13, 0)
+    expect(settle(e) && e.prompt == ed.LOCATIONS && ed.suggestion(e, 0) == null)
+    ed.key(e, 'u', ui.CTRL)
+    expect(e.input.len == 0 && ed.suggestion(e, 1) != null)
+    type_filter(e, "두")
+    e.paste_id = d.id
+    ed.event(e, ui.Clipboard(null, 0))
+    ed.key(e, 13, 0)
+    expect(e.prompt == ed.LOCATIONS && e.prompt_error != null && d.row == 0)
+    ed.key(e, 'u', ui.CTRL)
+    expect(e.input.len == 0 && e.prompt_error == null)
+    ed.key(e, 27, 0)
+    expect(matches(d, code) && d.index == 1)
+    0
+}
+
+fn slow_paste(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let code = "const COUNT = 7\nfn 두배(x) = x + x\n"
+    expect(doc.insert(d, code, length(code)))
+    open(e)
+    let p = &e.after_paste
+    e.paste_id = d.id
+    p.deadline = os_millis() + 10000
+    p.prompt = e.prompt
+    p.version = d.version
+    p.point = d.point
+    p.mark = d.mark
+    ed.event(e, ui.Stroke(13, 0))
+    expect(p.count == 1 && settle(e) && e.prompt == ed.LOCATIONS)
+    ed.event(e, ui.Clipboard("두배", 6))
+    expect(e.prompt == 0 && d.row == 1 && doc.column(d) == 3 && matches(d, code))
+    0
+}
+
+fn changed(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    expect(ed.visit(e, mem.join(w.arena, root, "/other.jhp")))
+    let other = w.active
+    let code = "const COUNT = 7\n"
+    expect(doc.insert(&other.d, code, length(code)))
+    ed.select_buffer(e, src)
+    open(e)
+    expect(settle(e) && e.prompt == ed.LOCATIONS)
+    expect(doc.insert(&other.d, "// changed", 10))
+    ed.key(e, 13, 0)
+    expect_equal(e.notice, "Workspace changed. Press Ctrl+T to retry.")
+    expect(w.active == src && e.prompt == 0 && src.d.size == 0)
+    open(e)
+    type_filter(e, "COUNT")
+    ed.key(e, 13, 0)
+    expect(ed.poll_language(e, os_millis()) > 0 && e.language.busy)
+    doc.undo(&other.d)
+    expect(settle(e) && w.active == src && e.prompt == 0 && matches(&other.d, code))
+    open(e)
+    expect(settle(e) && e.prompt == ed.LOCATIONS)
+    ws.remove(w, other)
+    ed.key(e, 13, 0)
+    expect(w.count == 1 && w.active == src && e.prompt == 0)
+    open(e)
+    expect(settle(e) && e.prompt == 0 && src.d.size == 0)
+    expect_equal(e.notice, "No symbols in open files")
+    0
+}
+
+fn limit(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = mem.buffer(e.buffers.arena)
+    for i in 0..8193 {
+        mem.append_string(source, "const entry")
+        mem.append_int(source, i)
+        mem.append_string(source, " = 1\n")
+    }
+    expect(doc.insert(d, source.data, source.len))
+    open(e)
+    expect(settle(e) && e.prompt == ed.LOCATIONS && e.language.last.symbol_limit)
+    expect(e.language.last.offered == 8192)
+    type_filter(e, "Entry8192")
+    expect(ed.suggestion(e, 0) == null)
+    ed.key(e, 13, ui.CTRL)
+    expect(settle(e) && e.prompt == ed.LOCATIONS && !e.language.last.symbol_limit)
+    expect_equal(ed.suggestion(e, 0), "entry8192")
+    ed.key(e, 'u', ui.CTRL)
+    expect(settle(e) && e.prompt == ed.LOCATIONS && e.input.len == 0 && e.language.last.offered == 8192)
+    type_filter(e, "entry8192")
+    ed.key(e, 13, ui.CTRL)
+    expect(settle(e) && e.prompt == ed.LOCATIONS && e.language.last.offered == 1)
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && d.row == 8192 && doc.column(d) == 6 && d.index == 1)
+    0
+}
+
+fn replies(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let src = w.active
+    let first = "fn 한() = 42"
+    let second = "fn two() = 2"
+    expect(doc.insert(&src.d, first, length(first)))
+    expect(ed.visit(e, mem.join(w.arena, root, "/next.jhp")))
+    let other = w.active
+    expect(doc.insert(&other.d, second, length(second)))
+    ed.select_buffer(e, src)
+    e.language.runtime = mem.join(w.arena, root, "/server")
+    var pid = 0
+    for i in 0..10 {
+        open(e)
+        expect(settle(e) && e.language.last != null && e.language.last.ok)
+        if i == 0 { pid = e.language.child.pid }
+        expect(pid > 0 && pid == e.language.child.pid)
+        if i == 9 { break }
+        expect(e.prompt == 0 && e.language.last.offered == 0 && w.count == 2 && w.active == src)
+        let error = if i == 8 { "Server could not list workspace symbols. Press Ctrl+T to retry." }
+            else { "Invalid workspace symbols reply. Press Ctrl+T to retry." }
+        expect_equal(e.notice, error)
+        expect(matches(&src.d, first) && matches(&other.d, second) && src.d.point == src.d.size)
+    }
+    expect(e.prompt == ed.LOCATIONS && e.language.last.offered == 2)
+    expect_equal(ed.suggestion(e, 0), "한")
+    expect_equal(ed.suggestion(e, 1), "two")
+    ed.key(e, ui.UP, 0)
+    ed.key(e, 13, 0)
+    expect(w.active == other && other.d.point == 3 && w.count == 2)
+    0
+}
+
+// Filter duplicate names across unsaved modules by path, kind, position and Unicode spelling.
+pub fn test_navigation(ctx: *Context) -> i64 { exercise(ctx, "/main.jhp", navigation) }
+
+// Type and submit while the language server starts, respecting preedit, cancellation and safe mode.
+pub fn test_typing(ctx: *Context) -> i64 { exercise(ctx, "/main.jhp", typing) }
+
+// Let the live outline arrive while a pasted name and Enter are still pending.
+pub fn test_slow_paste(ctx: *Context) -> i64 { exercise(ctx, "/main.jhp", slow_paste) }
+
+// Discard stale replies and never reopen a closed buffer from workspace search.
+pub fn test_changed(ctx: *Context) -> i64 { exercise(ctx, "/main.jhp", changed) }
+
+// Ask the server for a narrower list when the desired symbol is beyond its response limit.
+pub fn test_limit(ctx: *Context) -> i64 { exercise(ctx, "/entries.jhp", limit) }
+
+// Reject malformed, foreign and overlapping results before exposing any of the workspace.
+pub fn test_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/workspace_symbol_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/한 #%.jhp", replies)
+}

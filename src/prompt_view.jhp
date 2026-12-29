@@ -1,7 +1,7 @@
 // Prompts occupy the status line. Lists grow up from it, with the row
 // Enter would choose nearest the input. Clicks use the same menu_top.
 fn prompt_value(e: *Editor) -> *u8 {
-    if search_prompt(e.prompt) || e.prompt == LOCATIONS || e.prompt == NEW_NAME {
+    if search_prompt(e.prompt) || e.prompt == LOCATIONS || e.prompt == SEARCH_SYMBOLS || e.prompt == NEW_NAME {
         for i in 0..e.input.len {
             if e.input.data[i] < 32 {
                 let quoted = mem.buffer(e.temp)
@@ -15,6 +15,7 @@ fn prompt_value(e: *Editor) -> *u8 {
 
 fn prompt_title(e: *Editor) -> *u8 {
     if e.prompt == COMMAND { "Command" }
+    else if workspace_picker(e) { "Workspace" }
     else if e.prompt == NEW_NAME { "New name" }
     else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
     else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
@@ -40,7 +41,12 @@ fn location_hint(e: *Editor, room: i64) -> *u8 {
         mem.append_string(b, " of ")
         mem.append_int(b, r.locations)
     } else if r != null && r.symbol_limit { mem.append_string(b, "   Server limit") }
-    let help = if count == 0 { "   Ctrl+U  Clear" }
+    let workspace = workspace_picker(e)
+    let help = if workspace && r != null && r.symbol_limit { "   Ctrl+Enter  Search by name" }
+        else if workspace && r != null && r.symbol_query != null && r.symbol_query[0] != 0 {
+            "   Name search   Ctrl+U  Reset"
+        } else if workspace && e.input.len == 0 { "   Filter by name, kind or file    Enter  Open" }
+        else if count == 0 { "   Ctrl+U  Clear" }
         else if e.input.len == 0 { "    Type to filter    Enter  Open" }
         else { "    Ctrl+U  Clear    Enter  Open" }
     if b.len + length(help) <= room { mem.append_string(b, help) }
@@ -48,6 +54,9 @@ fn location_hint(e: *Editor, room: i64) -> *u8 {
 }
 
 fn prompt_hint(e: *Editor, room: i64) -> *u8 {
+    if e.prompt == SEARCH_SYMBOLS {
+        return if e.open_symbol { "Opening first match..." } else { "Searching open files..." }
+    }
     if e.prompt == NEW_NAME { return if room >= 34 { "Ctrl+U  Clear    Enter  Preview" } else { "Enter  Preview" } }
     if e.prompt == LOCATIONS { return location_hint(e, room) }
     if e.prompt == COMMAND { return if suggestion(e, e.menu) == null { "No matches" } else { "Tab  Complete    Enter  Run" } }
@@ -68,6 +77,17 @@ fn prompt_hint(e: *Editor, room: i64) -> *u8 {
     mem.join(e.temp, action, navigation)
 }
 
+fn choice_hint(e: *Editor, item: *lsp.Choice) -> *u8 {
+    if !workspace_picker(e) || item.target == null { return item.detail }
+    let b = mem.buffer(e.temp)
+    var split = 0
+    while item.detail[split] != 0 && item.detail[split] != ':' { split += 1 }
+    mem.append(b, item.detail, split)
+    quote_bytes(b, item.target.path, length(item.target.path))
+    mem.append_string(b, item.detail + split)
+    mem.as_c_string(b)
+}
+
 fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
     let w = &e.window
     let top = menu_top(e, row)
@@ -82,7 +102,7 @@ fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
     if !label(e, 54 - length(number) * CELL, y, number, if active { TEXT } else { QUIET }) { return false }
     let path = e.prompt == LOCATIONS && !symbol_picker(e)
     let detail = if e.prompt == COMMAND { binding(e, name) } else if path { "" }
-        else { lsp.choice(&e.language, mem.as_c_string(e.input), index).detail }
+        else { choice_hint(e, lsp.choice(&e.language, mem.as_c_string(e.input), index)) }
     let hint = tabs.shorten(e.temp, detail, (w.width / 2 - 18) / CELL, true)
     let right = w.width - 14 - tui.width(hint, length(hint)) * CELL
     let title = tabs.shorten(e.temp, name, (right - 84) / CELL, path || e.prompt == DEFINITIONS)
@@ -106,7 +126,7 @@ fn menu(e: *Editor, y: i64) -> bool {
     let title = prompt_title(e)
     let text = prompt_value(e)
     let cols = tui.width(text, length(text))
-    let left = if e.prompt == REPLACE_ALL || e.prompt == LOCATIONS { 120 } else { 96 }
+    let left = if e.prompt == REPLACE_ALL || e.prompt == LOCATIONS || e.prompt == SEARCH_SYMBOLS { 120 } else { 96 }
     let full = (cols + tui.width(e.pending.data, e.pending.len)) * CELL
     let offset = if left + 18 + full > w.width { w.width - 18 - full } else { left }
     if !cells(e, 14, y, title, TEXT, e.strong) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
@@ -131,12 +151,9 @@ fn menu(e: *Editor, y: i64) -> bool {
 // Draw only the selected occurrence's line. A reviewed plan has already
 // checked every document version, so the original bytes are still available.
 fn rename_source(e: *Editor, y: i64, site: lsp.RenameSite, name: *u8) -> bool {
-    var d: *doc.Doc = null
-    let w = &e.buffers
-    for i in 0..w.count {
-        if w.items[i].d.id == site.id { d = &w.items[i].d; break }
-    }
-    if d == null { return false }
+    let buffer = ws.by_id(&e.buffers, site.id)
+    if buffer == null { return false }
+    let d = &buffer.d
     let end = site.start + length(name)
     let right = e.window.width - 16
     let space = (right - 96) / CELL - tui.width(name, length(name))

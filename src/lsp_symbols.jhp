@@ -13,42 +13,61 @@ fn symbol_kind(kind: i64) -> *u8 {
 }
 
 fn earlier(a: Choice, b: Choice) -> bool {
+    if a.target.buffer != b.target.buffer { return a.target.buffer < b.target.buffer }
     if a.target.line != b.target.line { a.target.line < b.target.line }
     else { a.target.column < b.target.column }
 }
 
-// Walk the snapshot once in source order. Reject overlapping names and
-// stale byte columns before the UI can offer any part of the outline.
-fn checked_names(text: *u8, choices: []Choice) -> bool {
-    var pos = 0
-    var line = 0
-    var col = 0
+// Walk each snapshot once in source order, using the same UTF-8 and
+// newline rules as selections. Keep only a checked byte offset for jumps.
+fn checked_names(c: *Client, choices: []Choice) -> bool {
+    let files = revisions(c.next)
+    var id = 0
+    var source = zeroed(Snapshot)
+    var p = zeroed(SelectionPoint)
     for item in choices {
         let target = item.target
-        while line < target.line || col < target.column {
-            if text[pos] == 0 { return false }
-            if text[pos] == 10 {
-                if line == target.line { return false }
-                line += 1
-                col = 0
-            } else { col += 1 }
-            pos += 1
+        if id != target.buffer {
+            id = target.buffer
+            var i = 0
+            while i < files.len && files[i].id != id { i += 1 }
+            if i == files.len || i >= c.job.files.len { return false }
+            source = c.job.files[i].source
+            p = zeroed(SelectionPoint)
         }
-        if col != target.column || !has_prefix(text + pos, item.label) { return false }
+        if source.text == null || !seek_position(source, &p, target.line, target.column) { return false }
         let n = length(item.label)
-        pos += n
-        col += n
+        let end = p.offset + n
+        if end > source.size || !equal_bytes(source.text + p.offset, item.label, n) ||
+            !whole_name(source, p.offset, end) { return false }
+        target.offset = p.offset
+        if !seek_position(source, &p, target.line, target.column + n) || p.offset != end { return false }
     }
     true
 }
 
-fn read_symbol(r: *Result, file: *Revision, item: *json.Value, detail: *mem.Buffer,
+fn symbol_file(c: *Client, uri: *u8) -> *Revision {
+    if uri == null { return null }
+    let files = revisions(c.next)
+    if c.next.action.kind == SYMBOLS {
+        let slot = c.job.active
+        if slot < 0 || slot >= files.len || !equal(files[slot].uri, uri) { return null }
+        return &files[slot]
+    }
+    for i in 0..files.len {
+        if equal(files[i].uri, uri) { return &files[i] }
+    }
+    null
+}
+
+fn read_symbol(c: *Client, item: *json.Value, detail: *mem.Buffer,
                remaining: i64, out: *Choice) -> i64 {
+    let r = c.next
     let name = json.get(item, "name")
     let kind = symbol_kind(json.integer(json.field(item, "kind")))
     let location = json.field(item, "location")
-    let uri = json.get(location, "uri")
-    if name == null || name[0] == 0 || kind == null || uri == null || !equal(file.uri, uri) { return -1 }
+    let file = symbol_file(c, json.get(location, "uri"))
+    if name == null || name[0] == 0 || kind == null || file == null { return -1 }
     let n = length(name)
     if n > remaining { return -1 }
     for i in 0..n { if name[i] <= 32 || name[i] == 127 { return -1 } }
@@ -60,7 +79,7 @@ fn read_symbol(r: *Result, file: *Revision, item: *json.Value, detail: *mem.Buff
     if line < 0 || column < 0 || line != coordinate(end, "line") ||
         column + n != coordinate(end, "character") { return -1 }
     let target = mem.alloc_one(Location, r.storage)
-    *target = Location { path: file.name, line, column }
+    *target = Location { path: file.name, line, column, buffer: file.id, offset: -1 }
     detail.len = 0
     mem.append_string(detail, kind)
     mem.append_string(detail, "  ")
@@ -75,10 +94,6 @@ fn symbols(c: *Client, result: *json.Value) -> bool {
     if result.kind == json.NIL { return true }
     if result.kind != json.ARRAY { return false }
     let r = c.next
-    let files = revisions(r)
-    let active = c.job.active
-    if active < 0 || active >= files.len { return false }
-    let file = &files[active]
     var item = result.first
     var count = 0
     while item != null {
@@ -91,17 +106,81 @@ fn symbols(c: *Client, result: *json.Value) -> bool {
     var bytes = 0
     item = result.first
     for slot in 0..choices.len {
-        let size = read_symbol(r, file, item, detail, doc.LIMIT - bytes, &choices[slot])
+        let size = read_symbol(c, item, detail, doc.LIMIT - bytes, &choices[slot])
         if size < 0 { return false }
         bytes += size
         item = item.next
     }
     sort.by(choices, earlier)
-    if !checked_names(c.job.source.text, choices) { return false }
+    if !checked_names(c, choices) { return false }
+    if r.action.kind == WORKSPACE_SYMBOLS { index_workspace(r, choices) }
     r.choices = choices
     r.offered = count
     // Jihoop stops at either limit without a separate truncation flag.
     r.symbol_limit = count == MAX_SYMBOLS || c.job.frame_bytes >= MAX_SYMBOL_RESPONSE
     r.locations = count
     true
+}
+
+fn symbol_reply(c: *Client, reply: *json.Value) -> bool {
+    if reply == null { return false }
+    let workspace = c.next.action.kind == WORKSPACE_SYMBOLS
+    if json.field(reply, "error") != null {
+        discard_locations(c.next, if workspace { "Server could not list workspace symbols. Press Ctrl+T to retry." }
+            else { "Server could not list symbols. Press Ctrl+Shift+O to retry." })
+    } else if !symbols(c, json.field(reply, "result")) {
+        discard_locations(c.next, if workspace { "Invalid workspace symbols reply. Press Ctrl+T to retry." }
+            else { "Invalid symbols reply. Press Ctrl+Shift+O to retry." })
+    }
+    true
+}
+
+// Build folded keys on the worker. All declarations in one buffer share
+// its path, and the original spelling stays intact for display and jumps.
+struct SymbolKey { name: str, path: str }
+
+fn index_workspace(r: *Result, choices: []Choice) {
+    let keys = mem.alloc_slice(SymbolKey, r.storage, choices.len)
+    var id = 0
+    var filename: str = ""
+    for i, item in choices {
+        if item.target.buffer != id {
+            id = item.target.buffer
+            filename = casefold_nfc(r.storage, str(from_c(item.target.path)))
+        }
+        keys[i] = SymbolKey { name: casefold_nfc(r.storage, str(from_c(item.label))), path: filename }
+    }
+    r.symbol_keys = keys
+}
+
+fn add_term(words: *vec.Vec(str), term: str) {
+    for other in vec.view(words) { if term == other { return } }
+    vec.push(words, term)
+}
+
+fn filter_workspace(f: *Filter, choices: [var]Choice, keys: []SymbolKey, query: str) {
+    if choices.len != keys.len { return }
+    let a = mem.arena()
+    let words = vec.new(str, a)
+    for word in unicode_words(casefold_nfc(a, query)) { add_term(words, word) }
+    let missing = vec.new(str, a)
+    var id = 0
+    for i, key in keys {
+        let item = &choices[i]
+        // Each path can account for several query terms. Check it only
+        // once per file, even if it contains thousands of declarations.
+        if item.target.buffer != id {
+            id = item.target.buffer
+            vec.clear(missing)
+            for term in vec.view(words) {
+                if !contains(key.path, term) { vec.push(missing, term) }
+            }
+        }
+        var ok = true
+        for term in vec.view(missing) {
+            if !contains(key.name, term) && !contains(str(from_c(item.detail)), term) { ok = false; break }
+        }
+        if ok { vec.push(f.rows, item) }
+    }
+    mem.release(a)
 }

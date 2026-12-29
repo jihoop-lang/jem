@@ -282,6 +282,9 @@ fn selection_replies(e: *ed.Editor, root: *u8) -> i64 {
     ed.run(e, "rename-symbol")
     expect(settle(e) && e.prompt == 0 && e.language.last.ok && e.language.child.pid == pid)
     expect_equal(e.notice, "This server does not support checked renames")
+    ed.key(e, 't', ui.CTRL)
+    expect(settle(e) && e.prompt == 0 && e.language.last.ok && e.language.child.pid == pid)
+    expect_equal(e.notice, "This server does not support workspace symbols")
     expect(matches(d, source))
     0
 }

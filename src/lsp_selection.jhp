@@ -33,8 +33,10 @@ fn selection_position(c: *Client, b: *mem.Buffer) {
 }
 
 fn seek_selection(source: Snapshot, p: *SelectionPoint, target: *json.Value) -> bool {
-    let line = coordinate(target, "line")
-    let col = coordinate(target, "character")
+    seek_position(source, p, coordinate(target, "line"), coordinate(target, "character"))
+}
+
+fn seek_position(source: Snapshot, p: *SelectionPoint, line: i64, col: i64) -> bool {
     while p.line < line || (p.line == line && p.column < col) {
         if p.offset == source.size { return false }
         next_cluster(source, p)
