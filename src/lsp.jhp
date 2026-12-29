@@ -648,22 +648,12 @@ fn line_start(d: *doc.Doc, line: i64) -> i64 {
     start
 }
 
-// LSP negotiated UTF-8 byte columns. Jumps can snap to the previous
-// display cluster, but edits must land on both boundaries exactly.
-fn boundary(d: *doc.Doc, start: i64, target: i64) -> i64 {
-    var pos = start
-    while pos < target {
-        let next = doc.next(d, pos)
-        if next > target { break }
-        pos = next
-    }
-    pos
-}
-
+// LSP negotiated UTF-8 byte columns. A jump inside a glyph lands at its start.
 pub fn jump(d: *doc.Doc, line: i64, column: i64) -> bool {
+    if line < 0 || column < 0 { return false }
     let start = line_start(d, line)
     if start < 0 || column > doc.finish(d, start) - start { return false }
-    doc.move(d, boundary(d, start, start + column), false)
+    doc.move(d, doc.boundary_at_or_before(d, start + column), false)
     true
 }
 
@@ -713,7 +703,9 @@ pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
     }
     if fix.end > doc.finish(d, row) - row { return null }
     let pos = row + fix.start
-    if boundary(d, row, pos) != pos || boundary(d, pos, row + fix.end) != row + fix.end { return null }
+    // A fix must preserve both endpoints exactly.
+    if doc.boundary_at_or_before(d, pos) != pos ||
+       doc.boundary_at_or_before(d, row + fix.end) != row + fix.end { return null }
     let before = doc.at(d, pos)
     if !visible_replacement(before, size, fix.after, n) { return null }
     fix.before = mem.substring(r.storage, before, size)

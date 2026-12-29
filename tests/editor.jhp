@@ -101,6 +101,50 @@ pub fn test_unicode(ctx: *Context) {
     expect_equal(d.row, 1)
 }
 
+// One Hangul syllable may be several scalars. Preserve the original bytes across edits and search.
+pub fn test_jamo(ctx: *Context) {
+    let a = ctx.mem
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    let text = "A한B\r\n각C"
+    expect(doc.load(&d, text, length(text)))
+    expect_equal(doc.next(&d, 1), 10)
+    expect_equal(doc.previous(&d, 10), 1)
+    expect(!doc.find(&d, "ᅡ", 3, a))
+    expect(!doc.find_previous(&d, "가", 3, a))
+    expect_equal(doc.replace_all(&d, "ᆨ", 3, "n", 1, a), 0)
+    expect(doc.find(&d, "한", 9, a))
+    doc.erase(&d, true)
+    expect(same(&d, "AB\r\n각C") && d.gap == 4)
+    expect(doc.find(&d, "각", 6, a))
+    expect(d.mark == 4 && d.point == 10 && doc.column(&d) == 2)
+    doc.undo(&d)
+    expect(same(&d, text) && d.mark == 1 && d.point == 10)
+    expect(!doc.find(&d, "한", 3, a))
+}
+
+// Deleting a separator can join jamo. Search, undo and bookmark restoration agree on the result.
+pub fn test_joined_caret(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let text = "ᄒ ᅡᆫ\r\nA"
+    expect(doc.load(&d, text, length(text)))
+    doc.move(&d, 3, false)
+    var place = doc.bookmark(&d)
+    doc.erase(&d, false)
+    expect(same(&d, "한\r\nA") && d.point == 9)
+    doc.move(&d, 0, false)
+    expect(doc.restore(&d, &place) && d.point == 9)
+    doc.undo(&d)
+    expect(d.point == 3 && same(&d, text))
+    doc.redo(&d)
+    expect(d.point == 9)
+    expect(doc.replace_to(&d, 0, 9, "A한B", 11, 4))
+    expect_equal(d.point, 10)
+    expect(doc.replace_to(&d, 0, 11, "x\r\ny", 4, 2))
+    expect(d.point == 3 && d.row == 1)
+}
+
 // Keep a joined emoji with a medical symbol whole in search, Backspace and undo.
 pub fn test_joined(ctx: *Context) {
     let a = ctx.mem

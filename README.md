@@ -325,6 +325,11 @@ Search is case-sensitive and selects complete characters, including joined
 emoji. For example, searching for `👩` skips `👩‍⚕️`, and one **Backspace**
 deletes the entire `👩‍⚕️`. **Alt+X** lists `find`, `find-next` and `find-previous`.
 
+Hangul jamo that form a syllable move and delete together. For example,
+one **Backspace** removes `한` even though it uses three jamo. In `Aᆨ`, the
+stray final consonant deletes separately and leaves `A`. Jem preserves the
+original bytes, so searching for `한` skips the three-jamo spelling.
+
 To change one occurrence, press **Ctrl+H** (`replace`), type `red` and
 press **Enter**. Jem highlights the match, including one already selected.
 Use **F3** or **Shift+F3** to choose a different one. Type `green` in **With**

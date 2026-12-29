@@ -263,14 +263,7 @@ fn splice(d: *Doc, p: i64, removed: i64, data: *u8, n: i64) {
     let end = finish(d, d.gap)
     shift(d, next(d, end))
     // A paste or deletion may join previously separate clusters.
-    var dest = p + n
-    if crlf(d, dest - 1) { dest += 1 }
-    else if dest < d.size && *at(d, dest) >= 128 {
-        var i = start(d, dest)
-        while i < dest { i = next(d, i) }
-        dest = i
-    }
-    move(d, dest, false)
+    move(d, match_boundary(d, 0, p + n), false)
     d.version += 1
 }
 
@@ -314,8 +307,8 @@ pub fn replace_group(edits: []Edit, id: i64) -> bool {
     for i, edit in edits {
         let d = edit.target
         if d == null || !valid_edit(edit) || (edit.start == edit.end && edit.size == 0) { return false }
-        if match_boundary(d, start(d, edit.start), edit.start) != edit.start ||
-            match_boundary(d, start(d, edit.end), edit.end) != edit.end { return false }
+        if match_boundary(d, 0, edit.start) != edit.start ||
+            match_boundary(d, 0, edit.end) != edit.end { return false }
         for j in 0..i { if edits[j].target == edit.target { return false } }
     }
     let group = if edits.len > 1 { Group { id, count: edits.len } } else { zeroed(Group) }
@@ -349,8 +342,8 @@ fn record(edit: Edit, group: Group) {
     copy(d, p, end, d.log + offset)
     copy_bytes(d.log + (offset + c.removed), s, n)
     splice(d, p, c.removed, d.log + (offset + c.removed), n)
-    if point != p + n { move(d, match_boundary(d, start(d, point), point), false) }
-    if mark != point { d.mark = match_boundary(d, start(d, mark), mark) }
+    if point != p + n { move(d, match_boundary(d, 0, point), false) }
+    if mark != point { d.mark = match_boundary(d, 0, mark) }
     c.destination = d.point
     c.anchor = d.mark
     c.after = d.version
@@ -448,7 +441,7 @@ pub fn restore(d: *Doc, place: *Bookmark) -> bool {
     }
     // Edits can join two clusters or form a CRLF. Never restore a stale
     // selection across changed text.
-    move(d, match_boundary(d, start(d, pos), pos), false)
+    move(d, match_boundary(d, 0, pos), false)
     true
 }
 
@@ -480,16 +473,26 @@ pub fn pattern(data: *u8, n: i64, a: *mem.Arena) -> Pattern {
     Pattern { text: needle, prefix }
 }
 
-// ASCII starts its own cluster except for the LF in a CRLF. Jump directly
-// to such offsets instead of decoding whole lines between sparse matches.
-fn match_boundary(d: *Doc, p: i64, target: i64) -> i64 {
-    if p >= target { return p }
-    if target == d.size { return target }
-    let ch = *at(d, target)
-    if ch < 128 && (ch != '\n' || !crlf(d, target - 1)) { return target }
-    var i = p
-    while i < target { i = next(d, i) }
-    i
+// The gap never splits a line. Let tui inspect a contiguous slice on
+// one side, starting no earlier than the previous known boundary.
+// Only the editor treats a CRLF pair as one cursor step.
+fn boundary(d: *Doc, from: i64, target: i64, after: bool) -> i64 {
+    if from >= target { return from }
+    if target >= d.size { return d.size }
+    if crlf(d, target - 1) { return if after { target + 1 } else { target - 1 } }
+    let start = if target >= d.gap && from < d.gap { d.gap } else { from }
+    let end = if target < d.gap { d.gap } else { d.size }
+    let data = at(d, start)
+    if after { start + tui.boundary_at_or_after(data, end - start, target - start) }
+    else { start + tui.boundary_at_or_before(data, end - start, target - start) }
+}
+
+pub fn boundary_at_or_before(d: *Doc, target: i64) -> i64 {
+    boundary(d, 0, target, false)
+}
+
+fn match_boundary(d: *Doc, from: i64, target: i64) -> i64 {
+    boundary(d, from, target, true)
 }
 
 // Return the first or last match starting in [from, until). Walk cluster

@@ -130,6 +130,16 @@ the match count, type the replacement in **All with** and press **Enter**.
 **Ctrl+Z** undoes the whole batch. Save separately with **Ctrl+S**.
 Search is case-sensitive and skips partial characters such as `👩` in `👩‍⚕️`.
 
+Try pasting `Aᆨ 한` into a scratch buffer. Press **Backspace** to remove
+the three jamo that form the last syllable. Remove the space and press
+**Backspace** again. The stray final consonant disappears and `A` stays.
+**Ctrl+Z** restores the exact bytes of each edit. Search distinguishes
+the three jamo in `한` from the single precomposed character `한`.
+
+When a language server location falls inside a displayed character,
+Jem jumps to its start. Quick fixes require both ends of the proposed
+change to land on character boundaries.
+
 Select several lines through their last line break. **Ctrl+D** duplicates
 the block without an extra blank line, and **Ctrl+Shift+C** comments only
 the selected lines. **Alt+X** → `sort-lines` sorts their contents while
