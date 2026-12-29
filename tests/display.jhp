@@ -6,12 +6,39 @@ import "../src/editor.jhp" as ed
 import "../src/view.jhp" { MATCH }
 import gui.design as design
 import std.arena as mem
+import std.build { mkdir }
 import std.string { append, view }
 import std.task { Context, getenv, unset_env, read, write }
 import std.testing { expect_equal, expect, fail }
 import std.time { millis, sleep_ms }
 import std.text { ends_with }
 import std.result { Ok, Err }
+
+// Show the active tab and unsaved marker in one window, even with duplicate file names.
+pub fn test_buffer_title(ctx: *Context) {
+    let d = desktop(ctx, 1100, 740)
+    mkdir(ctx, "nested")
+    write(ctx, "메모.txt", "first")
+    write(ctx, "nested/메모.txt", "second")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--buffer-title", "메모.txt", "nested/메모.txt"])
+    let w = way.window(d, "메모.txt — Jem", app)
+    way.key(w, "Ctrl+Tab")
+    expect_equal(way.window(d, "메모.txt<2> — Jem", app).id, w.id)
+    way.key(w, "x")
+    expect_equal(way.window(d, "* 메모.txt<2> — Jem", app).id, w.id)
+    way.key(w, "Ctrl+z")
+    expect_equal(way.window(d, "메모.txt<2> — Jem", app).id, w.id)
+    way.key(w, "Ctrl+y")
+    expect_equal(way.window(d, "* 메모.txt<2> — Jem", app).id, w.id)
+    way.key(w, "Ctrl+s")
+    expect_equal(way.window(d, "메모.txt<2> — Jem", app).id, w.id)
+    expect_equal(read(ctx, "nested/메모.txt"), "xsecond")
+    way.key(w, "Ctrl+w")
+    expect_equal(way.window(d, "메모.txt — Jem", app).id, w.id)
+    expect_equal(read(ctx, "메모.txt"), "first")
+    way.request_close(w)
+    finish(w)
+}
 
 // Compare the first row, excluding the title bar and cursor.
 fn row(d: *way.Display, path: str, code: str) -> str {

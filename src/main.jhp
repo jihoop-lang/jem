@@ -11,10 +11,11 @@ import std.arena as mem
 import std.bytes { equal }
 import std.env
 import std.io { put, println }
+import std.string { append, view as bytes }
 import libjihoop.linux *
 
 fn usage() -> *u8 {
-    "Usage: jem [--git] [--safe-mode] [--lsp] [--lsp-stream FILE|-] [--] [FILE ...]\n       jem --check-config FILE  (load trusted Jihoop configuration without a display)\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--lsp checks Jihoop. F12 definition   Ctrl+F12 type definition (if supported)\nAlt+Left back   Alt+Right forward through code locations\nShift+F12 find references   Ctrl+Shift+O go to symbol in file\nF1 hover   Ctrl+Space completion\nCtrl+Shift+Space show active parameter, repeat to cycle signatures\nCtrl+. quick-fix for the first .jhp error   Enter apply   Esc cancel\n--safe-mode disables extensions and the live language server. --lsp-stream reads framed JSON-RPC notifications.\n"
+    "Usage: jem [--buffer-title] [--git] [--safe-mode] [--lsp] [--lsp-stream FILE|-] [--] [FILE ...]\n       jem --check-config FILE  (load trusted Jihoop configuration without a display)\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--lsp checks Jihoop. F12 definition   Ctrl+F12 type definition (if supported)\nAlt+Left back   Alt+Right forward through code locations\nShift+F12 find references   Ctrl+Shift+O go to symbol in file\nF1 hover   Ctrl+Space completion\nCtrl+Shift+Space show active parameter, repeat to cycle signatures\nCtrl+. quick-fix for the first .jhp error   Enter apply   Esc cancel\n--buffer-title shows the active buffer name and unsaved changes in the window title.\n--safe-mode disables extensions and the live language server. --lsp-stream reads framed JSON-RPC notifications.\n"
 }
 
 fn error(s: *u8) -> i64 { put(2, "jem: "); put(2, s); put(2, "\n"); 1 }
@@ -67,7 +68,7 @@ fn check_config(a: *mem.Arena, entries: **u8, path: *u8) -> i64 {
     0
 }
 
-fn loop(e: *ed.Editor) -> i64 {
+fn loop(e: *ed.Editor, last_title: *mem.Buffer) -> i64 {
     var frame = 0
     var sample = 0
     var dismiss = 0
@@ -92,6 +93,14 @@ fn loop(e: *ed.Editor) -> i64 {
         }
         if ed.image_wait(e, now) == 0 || ed.picker_wait(e, now) == 0 { e.dirty = true }
         if e.dirty && now >= frame {
+            if last_title != null {
+                let text = ws.window_title(e.temp, e.buffers.active)
+                if text != str(bytes(last_title)) {
+                    if !ui.set_title(&e.window, text) { return error("Could not update the window title") }
+                    last_title.len = 0
+                    append(last_title, text)
+                }
+            }
             if !view.draw(e) { return error("Drawing failed") }
             frame = now + 12
             // A large image can take longer than one frame to draw.
@@ -119,7 +128,8 @@ fn loop(e: *ed.Editor) -> i64 {
     0
 }
 
-fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, input: *u8, git: bool) -> i64 {
+fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, input: *u8,
+        git: bool, buffer_title: bool) -> i64 {
     e.entries = entries
     if count == 0 { ed.visit(e, null); }
     var i = 0
@@ -134,7 +144,9 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
     }
     ed.select_buffer(e, e.buffers.items[0])
     let w = &e.window
-    if !ui.open(w, "Jem", 980, 660, entries) { return error("Could not open a Wayland window with Vulkan") }
+    if !ui.open_app(w, "io.github.jihoop-lang.jem", "Jem", 980, 660, entries) {
+        return error("Could not open a Wayland window with Vulkan")
+    }
     if !ui.minimum(w, 360, 180) || !ui.enable_keyboard(w) || !view.fonts(e, entries) {
         return error("Check fonts and libxkbcommon")
     }
@@ -158,7 +170,7 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
         e.watching = true
     }
     if git { ed.run(e, "workspace-git") }
-    loop(e)
+    loop(e, if buffer_title { mem.buffer(a) } else { null })
 }
 
 fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
@@ -170,6 +182,7 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     var input: *u8 = null
     var safe = false
     var git = false
+    var buffer_title = false
     var language = false
     var flags = true
     var i = 1
@@ -179,6 +192,7 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
         if flags && equal(arg, "--version") { println("jem 0.8.0"); return 0 }
         if flags && equal(arg, "--") { flags = false }
         else if flags && equal(arg, "--safe-mode") { safe = true }
+        else if flags && equal(arg, "--buffer-title") { buffer_title = true }
         else if flags && equal(arg, "--git") { git = true }
         else if flags && equal(arg, "--lsp") { language = true }
         else if flags && equal(arg, "--lsp-stream") && i + 1 < argc && input == null { i += 1; input = argv[i] }
@@ -190,7 +204,7 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     ed.init(e, a)
     e.safe = safe
     e.language.enabled = language && !safe
-    let rc = open(e, a, argv + argc + 1, paths, count, input, git)
+    let rc = open(e, a, argv + argc + 1, paths, count, input, git, buffer_title)
     board.close(&e.git)
     lsp.close(&e.language)
     if e.watching {

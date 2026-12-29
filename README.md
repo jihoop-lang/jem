@@ -67,11 +67,17 @@ enable system fonts through PangoCairo with `JIHOOP_GUI_SYSTEM_EMOJI=1`. Run
 
 ## Buffers
 
-`jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
+`jem [--buffer-title] [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
 `*scratch*`. Safe mode disables extensions and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
 position and undo/redo history. Reopening a path returns to that buffer.
+
+Jem uses the Wayland application ID `io.github.jihoop-lang.jem`. By default
+the window title stays `Jem`. Run `jem --buffer-title main.jhp` to show
+`main.jhp — Jem` in the window switcher. The title follows the active tab,
+including custom names and duplicate suffixes. Unsaved edits add a leading
+`* ` until you save or undo back to the saved version.
 
 Hover over a tab to see its path in the status line. The four controls at
 the right open a terminal, Git, the buffer list and the command list.

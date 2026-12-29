@@ -7,12 +7,12 @@ pub fn project() = Package {
 }
 
 pub fn dependencies() = [
-    git("canvas", "https://github.com/jihoop-lang/canvas.git", rev("2aeddbeee79c62e71a3ebf1e102bfc8d5fe56114")),
+    git("canvas", "https://github.com/jihoop-lang/canvas.git", rev("811efb0198ea5f9be8a21b56c575f3f9efe5037c")),
     git("compress", "https://github.com/jihoop-lang/compress.git", rev("22045f45788a2515fb0dab6fe121bb03583a0963")),
     git("image", "https://github.com/jihoop-lang/image.git", rev("2a30a1c688a20c7fbe40c885abd5734a2f03cba2")),
-    git("gui", "https://github.com/jihoop-lang/gui.git", rev("d76946c05e64c75a76c28292e62b1de372308c72")),
+    git("gui", "https://github.com/jihoop-lang/gui.git", rev("67673e9b0c6e02d034cb2acb6255dc4bd73a5b20")),
     git("tui", "https://github.com/jihoop-lang/tui.git", rev("20a31306c26d2175284b5b1edf0750dbb9e00dd4")),
-    git("jterm", "https://github.com/jihoop-lang/jterm.git", rev("a476e0dbd3c05584e5ef01859d12ef8a9f7d10b1")),
+    git("jterm", "https://github.com/jihoop-lang/jterm.git", rev("e8665d370c28cdff2bd007b609db231d9196a9df")),
 ]
 
 pub fn resources() = [

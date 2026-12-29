@@ -1,5 +1,6 @@
 import std.task { Context }
 import std.string { to_c }
+import std.text { ends_with, repeat }
 import gui as ui
 import gui.widgets as widgets
 import std.testing { expect, expect_equal }
@@ -478,6 +479,29 @@ pub fn test_viewport() {
     ed.key(e, '-', 0)
     expect(p.zoom != 0 && !p.paused && !ws.modified(b))
     finish(e)
+}
+
+// Use the active tab name without leaking controls or splitting a long joined emoji.
+pub fn test_window_title() {
+    let a = mem.arena()
+    let e = editor(a)
+    defer finish(e)
+    let w = &e.buffers
+    let b = w.active
+    expect_equal(ws.window_title(a, b), "*scratch* — Jem")
+    expect(ws.rename(w, "한글 노트") == null)
+    text(e, "글")
+    expect_equal(ws.window_title(a, b), "* 한글 노트 — Jem")
+    ed.run(e, "undo")
+    expect_equal(ws.window_title(a, b), "한글 노트 — Jem")
+    b.title.len = 0
+    mem.append_string(b.title, "a\nb\xffc")
+    expect_equal(ws.window_title(a, b), "a�b�c — Jem")
+    let names = repeat(a, "👩‍💻", 500)
+    expect(ws.rename(w, to_c(a, names)) == null)
+    let clipped = ws.window_title(a, b)
+    expect(clipped.len <= 4000 && clipped.len > 3980 && ends_with(clipped, "👩‍💻… — Jem"))
+    expect(equal(ws.name(b), to_c(a, names)))
 }
 
 // Keep cursor, selection, viewport and undo history on the right buffer.

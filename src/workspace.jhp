@@ -9,6 +9,7 @@ import tui
 import std.arena as mem
 import std.vec
 import std.bytes *
+import std.string { view }
 
 pub struct Buffer {
     storage: *mem.Arena, title: *mem.Buffer, custom: bool, visited: i64
@@ -26,6 +27,29 @@ pub fn modified(b: *Buffer) -> bool { b.d.state != b.d.saved }
 pub fn editable(b: *Buffer) -> bool { b.terminal == null && b.image == null }
 pub fn running(b: *Buffer) -> bool { b.terminal != null && !b.terminal.ended }
 pub fn name(b: *Buffer) -> *u8 { mem.as_c_string(b.title) }
+
+// Use the tab's display name, including a duplicate suffix or custom name.
+// A Linux file name can contain controls or invalid UTF-8. Keep these out
+// of the compositor and leave room for an ellipsis and " — Jem" in 4000 bytes.
+pub fn window_title(a: *mem.Arena, b: *Buffer) -> str {
+    let title = mem.buffer(a)
+    if modified(b) { mem.append_string(title, "* ") }
+    let label = b.title
+    var i = 0
+    while i < label.len {
+        let cluster = tui.glyph(label.data + i, label.len - i)
+        let n = if cluster.safe { cluster.bytes } else { 3 }
+        if title.len + n > 4000 - 3 - 8 {
+            mem.append_string(title, "…")
+            break
+        }
+        if cluster.safe { mem.append(title, label.data + i, cluster.bytes) }
+        else { mem.append_string(title, "�") }
+        i += cluster.bytes
+    }
+    mem.append_string(title, " — Jem")
+    str(view(title))
+}
 
 pub fn index(w: *Workspace, b: *Buffer) -> i64 {
     var i = 0
