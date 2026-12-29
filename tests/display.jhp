@@ -185,6 +185,36 @@ example("가방")
     finish(w)
 }
 
+// Backspace after a stray final jamo keeps the Latin letter. A composed run moves as one glyph.
+pub fn test_jamo(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    write(ctx, "jamo.txt", "Aᆨ 한\r\nᄀ각!")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "jamo.txt"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Right")
+    way.key(w, "Right")
+    way.key(w, "BackSpace")
+    way.key(w, "Ctrl+s")
+    wait_file("jamo.txt", "A 한\r\nᄀ각!")
+    way.key(w, "Ctrl+End")
+    way.key(w, "Left")
+    way.key(w, "Shift+Left")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "ᄀ각")
+    way.key(w, "BackSpace")
+    way.key(w, "Ctrl+s")
+    wait_file("jamo.txt", "A 한\r\n!")
+    way.key(w, "Ctrl+z")
+    way.key(w, "Alt+f")
+    way.key(w, "Return")
+    way.text(w, "각", "", -1, -1)
+    way.key(w, "Ctrl+s")
+    wait_file("jamo.txt", "A 한\r\n각!")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
 // Submit a pasted Hangul query and replace the match in the document.
 pub fn test_paste_find(ctx: *Context) {
     let d = desktop(ctx, 980, 660)

@@ -339,6 +339,22 @@ fn generic_signatures(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+// Round a UTF-8 byte column back to the start of a displayed glyph on either side of the gap.
+pub fn test_glyph_columns(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let code = "A한B\r\nC👩‍⚕️D\r\n"
+    expect(doc.load(&d, code, length(code)))
+    expect(doc.replace(&d, 0, 1, "a", 1))
+    expect_equal(d.gap, 13)
+    for i in 1..10 { expect(lsp.jump(&d, 0, i) && d.point == 1 && d.mark == 1) }
+    expect(lsp.jump(&d, 0, 10) && d.point == 10)
+    for i in 1..14 { expect(lsp.jump(&d, 1, i) && d.point == 14 && d.row == 1) }
+    expect(lsp.jump(&d, 1, 14) && d.point == 27)
+    expect(!lsp.jump(&d, -1, 0) && !lsp.jump(&d, 0, -1) && !lsp.jump(&d, 0, 12))
+    expect_equal(d.point, 27)
+}
+
 fn crlf(e: *ed.Editor, root: *u8) -> i64 {
     let d = &e.buffers.active.d
     let code = "let 색 = 42\r\n\r\nprintln(색)\r\n"
