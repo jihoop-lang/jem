@@ -12,5 +12,7 @@ pub import "syntax.jhp" as syntax
 pub import "workers.jhp" as workers
 // Text, image buffers and document lifetime.
 pub import "buffers.jhp" as buffers
+// Exact text in unsaved and open text buffers.
+pub import "open_search.jhp" as open_search
 // Git state and operations across independent worktrees.
 pub import "git.jhp" as git

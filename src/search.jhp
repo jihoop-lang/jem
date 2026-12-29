@@ -107,8 +107,6 @@ fn apply_replacement(e: *Editor) {
 }
 
 fn search_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
-    if code == 8 && e.input.len >= 2 && e.input.data[e.input.len - 2] == '\r' &&
-        e.input.data[e.input.len - 1] == '\n' { e.input.len -= 2; return true }
     if c == 'h' && e.prompt != WITH && (mods == ui.CTRL || mods == (ui.CTRL | ui.SHIFT)) {
         e.prompt = if mods == ui.CTRL { REPLACE } else { REPLACE_ALL }
         return true

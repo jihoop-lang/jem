@@ -1,6 +1,6 @@
 import "../../jway/automation.jhp" as way
 import "../../jterm/testing/terminal.jhp" { wait_file }
-import "../testing/window.jhp" { desktop, finish, ready, screenshot }
+import "../testing/window.jhp" { desktop, finish, ready, screenshot, compose_hangul }
 import "../testing/pixels.jhp" as px
 import "../src/editor.jhp" as ed
 import "../src/view.jhp" { MATCH }
@@ -191,6 +191,51 @@ pub fn test_paste_path(ctx: *Context) {
     way.key(w, "Ctrl+q")
     finish(w)
     expect_equal(read(ctx, "note.txt"), "original")
+}
+
+// Search unsaved text with a Korean IME, click its row and navigate back to the first tab.
+pub fn test_open_search(ctx: *Context) {
+    let d = desktop(ctx, 900, 480)
+    let source = `fn heading(topic) = println(f"오늘의 주제는 {topic}입니다.")
+fn example(text) = println(f"  • {text}")
+
+heading("한글 배우기")
+example("ㄱ + ㅏ = 가")
+example("ㄴ + ㅏ = 나")
+
+heading("한글 연습")
+example("가나다")
+example("가방")
+`
+    write(ctx, "lesson.jhp", source)
+    write(ctx, "준비물.md", "# 준비물\n\n- 한글 자모 카드\n")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "lesson.jhp", "준비물.md"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 900, 480)
+    way.key(w, "Ctrl+Tab")
+    way.key(w, "Ctrl+End")
+    way.text(w, "- 한글 사전", "", -1, -1)
+    way.key(w, "Ctrl+Tab")
+    way.key(w, "Alt+f")
+    compose_hangul(w)
+    way.wait_pixels(w, fn img => px.at(img, 900, 15, 436) == design.SELECTION &&
+        px.at(img, 900, 15, 352) == design.PANEL &&
+        px.has(img, 900, 360, 338, 890, 365, design.YELLOW) &&
+        px.at(img, 900, ed.LEFT + 9 * ed.CW, ed.TOP + 3 * ed.CH) == MATCH)
+    screenshot(d, "open-search")
+    way.motion(w, 180, 352)
+    way.click(w)
+    way.wait_pixels(w, fn img => px.at(img, 900, ed.LEFT + 2 * ed.CW, ed.TOP + 3 * ed.CH) == design.SELECTION)
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => px.caret(img, 900, 0, 0))
+    way.key(w, "Alt+Right")
+    way.wait_pixels(w, fn img => px.at(img, 900, ed.LEFT + 2 * ed.CW, ed.TOP + 3 * ed.CH) == design.SELECTION)
+    way.text(w, "국어", "", -1, -1)
+    way.key(w, "Ctrl+s")
+    wait_file("준비물.md", "# 준비물\n\n- 한글 자모 카드\n- 국어 사전")
+    expect_equal(read(ctx, "lesson.jhp"), source)
+    way.key(w, "Ctrl+q")
+    finish(w)
 }
 
 // Submit a pasted Hangul query and replace the match in the document.

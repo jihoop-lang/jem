@@ -30,6 +30,7 @@ pub fn test_usage(ctx: *Context) {
     expect_equal(help.code, 0)
     expect(contains(help.stdout, "Usage: jem"))
     expect(contains(help.stdout, "--buffer-title"))
+    expect(contains(help.stdout, "Alt+F find in open text buffers"))
     expect_equal(help.stderr, "")
     for option in ["--unknown", "--lsp-stream", "--check-config"] {
         let bad = output(ctx, [binary, option])

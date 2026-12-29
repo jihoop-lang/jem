@@ -1,7 +1,8 @@
 // Prompts occupy the status line. Lists grow up from it, with the row
 // Enter would choose nearest the input. Clicks use the same menu_top.
 fn prompt_value(e: *Editor) -> *u8 {
-    if search_prompt(e.prompt) || e.prompt == LOCATIONS || e.prompt == SEARCH_SYMBOLS || e.prompt == NEW_NAME {
+    if search_prompt(e.prompt) || e.prompt == LOCATIONS || e.prompt == SEARCH_SYMBOLS ||
+       e.prompt == OPEN_SEARCH || e.prompt == NEW_NAME {
         for i in 0..e.input.len {
             if e.input.data[i] < 32 {
                 let quoted = mem.buffer(e.temp)
@@ -18,6 +19,7 @@ fn prompt_title(e: *Editor) -> *u8 {
     else if workspace_picker(e) { "Workspace" }
     else if call_picker(e) { if e.call_kind == lsp.CALLERS { "Callers" } else { "Callees" } }
     else if e.prompt == NEW_NAME { "New name" }
+    else if e.prompt == OPEN_SEARCH { "In buffers" }
     else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
     else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
     else if e.prompt == LOCATIONS { if symbol_picker(e) { "Symbols" } else { "References" } }
@@ -61,6 +63,7 @@ fn prompt_hint(e: *Editor, room: i64) -> *u8 {
             else if call_picker(e) { "Checking direct calls..." } else { "Searching open files..." }
     }
     if e.prompt == NEW_NAME { return if room >= 34 { "Ctrl+U  Clear    Enter  Preview" } else { "Enter  Preview" } }
+    if e.prompt == OPEN_SEARCH { return open_hint(e, room) }
     if e.prompt == LOCATIONS { return location_hint(e, room) }
     if e.prompt == COMMAND { return if suggestion(e, e.menu) == null { "No matches" } else { "Tab  Complete    Enter  Run" } }
     if e.prompt == FIND { return if room >= 49 { "Enter  Next    Shift+Enter  Previous    F3  Repeat" } else { "Enter  Next" } }
@@ -103,6 +106,7 @@ fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
     let index = e.menu + row
     let number = mem.int_string(e.temp, index + 1)
     if !label(e, 54 - length(number) * CELL, y, number, if active { TEXT } else { QUIET }) { return false }
+    if e.prompt == OPEN_SEARCH { return open_row(e, index, y, name, color) }
     let path = e.prompt == LOCATIONS && !symbol_picker(e) && !call_picker(e)
     let detail = if e.prompt == COMMAND { binding(e, name) } else if path { "" }
         else { choice_hint(e, lsp.choice(&e.language, mem.as_c_string(e.input), index)) }
@@ -129,7 +133,8 @@ fn menu(e: *Editor, y: i64) -> bool {
     let title = prompt_title(e)
     let text = prompt_value(e)
     let cols = tui.width(text, length(text))
-    let left = if e.prompt == REPLACE_ALL || e.prompt == LOCATIONS || e.prompt == SEARCH_SYMBOLS { 120 } else { 96 }
+    let left = if e.prompt == REPLACE_ALL || e.prompt == LOCATIONS ||
+        e.prompt == SEARCH_SYMBOLS || e.prompt == OPEN_SEARCH { 120 } else { 96 }
     let full = (cols + tui.width(e.pending.data, e.pending.len)) * CELL
     let offset = if left + 18 + full > w.width { w.width - 18 - full } else { left }
     if !cells(e, 14, y, title, TEXT, e.strong) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||

@@ -452,7 +452,7 @@ pub fn restore(d: *Doc, place: *Bookmark) -> bool {
     true
 }
 
-struct Pattern { text: []u8, prefix: []i64 }
+pub struct Pattern { private text: []u8, private prefix: []i64 }
 
 // A mismatch falls back to the longest proper prefix of the matched bytes.
 fn advance(needle: []u8, prefix: []i64, matched: i64, c: u8) -> i64 {
@@ -466,7 +466,7 @@ fn advance(needle: []u8, prefix: []i64, matched: i64, c: u8) -> i64 {
 }
 
 // Build one prefix table per search, including its wrapped portion.
-fn pattern(data: *u8, n: i64, a: *mem.Arena) -> Pattern {
+pub fn pattern(data: *u8, n: i64, a: *mem.Arena) -> Pattern {
     if data == null || n <= 0 { return zeroed(Pattern) }
     let needle = slice_from(data, n)
     let prefix = mem.alloc_slice(i64, a, n)
@@ -519,6 +519,35 @@ fn search(d: *Doc, q: *Pattern, from: i64, until: i64, backward: bool) -> i64 {
         }
     }
     found
+}
+
+// Continue an exact search in small steps. The offsets belong to this
+// version of the text. A hit may span the step boundary or the gap.
+pub struct SearchPosition { offset: i64, row: i64, line: i64 }
+
+fn advance_position(d: *Doc, p: *SearchPosition, end: i64) {
+    while p.offset < end {
+        let c = *at(d, p.offset)
+        p.offset += 1
+        if c == '\n' { p.row += 1; p.line = p.offset }
+    }
+}
+
+pub fn next_match(d: *Doc, q: *Pattern, p: *SearchPosition, stop: i64) -> SearchPosition {
+    let limit = if stop < d.size { stop } else { d.size }
+    var hit = zeroed(SearchPosition)
+    hit.offset = -1
+    if p.offset < 0 || p.offset >= limit { return hit }
+    let pos = search(d, q, p.offset, limit, false)
+    if pos < 0 {
+        // Resume only at a complete cluster, including CRLF.
+        advance_position(d, p, match_boundary(d, p.offset, limit))
+    } else {
+        advance_position(d, p, pos)
+        hit = *p
+        advance_position(d, p, pos + q.text.len)
+    }
+    hit
 }
 
 // Search in paint order without changing the cursor, undo history or

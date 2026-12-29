@@ -163,7 +163,13 @@ fn location_key(e: *Editor, code: i64, mods: i64) -> bool {
         return true
     }
     if code != ui.HOME && code != ui.END && code != ui.PAGE_UP && code != ui.PAGE_DOWN { return false }
-    let count = lsp.location_count(&e.language, mem.as_c_string(e.input))
+    if e.prompt == OPEN_SEARCH {
+        e.matches.enter = false
+        e.matches.follow_end = code == ui.END
+        scan_open_buffers(e);
+    }
+    let count = if e.prompt == OPEN_SEARCH { e.matches.count }
+        else { lsp.location_count(&e.language, mem.as_c_string(e.input)) }
     if count == 0 { return true }
     if code == ui.HOME { e.menu = 0 }
     else if code == ui.END { e.menu = count - 1 }

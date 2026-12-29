@@ -1,0 +1,250 @@
+import gui as ui
+import "../src/buffer.jhp" as doc
+import "../src/editor.jhp" as ed
+import "../src/workspace.jhp" as ws
+import "../src/commands.jhp" as commands
+import "../testing/editing.jhp" { editor, finish, text, contents, pending_paste }
+import std.arena as mem
+import std.bytes { length }
+import std.string { to_c }
+import std.text { repeat }
+import std.task { Context }
+import std.testing { expect, expect_equal }
+
+// Jump to an unsaved match, keep F3 local and restore both selections with Alt+Left and Alt+Right.
+pub fn test_jump() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let w = &e.buffers
+    let draft = w.active
+    text(e, "first\r\n한글 match\r\n한글 two")
+    let version = draft.d.version
+    expect(ed.visit(e, "tests/data/rgba.png"))
+    expect(ed.visit(e, null))
+    let home = w.active
+    text(e, "home")
+    doc.move(&home.d, 1, false)
+    ed.key(e, 'f', ui.ALT)
+    expect(e.prompt != 0)
+    text(e, "한글")
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && w.active == draft)
+    expect(draft.d.row == 1 && draft.d.mark == 7 && draft.d.point == 13)
+    expect(draft.d.version == version && draft.d.index == 1 && ws.modified(draft))
+    ed.key(e, ui.F1 + 2, 0)
+    expect(draft.d.row == 2 && draft.d.mark == length("first\r\n한글 match\r\n"))
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect(w.active == home && home.d.point == 1 && home.d.mark == 1 && home.query.len == 0)
+    ed.key(e, ui.RIGHT, ui.ALT)
+    expect(w.active == draft && draft.d.mark == 7 && draft.d.point == 13)
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(&draft.d, ""))
+}
+
+// Seed the query from a reversed selection and cancel without disturbing either buffer.
+pub fn test_cancel() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    text(e, "other")
+    let b = e.buffers.active
+    expect(ed.visit(e, null))
+    let d = &e.buffers.active.d
+    text(e, "pick other")
+    doc.move(d, 5, true)
+    expect_equal(commands.binding(e.temp, &e.host.active, false, "find-in-buffers"), "Alt+F")
+    expect_equal(commands.suggestion(&e.host.active, false, "find-in", 0), "find-in-buffers")
+    ed.run(e, "find-in-buffers")
+    expect(e.prompt != 0 && e.input.len == 5)
+    ed.key(e, ui.UP, 0)
+    expect_equal(e.menu, 1)
+    ed.key(e, 27, 0)
+    expect(d.point == 5 && d.mark == 10 && b.d.point == 5 && b.d.mark == 5)
+    expect(e.prompt == 0 && e.buffers.active != b && b.query.len == 0)
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect_equal(e.notice, "No earlier location")
+}
+
+// Wait for pasted Hangul before submitting. Exclude combining sequences and CRLF fragments.
+pub fn test_paste() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let b = e.buffers.active
+    text(e, "한글\r\n👩‍⚕️é")
+    expect(ed.visit(e, null))
+    let d = &e.buffers.active.d
+    text(e, "한́ 글")
+    ed.key(e, 'f', ui.ALT)
+    expect(e.prompt != 0)
+    let partial: [4]*u8 = ["👩", "e", "\n", "한́ 글\n"]
+    for query in partial {
+        text(e, query)
+        ed.key(e, 13, 0)
+        expect(e.prompt != 0 && e.buffers.active != b)
+        ed.key(e, 'u', ui.CTRL)
+    }
+    pending_paste(e)
+    ed.event(e, ui.Stroke(13, 0))
+    expect(e.buffers.active != b)
+    ed.event(e, ui.Clipboard("한글\r\n", 8))
+    expect(e.buffers.active == b && b.d.mark == 0 && b.d.point == 8)
+    expect(contents(d, "한́ 글"))
+}
+
+// A match may begin before the scan boundary, cross the gap and span a CRLF.
+pub fn test_steps(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let d = &e.buffers.active.d
+    let left = repeat(ctx.mem, "x", ed.SEARCH_STEP - 5)
+    let code = to_c(ctx.mem, format(ctx.mem, f"{left}한글\r\n둘 한글\r\n둘"))
+    expect(doc.load(d, code, length(code)))
+    expect(doc.replace(d, 0, 1, "X", 1))
+    expect(d.gap == ed.SEARCH_STEP + 3)
+    ed.run(e, "find-in-buffers")
+    text(e, "한글\r\n둘")
+    expect(ed.scan_open_buffers(e))
+    expect(e.matches.count == 1 && ed.open_hit(e, 0).pos.offset == ed.SEARCH_STEP - 5)
+    expect(!ed.scan_open_buffers(e))
+    expect(e.matches.count == 2)
+    let pos = ed.open_hit(e, 1).pos
+    expect(pos.row == 1 && pos.line == ed.SEARCH_STEP + 3 && pos.offset - pos.line == 4)
+    ed.key(e, ui.UP, 0)
+    ed.key(e, 13, 0)
+    expect(d.mark == pos.offset && d.point == d.size && d.row == 2)
+}
+
+// Do not split a joined emoji while yielding. Enter can wait for the first later hit.
+pub fn test_resume(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let d = &e.buffers.active.d
+    let left = repeat(ctx.mem, "x", ed.SEARCH_STEP - 1)
+    let code = to_c(ctx.mem, format(ctx.mem, f"{left}👩‍⚕️\r\nresume"))
+    expect(doc.load(d, code, length(code)))
+    ed.run(e, "find-in-buffers")
+    text(e, "⚕️")
+    expect(ed.scan_open_buffers(e))
+    expect(e.matches.cursor.offset == ed.SEARCH_STEP - 1 + length("👩‍⚕️"))
+    expect(!ed.scan_open_buffers(e) && e.matches.count == 0)
+    ed.key(e, 'u', ui.CTRL)
+    text(e, "resume")
+    ed.key(e, 13, 0)
+    expect(e.prompt == ed.OPEN_SEARCH && d.point == 0)
+    ed.key(e, 27, 0)
+    expect(!ed.scan_open_buffers(e) && e.prompt == 0 && d.point == 0)
+    ed.run(e, "find-in-buffers")
+    text(e, "resume")
+    ed.key(e, 13, 0)
+    text(e, "x")
+    expect(ed.scan_open_buffers(e))
+    expect(!ed.scan_open_buffers(e) && e.prompt == ed.OPEN_SEARCH && d.point == 0)
+    ed.key(e, 8, 0)
+    ed.key(e, 13, 0)
+    expect(e.prompt == ed.OPEN_SEARCH && e.matches.enter)
+    expect(!ed.scan_open_buffers(e) && e.prompt == 0 && d.row == 1)
+    expect(d.point == d.size && d.mark == d.size - 6)
+}
+
+// A changed document or an unfinished IME sequence cannot submit an earlier result.
+pub fn test_stale() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let target = e.buffers.active
+    text(e, "old\r\nnew")
+    expect(ed.visit(e, null))
+    let home = e.buffers.active
+    ed.run(e, "find-in-buffers")
+    text(e, "old\r\n")
+    ed.key(e, 8, 0)
+    expect(e.input.len == 3)
+    expect(!ed.scan_open_buffers(e) && e.matches.count == 1)
+    ed.event(e, ui.Preedit("하", 3, 3, 3))
+    ed.key(e, 13, 0)
+    expect(e.buffers.active == home && e.prompt == ed.OPEN_SEARCH)
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    expect(doc.replace(&target.d, 0, 3, "changed", 7))
+    ed.key(e, 13, 0)
+    expect(e.buffers.active == home && e.prompt_error != null)
+    ed.key(e, 'u', ui.CTRL)
+    text(e, "new")
+    expect(doc.insert(&home.d, "changed", 7))
+    expect(!ed.scan_open_buffers(e) && e.prompt_error != null)
+    ed.key(e, 'u', ui.CTRL)
+    text(e, "new")
+    ed.key(e, 13, 0)
+    expect(e.buffers.active == target && target.d.mark == 9 && target.d.point == 12)
+}
+
+// Limit non-overlapping results and distinguish a full page from a truncated list.
+pub fn test_pages(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let d = &e.buffers.active.d
+    text(e, to_c(ctx.mem, repeat(ctx.mem, "a", 2050)))
+    ed.key(e, 'f', ui.ALT)
+    text(e, "aa")
+    expect(!ed.scan_open_buffers(e) && e.matches.truncated && e.matches.count == 1024)
+    ed.key(e, ui.PAGE_UP, 0)
+    expect_equal(e.menu, ed.menu_rows(e))
+    ed.key(e, ui.PAGE_DOWN, 0)
+    expect_equal(e.menu, 0)
+    ed.key(e, ui.END, 0)
+    expect_equal(e.menu, 1023)
+    ed.key(e, ui.HOME, 0)
+    expect_equal(e.menu, 0)
+    ed.key(e, ui.END, 0)
+    ed.key(e, 13, 0)
+    expect(d.mark == 2046 && d.point == 2048)
+    doc.move(d, 2048, false)
+    expect(doc.replace(d, 2048, 2050, "", 0))
+    ed.key(e, 'f', ui.ALT)
+    text(e, "aa")
+    expect(!ed.scan_open_buffers(e) && !e.matches.truncated && e.matches.count == 1024)
+}
+
+// End follows results discovered in later steps. A following Enter takes the final row.
+pub fn test_last(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let d = &e.buffers.active.d
+    let middle = repeat(ctx.mem, "x", 2 * ed.SEARCH_STEP + 100)
+    let code = to_c(ctx.mem, format(ctx.mem, f"pick\r\n{middle}\r\nlast pick"))
+    expect(doc.load(d, code, length(code)))
+    ed.key(e, 'f', ui.ALT)
+    text(e, "pick")
+    ed.key(e, ui.END, 0)
+    expect(e.matches.count == 1 && e.matches.scanning)
+    ed.key(e, 13, 0)
+    expect(e.prompt == ed.OPEN_SEARCH && d.point == 0)
+    expect(!ed.scan_open_buffers(e))
+    expect(e.prompt == 0 && d.row == 2 && d.mark == d.size - 4 && d.point == d.size)
+}
+
+// Shifting the search step across every part of a cluster keeps exactly the same hits.
+pub fn test_boundaries(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let d = &e.buffers.active.d
+    let prefix = "aa\r\n👩‍⚕️👩\r\n"
+    let code = "aa\r\n👩‍⚕️👩\r\n한글\r\n👩‍⚕️👩\r\n둘"
+    expect(doc.load(d, code, length(code)))
+    expect(doc.replace(d, 0, 1, "a", 1))
+    let word = "👩\r\n"
+    let n = length(word)
+    var q = doc.pattern(word, n, ctx.mem)
+    for step in 1..d.size + 1 {
+        var p = zeroed(doc.SearchPosition)
+        var count = 0
+        while p.offset < d.size {
+            let before = p.offset
+            let pos = doc.next_match(d, &q, &p, before + step)
+            expect(p.offset > before && p.offset <= d.size)
+            if pos.offset < 0 { continue }
+            let end = if count == 0 { length(prefix) } else { d.size - 3 }
+            expect(p.offset == end && pos.offset == end - n)
+            expect(pos.row == 1 + 2 * count && pos.offset - pos.line == length("👩‍⚕️"))
+            count += 1
+        }
+        expect_equal(count, 2)
+    }
+}

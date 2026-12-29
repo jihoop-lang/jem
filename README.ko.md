@@ -121,6 +121,20 @@ Jem의 Wayland 앱 ID는 `io.github.jihoop-lang.jem`이며 기본 창 제목은
 반복하세요. 편집기를 종료할 때는 숨겨진 버퍼도 확인합니다. Escape로 경고를
 취소합니다. 마지막 버퍼를 닫으면 새 메모용 버퍼가 남습니다.
 
+### 열린 버퍼에서 본문 찾기
+
+한 창에서 `examples/square.jhp`와 `examples/math.jhp`를 여세요.
+`square.jhp`에서 **Alt+F**(`find-in-buffers`)를 누르고 `square`를 입력하면
+처음 두 곳은 가져오기 구문과 호출문입니다. **End**를 누르고 **Enter**를
+누르면 `math.jhp`의 함수 이름이 선택됩니다. **Alt+Left**로 원래 커서나
+선택 영역으로 돌아가고, **Alt+Right**로 검색 결과를 다시 볼 수 있습니다.
+
+![두 탭에서 한글을 검색한 모습. 준비물.md의 아직 저장하지 않은 줄도 표시됩니다.](examples/open-search.png)
+
+현재 탭부터 검색하며 저장하지 않은 메모도 포함합니다. 선택한 텍스트로 시작하거나
+**Ctrl+U**로 지운 뒤 다시 입력하세요. **Escape**로 취소할 수 있습니다.
+`1024+`가 보이면 검색어를 더 입력해 결과를 좁히세요.
+
 ## 이미지
 
 **Ctrl+O**로 그림을 열거나 실행할 때 텍스트 파일과 함께 지정하세요.
@@ -268,6 +282,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+S, Ctrl+Shift+S | 현재 파일 저장, 새 경로에 저장 |
 | Alt+X, Ctrl+P 또는 Commands 클릭 | 이름 앞부분으로 명령 찾기. 방향키, Tab, Enter 사용 |
 | Ctrl+F | 입력한 문자열 찾기. Enter로 다음 항목, Shift+Enter로 이전 항목 찾기 |
+| Alt+F | 열린 텍스트 버퍼와 저장하지 않은 메모에서 본문 찾기 |
 | F3, Shift+F3 | 현재 버퍼의 마지막 검색어로 다음 또는 이전 항목 찾기 |
 | Ctrl+H, Ctrl+Shift+H | 현재 텍스트 버퍼에서 한 곳만 바꾸거나 모두 바꾸기 |
 | 방향키, Home, End, Page Up/Down | 이동. Shift로 선택. Ctrl+Home/End는 문서 처음과 끝으로 이동 |
@@ -748,6 +763,10 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 `jihoop test buffers/find buffers/replace buffers/replace_batch buffers/replace_cancel`은
 입력창과 취소 동작을 검사합니다. `jihoop test display/replace`는 비공개 화면에서
 한글 입력과 CRLF 유지, 실행 취소 후 저장까지 검사합니다.
+
+`jihoop test open_search`로 탭 간 검색과 긴 줄의 경계, 검색 취소를 확인합니다.
+`jihoop test display/open_search`는 한글을 조합해 저장하지 않은 줄을 찾고
+마우스로 선택한 뒤 편집·저장하고 파일 내용을 대조합니다.
 
 `jihoop test buffers/images buffers/viewport`로 읽기 전용 이미지 탭과 배율을
 검사합니다. `jihoop test workspace/images workspace/inline`으로 전용 화면에서

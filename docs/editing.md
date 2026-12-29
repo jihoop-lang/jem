@@ -55,6 +55,31 @@ Closing a modified buffer or a live session requires a second close.
 Quitting checks all buffers, including hidden ones. Escape cancels a warning.
 Closing the final buffer leaves a fresh scratch buffer.
 
+### Find text in open buffers
+
+Open `examples/square.jhp` and `examples/math.jhp` in the same Jem window.
+In `square.jhp`, press **Alt+F** (`find-in-buffers`) and type `square`.
+The first two matches are the import and the call. Press **End**, then
+**Enter** to select the definition in `math.jhp`. **Alt+Left** returns
+to the original cursor or selection. **Alt+Right** revisits the match.
+
+![Searching two tabs for 한글, including a line still unsaved in 준비물.md](@/open-search.png)
+
+Jem searches the active text first, then other text tabs in order. This
+includes scratch buffers and unsaved edits, even in safe mode. It skips
+images and terminals and leaves closed files alone. Searches are exact,
+case-sensitive and match whole display characters.
+
+- Select text before **Alt+F** to start with that query, up to 4,095 UTF-8
+  bytes. **Ctrl+U** clears it. **Ctrl+V** can paste several lines.
+- Each row shows the buffer name, line and UTF-8 byte column, starting at
+  1. Use ↑/↓, Page Up/Down, Home or End. Click a row or press **Enter**.
+  **Escape** cancels without moving. **F3** repeats the search in the
+  chosen buffer.
+- `...` after the count means Jem is still searching. `1024+` means the
+  list holds the first 1,024 non-overlapping results. Type more to narrow
+  the search across all open text.
+
 ## Editing shortcuts and safe saves
 
 Use **Alt+X** to look up a command and its current shortcut.
@@ -72,6 +97,7 @@ paste and the edits queued behind it. The wait ends after five seconds.
 | Ctrl+S, Ctrl+Shift+S | Save the current file, save to a new path |
 | Alt+X, Ctrl+P or click Commands | Find a command by prefix. Use arrows, Tab and Enter |
 | Ctrl+F | Find exact text. Enter searches forward and Shift+Enter searches backward |
+| Alt+F | Find text across open files and unsaved notes |
 | F3, Shift+F3 | Repeat the last search in this buffer, forward or backward |
 | Ctrl+H, Ctrl+Shift+H | Replace one match or preview and replace all matches |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |

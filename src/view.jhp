@@ -32,6 +32,7 @@ pub const MATCH = 0x40351e
 
 include "chrome.jhp"
 include "prompt_view.jhp"
+include "open_search_view.jhp"
 include "git_view.jhp"
 
 pub fn fonts(e: *Editor, entries: **u8) -> bool {
@@ -212,7 +213,7 @@ fn document(e: *Editor, b: *ws.Buffer) -> bool {
     }
     reveal(e, b)
     let result = if b == e.buffers.active { lsp.report(&e.language, &e.buffers) } else { null }
-    let query = if !search_prompt(e.prompt) || e.prompt_error != null { null }
+    let query = if (!search_prompt(e.prompt) && e.prompt != OPEN_SEARCH) || e.prompt_error != null { null }
         else if e.prompt == WITH { e.replacement.query } else { e.input }
     var matches = doc.highlights(e.temp, &b.d, query, b.top)
     var pos = doc.Line { offset: b.top, row: b.line }

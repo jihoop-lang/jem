@@ -118,6 +118,20 @@ Closing a modified buffer or a live session requires a second close.
 Quitting checks all buffers, including hidden ones. Escape cancels a warning.
 Closing the final buffer leaves a fresh scratch buffer.
 
+### Find text in open buffers
+
+Open `examples/square.jhp` and `examples/math.jhp` in the same Jem window.
+In `square.jhp`, press **Alt+F** (`find-in-buffers`) and type `square`.
+The first two matches are the import and the call. Press **End**, then
+**Enter** to select the definition in `math.jhp`. **Alt+Left** returns
+to the original cursor or selection. **Alt+Right** revisits the match.
+
+![Searching two tabs for 한글, including a line still unsaved in 준비물.md](examples/open-search.png)
+
+Jem starts with the active tab and includes unsaved notes. Select text
+to seed the query or press **Ctrl+U** to clear it. **Escape** cancels.
+If you see `1024+`, type more to narrow the results.
+
 ## Images
 
 Open a picture with **Ctrl+O** or pass it alongside a text file. From
@@ -259,6 +273,7 @@ paste and the edits queued behind it. The wait ends after five seconds.
 | Ctrl+S, Ctrl+Shift+S | Save the current file, save to a new path |
 | Alt+X, Ctrl+P or click Commands | Find a command by prefix. Use arrows, Tab and Enter |
 | Ctrl+F | Find exact text. Enter searches forward and Shift+Enter searches backward |
+| Alt+F | Find text across open files and unsaved notes |
 | F3, Shift+F3 | Repeat the last search in this buffer, forward or backward |
 | Ctrl+H, Ctrl+Shift+H | Replace one match or all matches in the current text buffer |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
@@ -739,6 +754,10 @@ Run `jihoop test editor/reverse_search editor/replace_all editor/replace_limit`
 for exact matches and large edits. Try `jihoop test buffers/find buffers/replace buffers/replace_batch buffers/replace_cancel`
 for prompts and cancellation. `jihoop test display/replace` checks Hangul input,
 CRLF and saving after undo on a private display.
+
+Run `jihoop test open_search` for cross-buffer matches, long lines and
+cancellation. `jihoop test display/open_search` composes Hangul, clicks
+an unsaved match in another tab and checks the edited file on disk.
 
 Use `jihoop test buffers/images buffers/viewport` for read-only image tabs
 and zoom. Run `jihoop test workspace/images workspace/inline` to check
