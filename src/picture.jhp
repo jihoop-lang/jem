@@ -32,7 +32,7 @@ pub fn control(p: *Picture, bar: ui.Rect, action: i64) -> ui.Rect {
 
 pub fn open(a: *mem.Arena, input: *files.Input) -> *Picture {
     if input == null || !input.exists { return null }
-    let s = codec.open_bytes(input.data, input.len, codec.MAX_PIXELS)
+    let s = codec.open_bytes_oriented(input.data, input.len, codec.MAX_PIXELS)
     if s == null { return null }
     let p = mem.alloc_one(Picture, a)
     p.player.sequence = s

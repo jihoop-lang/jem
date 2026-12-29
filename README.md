@@ -129,6 +129,10 @@ state. A checkerboard shows transparency. The file must be a regular file
 up to 64 MiB and at most 8,192 pixels per axis. New paths and valid UTF-8
 text remain editable even with an image extension.
 
+JPEG, PNG and lossless WebP photos follow their EXIF orientation.
+The dimensions in the status bar, fit mode and the 100% view all use the
+displayed orientation. Opening a photo leaves the file unchanged.
+
 | Control | Action |
 | --- | --- |
 | Wheel or + / − | Zoom around the pointer or the center |

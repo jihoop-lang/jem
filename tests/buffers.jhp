@@ -1,4 +1,5 @@
-import std.task { Context }
+import std.task { Context, read, write }
+import "../testing/photo.jhp" as photo
 import std.string { to_c }
 import gui as ui
 import gui.widgets as widgets
@@ -712,4 +713,23 @@ pub fn test_identity() {
     ed.event(e, ui.Commit("한", 3))
     expect(!e.picker.query.paste && w.active == third && third.d.size == 0)
     finish(e)
+}
+
+// Apply display orientation to a file without an extension and keep the source bytes read-only.
+pub fn test_orientation(ctx: *Context) {
+    let filename = format(ctx.mem, f"{ctx.tmp}/사진")
+    let bytes = photo.rotated(ctx)
+    write(ctx, filename, bytes)
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, to_c(ctx.mem, filename)))
+    let b = e.buffers.active
+    expect(!ws.editable(b) && b.image != null && !b.image.animated)
+    let current = b.image.player.sequence.current
+    expect_equal(current.width, 2)
+    expect_equal(current.height, 2)
+    expect(equal_bytes(current.pixels, "\0\0\xff\0\xff\0\0\xff", 8))
+    ed.key(e, 's', ui.CTRL)
+    expect(!ws.modified(b))
+    expect_equal(read(ctx, filename), bytes)
 }
