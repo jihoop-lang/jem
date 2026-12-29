@@ -1,0 +1,188 @@
+// Renames are always versioned. Resolve every edit against an open
+// snapshot. Never load a file or execute a command named by a response.
+struct RenameFile { id: i64, edit: doc.Edit }
+struct RenameBatch {
+    files: *vec.Vec(RenameFile), sites: *vec.Vec(RenameSite)
+    field: *u8, local: *u8, includes_origin: bool, total: i64
+}
+
+fn rename_name(text: *u8, size: i64) -> bool {
+    if size < 1 || size > 256 || !doc.valid(text, size) || ascii_digit(text[0]) { return false }
+    for i in 0..size { if !identifier(text[i]) { return false } }
+    visible_token(text, size)
+}
+
+fn whole_name(source: Snapshot, start: i64, end: i64) -> bool {
+    (start == 0 || !identifier(source.text[start - 1])) &&
+        (end == source.size || !identifier(source.text[end]))
+}
+
+// A shorthand field begins after a brace, separator or line break and
+// ends at a separator. Allow comments at either edge. The server checks
+// the actual binding, including ambiguous generic specializations.
+fn field_position(source: Snapshot, start: i64, end: i64) -> bool {
+    let s = source.text
+    var p = start
+    while p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t') { p -= 1 }
+    if p == 0 { return false }
+    let left = s[p - 1]
+    if left != '{' && left != ',' && left != '\n' && left != '\r' &&
+        !(left == '/' && p > 1 && s[p - 2] == '*') { return false }
+    var q = end
+    while q < source.size && (s[q] == ' ' || s[q] == '\t') { q += 1 }
+    if q == source.size { return false }
+    let right = s[q]
+    right == '}' || right == ',' || right == '\n' || right == '\r' ||
+        (right == '/' && q + 1 < source.size && (s[q + 1] == '/' || s[q + 1] == '*'))
+}
+
+fn rename_range(c: *Client, result: *json.Value) -> bool {
+    let r = c.next
+    let source = c.job.source
+    var range = json.field(result, "range")
+    if range == null { range = result }
+    var p = zeroed(SelectionPoint)
+    if !seek_selection(source, &p, json.field(range, "start")) { return false }
+    let start = p.offset
+    if !seek_selection(source, &p, json.field(range, "end")) { return false }
+    let end = p.offset
+    let a = &r.action
+    if a.point < start || a.point > end || a.mark < start || a.mark > end ||
+        !whole_name(source, start, end) || !rename_name(source.text + start, end - start) { return false }
+    r.rename.start = start
+    r.rename.end = end
+    r.rename.before = mem.substring(r.storage, source.text + start, end - start)
+    true
+}
+
+fn rename_slot(r: *Result, item: *json.Value) -> i64 {
+    let file = editwire.target(item)
+    if file == null { return -1 }
+    var found = -1
+    let files = revisions(r)
+    for i in 0..files.len {
+        if editwire.matches(file, files[i].uri, files[i].generation) {
+            if found >= 0 { return -1 }
+            found = i
+        }
+    }
+    found
+}
+
+// Inside a shorthand expansion keep the cursor on the renamed component,
+// not the original name that still denotes the other declaration.
+fn renamed_offset(pos: i64, start: i64, end: i64, name: i64, size: i64, after: i64) -> i64 {
+    if pos > end { return after + pos - end }
+    if pos == start { name } else { name + size }
+}
+
+fn rename_file(c: *Client, batch: *RenameBatch, slot: i64, changes: *json.Value) -> bool {
+    let r = c.next
+    let plan = &r.rename
+    let job = c.job
+    if slot < 0 || slot >= job.files.len || slot >= r.files.len { return false }
+    let file = &r.files[slot]
+    let source = job.files[slot].source
+    let parts = editwire.sorted(job.arena, changes, MAX_REFERENCES - batch.sites.len)
+    if parts == null || parts.len == 0 || source.text == null { return false }
+    let size = length(plan.after)
+    let old = length(plan.before)
+    let out = mem.buffer(job.arena)
+    var edit = zeroed(doc.Edit)
+    edit.point = file.point
+    edit.mark = file.mark
+    var p = zeroed(SelectionPoint)
+    for i, part in vec.view(parts) {
+        if !seek_selection(source, &p, part.start) { return false }
+        let start = p.offset
+        if !seek_selection(source, &p, part.end) || p.offset - start != old ||
+            !equal_bytes(source.text + start, plan.before, old) ||
+            !whole_name(source, start, p.offset) { return false }
+        if slot == job.active && start == plan.start && p.offset == plan.end { batch.includes_origin = true }
+
+        // Jihoop may turn Point { x } into Point { x: left } or
+        // Point { left: x }. No other edits belong in this preview.
+        let text = part.text.data
+        var replacement = plan.after
+        var prefix = 0
+        if !equal(text, plan.after) {
+            if !field_position(source, start, p.offset) { return false }
+            if equal(text, batch.field) { replacement = batch.field }
+            else if equal(text, batch.local) { replacement = batch.local; prefix = old + 2 }
+            else { return false }
+        }
+        if i == 0 { edit.start = start; edit.end = start }
+        let keep = start - edit.end
+        if keep + part.text.size > doc.LIMIT - out.len { return false }
+        mem.append(out, source.text + edit.end, keep)
+        let name = edit.start + out.len + prefix
+        mem.append(out, text, part.text.size)
+        edit.end = p.offset
+        let after = edit.start + out.len
+        if file.point >= start { edit.point = renamed_offset(file.point, start, p.offset, name, size, after) }
+        if file.mark >= start { edit.mark = renamed_offset(file.mark, start, p.offset, name, size, after) }
+        vec.push(batch.sites, RenameSite { id: file.id, start, path: file.name, line: part.line,
+                                          column: part.column, text: replacement })
+        let width = tui.width(replacement, part.text.size)
+        if width > plan.width { plan.width = width }
+    }
+    let delta = out.len - (edit.end - edit.start)
+    if source.size + delta > doc.LIMIT { return false }
+    batch.total += delta
+    edit.text = mem.substring(r.storage, out.data, out.len)
+    edit.size = out.len
+    vec.push(batch.files, RenameFile { id: file.id, edit })
+    true
+}
+
+fn rename_edits(c: *Client, result: *json.Value) -> bool {
+    let r = c.next
+    let plan = &r.rename
+    var batch = zeroed(RenameBatch)
+    batch.files = vec.new(RenameFile, r.storage)
+    batch.sites = vec.new(RenameSite, r.storage)
+    batch.field = mem.join(r.storage, plan.after, mem.join(r.storage, ": ", plan.before))
+    batch.local = mem.join(r.storage, plan.before, mem.join(r.storage, ": ", plan.after))
+    plan.width = tui.width(plan.before, length(plan.before))
+    for file in c.job.files { batch.total += file.source.size }
+    var seen = zeroed([128]bool)
+    var item = editwire.documents(result)
+    while item != null {
+        let slot = rename_slot(r, item)
+        if slot < 0 || slot >= seen.len || seen[slot] { return false }
+        seen[slot] = true
+        if !rename_file(c, &batch, slot, json.field(item, "edits")) { return false }
+        item = item.next
+    }
+    if !batch.includes_origin || batch.total > MAX_FRAME { return false }
+    plan.changes = vec.view(batch.files)
+    plan.sites = vec.view(batch.sites)
+    true
+}
+
+fn rename_request(c: *Client, uri: *u8) -> bool {
+    let r = c.next
+    let prepare = r.action.kind == PREPARE_RENAME
+    let method = if prepare { "textDocument/prepareRename" } else { "textDocument/rename" }
+    let b = document(c, method, uri, true)
+    mem.append_string(b, `},"position":`)
+    selection_position(c, b)
+    if !prepare {
+        mem.append_string(b, `,"newName":`)
+        json.quote(b, r.rename.after)
+    }
+    mem.push(b, 125)
+    let reply = call(c, b, false)
+    if reply == null { return false }
+    let result = json.field(reply, "result")
+    let error = json.field(reply, "error")
+    if prepare {
+        if error != null || result == null || result.kind == json.NIL {
+            r.rename.error = "No symbol to rename. Open its declaration and check for errors"
+        } else if !rename_range(c, result) { r.rename.error = "Select one complete name or place the cursor on it" }
+    } else if error != null {
+        r.rename.error = if json.integer(json.field(error, "code")) == -32602 { "Invalid Jihoop identifier" }
+            else { "Rename refused. Check for conflicts and errors in open files" }
+    } else if !rename_edits(c, result) { r.rename.error = "Invalid or outdated rename edits" }
+    true
+}

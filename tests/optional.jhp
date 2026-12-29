@@ -1,5 +1,7 @@
 // Live language server, including unsaved imports, completions and quick fixes.
 pub import "lsp.jhp" as lsp
+// Checked symbol renaming across unsaved Jihoop buffers.
+pub import "rename.jhp" as rename
 // Native Linux executables.
 pub import "compile.jhp" as compile
 // Wayland interaction on a private jway display.

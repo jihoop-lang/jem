@@ -177,6 +177,73 @@ pub fn test_format(ctx: *Context) {
     finish(w)
 }
 
+fn rename_prompt(img: str) -> bool {
+    px.at(img, 980, 6, 601) == design.RULE && px.at(img, 980, 6, 615) == design.PANEL &&
+        px.has(img, 980, 14, 602, 90, 629, design.BLUE)
+}
+
+fn save_tabs(w: *way.Window) {
+    way.key(w, "Alt+x")
+    way.type_text(w, "save-all-buffers")
+    way.key(w, "Return")
+}
+
+// Review an imported symbol, cancel, retry by name, then save and undo from another tab.
+pub fn test_rename(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let file = "계산 #1.jhp"
+    let lib = "math.jhp"
+    let source: str = "import \"math.jhp\" as m\nprintln(m.twice(3))\n"
+    let native: str = "pub fn twice(x) = x + x\n"
+    let use = replace(ctx.mem, source, "twice", "double")
+    let definition = replace(ctx.mem, native, "twice", "double")
+    write(ctx, file, source)
+    write(ctx, lib, native)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file, lib])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+Home")
+    way.key(w, "Down")
+    for i in 0..10 { way.key(w, "Right") }
+    way.wait_pixels(w, fn img => px.caret(img, 980, 1, 10))
+    for step in 0..2 {
+        if step == 0 {
+            way.raw_key(w, 60, true) // Linux KEY_F2.
+            way.raw_key(w, 60, false)
+        } else {
+            way.key(w, "Alt+x")
+            way.type_text(w, "rename-symbol")
+            way.key(w, "Return")
+        }
+        way.wait_pixels(w, fn img => rename_prompt(img))
+        way.type_text(w, "double")
+        way.key(w, "Return")
+        way.wait_pixels(w, fn img => preview(img, false))
+        way.key(w, "Down")
+        way.sync(w)
+        way.wait_pixels(w, fn img => px.has(img, 980, 96, 546, 400, 574, design.SELECTION))
+        if step == 0 { screenshot(d, "lsp-rename") }
+        way.key(w, if step == 0 { "Escape" } else { "Return" })
+        way.wait_pixels(w, fn img => !preview(img, false) && px.caret(img, 980, 1, 10))
+        expect_equal(read(ctx, file), source)
+        expect_equal(read(ctx, lib), native)
+    }
+    save_tabs(w)
+    wait_file(file, use)
+    wait_file(lib, definition)
+    way.key(w, "Ctrl+Tab")
+    way.key(w, "Ctrl+z")
+    save_tabs(w)
+    wait_file(file, source)
+    wait_file(lib, native)
+    way.key(w, "Ctrl+y")
+    save_tabs(w)
+    wait_file(file, use)
+    wait_file(lib, definition)
+    way.request_close(w)
+    finish(w)
+}
+
 // Select a number, its delimiters and its call, then return to the first caret.
 pub fn test_selection(ctx: *Context) {
     let d = desktop(ctx, 980, 660)

@@ -4,21 +4,12 @@ import "../src/buffer.jhp" as doc
 import "../src/workspace.jhp" as ws
 import "../src/lsp.jhp" as lsp
 import std.arena as mem
-import std.task { Context, environment, jihoop }
+import std.task { Context, jihoop }
 import std.testing { expect, expect_equal }
 import std.thread
-import std.string { to_c }
+import "../testing/language.jhp" { exercise, settle, matches }
 import std.bytes *
 import libjihoop.linux *
-
-fn settle(e: *ed.Editor) -> bool {
-    let deadline = os_millis() + 6000
-    while os_millis() < deadline {
-        if ed.poll_language(e, os_millis()) < 0 { return true }
-        os_poll(null, 0, 3)
-    }
-    false
-}
 
 fn bridge(e: *ed.Editor, root: *u8) -> i64 {
     let w = &e.buffers
@@ -287,6 +278,10 @@ fn selection_replies(e: *ed.Editor, root: *u8) -> i64 {
         }
         ed.key(e, 27, 0)
     }
+    // This peer supports only selectionRange. No rename query should be sent.
+    ed.run(e, "rename-symbol")
+    expect(settle(e) && e.prompt == 0 && e.language.last.ok && e.language.child.pid == pid)
+    expect_equal(e.notice, "This server does not support checked renames")
     expect(matches(d, source))
     0
 }
@@ -465,14 +460,6 @@ fn crlf(e: *ed.Editor, root: *u8) -> i64 {
     if !settle(e) || e.language.last.error[0] != 0 || d.point != 4 || d.row != 0 { return 4 }
     if !lsp.jump(d, 3, 0) || d.point != d.size || lsp.jump(d, 4, 0) { return 5 }
     0
-}
-
-fn matches(d: *doc.Doc, text: *u8) -> bool {
-    if d.size != length(text) { return false }
-    for i in 0..d.size {
-        if *doc.at(d, i) != text[i] { return false }
-    }
-    true
 }
 
 fn definitions(e: *ed.Editor, root: *u8) -> i64 {
@@ -1369,22 +1356,6 @@ fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
     ed.run(e, "show-hover")
     if !settle(e) || !e.language.last.ok { return 3 }
     0
-}
-
-fn exercise(ctx: *Context, input: *u8, comptime run: fn(*ed.Editor, *u8) -> i64) -> i64 {
-    let a = ctx.mem
-    let e = mem.alloc_one(ed.Editor, a)
-    ed.init(e, a)
-    e.entries = environment(ctx)
-    e.window.width = 980
-    e.window.height = 660
-    lsp.init(&e.language, e.entries, null)
-    let root = to_c(a, ctx.tmp)
-    let status = if ed.visit(e, mem.join(a, root, input)) { run(e, root) } else { 101 }
-    lsp.close(&e.language)
-    ws.close(&e.buffers)
-    mem.release(e.temp)
-    status
 }
 
 // Follow an unsaved native function and refresh import errors across edits and close.

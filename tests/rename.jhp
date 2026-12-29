@@ -1,0 +1,322 @@
+import gui as ui
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/lsp.jhp" as lsp
+import "../src/workspace.jhp" as ws
+import "../testing/language.jhp" { exercise, settle, matches }
+import std.arena as mem
+import std.bytes { length }
+import std.task { Context, jihoop, read, write }
+import std.testing { expect, expect_equal }
+import libjihoop.linux { os_millis, os_file_info }
+
+fn prepare(e: *ed.Editor, before: *u8) {
+    ed.key(e, ui.F1 + 1, 0)
+    expect(settle(e))
+    expect_equal(e.prompt, ed.NEW_NAME)
+    expect_equal(e.language.last.rename.before, before)
+    expect(e.input.len == 0)
+}
+
+fn submit(e: *ed.Editor, name: *u8) {
+    ed.event(e, ui.Commit(name, length(name)))
+    ed.key(e, 13, 0)
+    expect(settle(e))
+}
+
+fn preview(e: *ed.Editor, before: *u8, after: *u8) -> *lsp.Rename {
+    prepare(e, before)
+    submit(e, after)
+    expect_equal(e.prompt, ed.REVIEW_RENAME)
+    let plan = lsp.rename_plan(&e.language, &e.buffers, lsp.RENAME)
+    expect(plan != null)
+    expect_equal(plan.before, before)
+    expect_equal(plan.after, after)
+    plan
+}
+
+fn workspace(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let entry = w.active
+    let d = &entry.d
+    let path = mem.join(w.arena, root, "/math.jhp")
+    expect(ed.visit(e, path))
+    let lib = w.active
+    let definition = "pub fn 두배(x) = x + x\r\n"
+    let source = "import \"math.jhp\" as m\r\nprintln(\"🌱\", m.두배(21), m.두배(3))\r\n// 두배"
+    let result = "import \"math.jhp\" as m\r\nprintln(\"🌱\", m.twice(21), m.twice(3))\r\n// 두배"
+    let first = length("import \"math.jhp\" as m\r\nprintln(\"🌱\", m.")
+    expect(doc.insert(&lib.d, definition, length(definition)))
+    doc.move(&lib.d, 7, false)
+    doc.move(&lib.d, 13, true)
+    ed.select_buffer(e, entry)
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, first + 6, false)
+    doc.move(d, first, true)
+    let plan = preview(e, "두배", "twice")
+    expect(plan.sites.len == 3 && plan.changes.len == 2 && e.menu == 0)
+    let pid = e.language.child.pid
+    ed.key(e, ui.DOWN, 0)
+    expect(e.menu == 1)
+    ed.key(e, ui.PAGE_DOWN, 0)
+    expect(e.menu == 2)
+    ed.key(e, ui.HOME, 0)
+    expect(e.menu == 0)
+    ed.key(e, 13, ui.SHIFT)
+    expect(e.prompt == ed.REVIEW_RENAME)
+    e.window.width = 360
+    ed.key(e, 13, 0)
+    expect(e.prompt == ed.REVIEW_RENAME && matches(d, source) && matches(&lib.d, definition))
+    e.window.width = 980
+    ed.key(e, 27, 0)
+    expect(e.prompt == 0 && d.index == 1 && lib.d.index == 1)
+    preview(e, "두배", "twice")
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && matches(d, result) && matches(&lib.d, "pub fn twice(x) = x + x\r\n"))
+    expect(d.point == first && d.mark == first + 5 && d.row == 1 && d.index == 2)
+    expect(lib.d.point == 12 && lib.d.mark == 7 && lib.d.index == 2)
+    expect(os_file_info(path, false).status == -2 && os_file_info(entry.file.path, false).status == -2)
+    expect(settle(e) && e.language.last.error[0] == 0 && e.language.child.pid == pid)
+    ed.select_buffer(e, lib)
+    ed.key(e, 'z', ui.CTRL)
+    expect(matches(d, source) && matches(&lib.d, definition))
+    expect(d.point == first && d.mark == first + 6 && lib.d.point == 13 && lib.d.mark == 7)
+    ed.select_buffer(e, entry)
+    ed.key(e, 'y', ui.CTRL)
+    expect(matches(d, result) && d.mark == first + 5 && lib.d.point == 12)
+    // The next request must use both updated wire versions.
+    preview(e, "twice", "두배")
+    ed.key(e, 13, 0)
+    expect(matches(d, source) && matches(&lib.d, definition))
+    0
+}
+
+fn shorthand(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let head = "struct Point { x: i64 }\nlet x = 42\nlet point = Point { "
+    let source = "struct Point { x: i64 }\nlet x = 42\nlet point = Point { x }\nprintln(x, point.x)"
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, length(head), false)
+    let local = preview(e, "x", "왼쪽")
+    let variables = local.sites
+    if variables.len != 3 || local.changes.len != 1 { return 1 }
+    expect_equal(variables[1].text, "x: 왼쪽")
+    ed.key(e, 13, 0)
+    expect(matches(d, "struct Point { x: i64 }\nlet 왼쪽 = 42\nlet point = Point { x: 왼쪽 }\nprintln(왼쪽, point.x)"))
+    expect(d.point == length("struct Point { x: i64 }\nlet 왼쪽 = 42\nlet point = Point { x: "))
+    ed.key(e, 'z', ui.CTRL)
+    expect(matches(d, source))
+    doc.move(d, length("struct Point { "), false)
+    let field = preview(e, "x", "left")
+    let fields = field.sites
+    if fields.len != 3 { return 2 }
+    expect_equal(fields[1].text, "left: x")
+    ed.key(e, 13, 0)
+    expect(matches(d, "struct Point { left: i64 }\nlet x = 42\nlet point = Point { left: x }\nprintln(x, point.left)"))
+    0
+}
+
+fn refused(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let x = 42\nlet y = 7\nprintln(x, y)"
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, 4, false)
+    e.safe = true
+    ed.run(e, "rename-symbol")
+    expect_equal(e.notice, "Language server disabled in safe mode")
+    expect(!e.language.enabled)
+    e.safe = false
+    ed.run(e, "rename-symbol")
+    expect(settle(e) && e.prompt == ed.NEW_NAME)
+    submit(e, "x")
+    expect_equal(e.notice, "Name unchanged")
+    prepare(e, "x")
+    submit(e, "3bad")
+    expect_equal(e.notice, "Expected an identifier up to 256 bytes")
+    prepare(e, "x")
+    submit(e, "y")
+    expect_equal(e.notice, "Rename refused. Check for conflicts and errors in open files")
+    expect(d.index == 1 && matches(d, source))
+    doc.move(d, 0, false)
+    ed.run(e, "rename-symbol")
+    expect(settle(e) && e.prompt == 0 && e.notice != null)
+    doc.move(d, 4, false)
+    prepare(e, "x")
+    ed.event(e, ui.Preedit("한", 3, 0, 3))
+    ed.key(e, 13, 0)
+    expect(e.pending.len == 3 && e.prompt == ed.NEW_NAME)
+    ed.event(e, ui.Commit("이름", 6))
+    ed.key(e, 13, 0)
+    expect(settle(e) && e.prompt == ed.REVIEW_RENAME)
+    ed.key(e, 27, 0)
+    expect(d.index == 1 && matches(d, source))
+    0
+}
+
+fn stale(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let entry = w.active
+    let d = &entry.d
+    let source = "let name = 42\nprintln(name)"
+    expect(doc.insert(d, source, length(source)))
+    expect(ed.visit(e, mem.join(w.arena, root, "/other.jhp")))
+    let other = w.active
+    ed.select_buffer(e, entry)
+    for step in 0..6 {
+        doc.move(d, 4, false)
+        prepare(e, "name")
+        if step == 0 {
+            doc.move(d, 5, false)
+            submit(e, "number")
+        } else if step == 1 || step == 2 {
+            ed.event(e, ui.Commit("number", 6))
+            ed.key(e, 13, 0)
+            expect(ed.poll_language(e, os_millis()) > 0 && e.language.busy)
+            if step == 1 { ed.select_buffer(e, other); ed.select_buffer(e, entry) }
+            else { expect(doc.insert(d, " ", 1)); doc.undo(d) }
+            expect(settle(e))
+        } else {
+            submit(e, "number")
+            expect(e.prompt == ed.REVIEW_RENAME)
+            if step == 3 { doc.move(d, 5, true) }
+            if step == 4 { expect(doc.insert(&other.d, " ", 1)) }
+            if step == 5 { ws.remove(w, other) }
+            ed.key(e, 13, 0)
+            expect_equal(e.notice, "Rename expired. Press F2 to retry")
+        }
+        expect(e.prompt == 0 && d.index == 1 && matches(d, source))
+    }
+    0
+}
+
+fn open_set(e: *ed.Editor, root: *u8) -> i64 {
+    let w = &e.buffers
+    let caller = w.active
+    let d = &caller.d
+    doc.move(d, length("import \"math.jhp\" { square }\n\nprintln("), false)
+    ed.run(e, "rename-symbol")
+    expect(settle(e) && e.prompt == 0 && w.count == 1)
+    expect_equal(e.notice, "No symbol to rename. Open its declaration and check for errors")
+    expect(ed.visit(e, mem.join(w.arena, root, "/math.jhp")))
+    let lib = w.active
+    ed.select_buffer(e, caller)
+    prepare(e, "square")
+    ed.event(e, ui.Commit("not", 3))
+    e.paste_id = d.id
+    ed.key(e, 13, 0)
+    expect(e.prompt == ed.NEW_NAME && e.input.len == 3)
+    ed.event(e, ui.Clipboard("", 0))
+    ed.key(e, 13, 0)
+    expect(e.prompt == ed.NEW_NAME && e.prompt_error != null)
+    ed.key(e, 'u', ui.CTRL)
+    e.paste_id = d.id
+    ed.event(e, ui.Clipboard("area", 4))
+    ed.key(e, 13, 0)
+    expect(settle(e) && e.prompt == ed.REVIEW_RENAME && e.language.last.rename.sites.len == 3)
+    ed.key(e, 13, 0)
+    expect(matches(d, "import \"math.jhp\" { area }\n\nprintln(area(4))\n"))
+    expect(matches(&lib.d, "pub fn area(x: i64) -> i64 { x * x }\n"))
+    expect(settle(e) && e.language.last.ok && e.language.last.error[0] == 0)
+    0
+}
+
+fn replies(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let 값é = 1\r\nprintln(값é, 값é2)\r\n"
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, 7, false)
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for step in 0..5 {
+        ed.run(e, "rename-symbol")
+        expect(settle(e) && e.prompt == 0 && e.language.last != null && e.language.last.ok)
+        if step == 0 { pid = e.language.child.pid }
+        expect(pid > 0 && e.language.child.pid == pid && e.notice != null)
+    }
+    for step in 0..18 {
+        prepare(e, "값é")
+        submit(e, "total")
+        expect(e.prompt == 0 && e.language.last.ok && e.language.child.pid == pid)
+        expect_equal(e.notice, "Invalid or outdated rename edits")
+        expect(matches(d, source) && d.index == 1 && d.point == 7 && d.mark == 7)
+    }
+    let plan = preview(e, "값é", "total")
+    let sites = plan.sites
+    if sites.len != 2 || sites[0].line != 0 || sites[1].line != 1 { return 1 }
+    ed.key(e, 13, 0)
+    expect(matches(d, "let total = 1\r\nprintln(total, 값é2)\r\n"))
+    expect(d.point == 9 && d.mark == 9 && d.index == 2 && e.language.child.pid == pid)
+    ed.key(e, 'z', ui.CTRL)
+    expect(matches(d, source) && d.point == 7 && d.mark == 7)
+    0
+}
+
+fn many(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let a = e.buffers.arena
+    let source = mem.buffer(a)
+    let edited = mem.buffer(a)
+    mem.append_string(source, "let n = 42\n")
+    mem.append_string(edited, "let 번호 = 42\n")
+    for i in 0..650 {
+        mem.append_string(source, "println(n, n)\n")
+        mem.append_string(edited, "println(번호, 번호)\n")
+    }
+    expect(doc.insert(d, source.data, source.len))
+    doc.move(d, d.size - 2, false)
+    prepare(e, "n")
+    let huge = mem.buffer(a)
+    for i in 0..85 { mem.append_string(huge, "한") }
+    ed.event(e, ui.Commit(huge.data, huge.len))
+    ed.event(e, ui.Commit("글", 3))
+    ed.key(e, 13, 0)
+    expect(e.prompt == ed.NEW_NAME && e.prompt_error != null && e.input.len == 255)
+    ed.key(e, 'u', ui.CTRL)
+    expect(e.prompt_error == null && e.input.len == 0)
+    submit(e, "번호")
+    expect(e.prompt == ed.REVIEW_RENAME)
+    let plan = lsp.rename_plan(&e.language, &e.buffers, lsp.RENAME)
+    if plan == null || plan.sites.len != 1301 || plan.changes.len != 1 { return 1 }
+    ed.key(e, ui.END, 0)
+    expect(e.menu == 1300)
+    ed.key(e, 13, 0)
+    expect(matches(d, mem.as_c_string(edited)) && d.index == 2 && d.point == d.size - 2)
+    ed.key(e, 'z', ui.CTRL)
+    expect(matches(d, mem.as_c_string(source)) && d.index == 1 && d.point == d.size - 2)
+    0
+}
+
+// Preview, cancel and apply a UTF-8 rename across two unsaved buffers with one undo.
+pub fn test_workspace(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", workspace) }
+
+// Expand a shorthand field in either direction and keep the caret on the renamed token.
+pub fn test_shorthand(ctx: *Context) -> i64 { exercise(ctx, "/point.jhp", shorthand) }
+
+// Reject unsupported targets and conflicts, including duplicate declarations, without an edit.
+pub fn test_refused(ctx: *Context) -> i64 { exercise(ctx, "/source.jhp", refused) }
+
+// Check versions, open tabs and selections both before review and on confirmation.
+pub fn test_stale(ctx: *Context) -> i64 { exercise(ctx, "/source.jhp", stale) }
+
+// Require an open declaration, then update its explicit import and call without saving either file.
+pub fn test_open_set(ctx: *Context) -> i64 {
+    let lib = format(ctx.mem, f"{ctx.tmp}/math.jhp")
+    let file = format(ctx.mem, f"{ctx.tmp}/square.jhp")
+    let source = read(ctx, "examples/square.jhp")
+    let native = read(ctx, "examples/math.jhp")
+    write(ctx, file, source)
+    write(ctx, lib, native)
+    let status = exercise(ctx, "/square.jhp", open_set)
+    expect_equal(read(ctx, file), source)
+    expect_equal(read(ctx, lib), native)
+    status
+}
+
+// Reject invalid replies as a unit, then accept out-of-order edits on the same connection.
+pub fn test_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/rename_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/한 #%.jhp", replies)
+}
+
+// Reset oversized input and rename more occurrences than fit in a popup, in one undo step.
+pub fn test_many(ctx: *Context) -> i64 { exercise(ctx, "/large.jhp", many) }

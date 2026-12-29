@@ -8,7 +8,7 @@ import std.string { from_c, to_c }
 import std.text { join }
 import libjihoop.linux { os_read }
 
-fn receive(a: *mem.Arena) -> *json.Value {
+pub fn receive(a: *mem.Arena) -> *json.Value {
     var p = zeroed(stream.Parser)
     for i in 0..p.header.len {
         if os_read(0, &p.header[i], 1) != 1 { return null }

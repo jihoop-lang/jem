@@ -34,16 +34,18 @@ pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
 pub const FIX = 70 // F
 pub const FORMAT = 87 // W
+pub const PREPARE_RENAME = 78 // N
+pub const RENAME = 77 // M
 
 struct Diagnostic { row: i64, start: i64, last: i64, end: i64, text: *u8 }
 struct Revision {
-    id: i64, version: i64, saved: i64, name: *u8
+    id: i64, version: i64, saved: i64, name: *u8, point: i64, mark: i64
     uri: *u8, generation: i64, issue: Diagnostic
 }
 
 // The worker borrows only immutable snapshots and a separate scratch
-// arena for framing. Outlines and selection ranges check byte positions
-// against the active document, even when it hasn't changed.
+// arena for framing. A rename needs all open Jihoop texts, even those
+// already synchronized with the child. Only changed documents go on the wire.
 struct Snapshot { text: *u8, size: i64 }
 struct Change { source: Snapshot, updated: bool, saved: bool }
 struct Job {
@@ -57,6 +59,11 @@ struct Action {
 
 pub struct Location { path: *u8, line: i64, column: i64 }
 pub struct Choice { label: *u8, detail: *u8, target: *Location }
+pub struct RenameSite { id: i64, start: i64, path: *u8, line: i64, column: i64, text: *u8 }
+pub struct Rename {
+    before: *u8, after: *u8, start: i64, end: i64, error: *u8
+    changes: []RenameFile, sites: []RenameSite, width: i64
+}
 struct Filter { input: *mem.Buffer, rows: *vec.Vec(*Choice) }
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
@@ -66,12 +73,14 @@ pub struct Result {
     filter: Filter, symbol_limit: bool
     selection: [var]SelectionStep, selection_error: *u8
     can_format: bool, can_format_range: bool, formatting: FormatEdit
+    can_rename: bool, rename: Rename
 }
 
 pub struct Client {
     enabled: bool, runtime: *u8, entries: **u8, sequence: i64
     can_fix: bool, can_type_definition: bool, can_references: bool, can_symbols: bool, can_expand: bool
     can_format: bool, can_format_range: bool
+    can_rename: bool, new_name: [257]u8
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -169,7 +178,16 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     let r = mem.alloc_one(Result, a)
     r.storage = a
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
-    let needs_text = r.action.kind == SYMBOLS || r.action.kind == EXPAND || r.action.kind == FORMAT
+    let kind = r.action.kind
+    let renaming = kind == PREPARE_RENAME || kind == RENAME
+    let needs_text = kind == SYMBOLS || kind == EXPAND || kind == FORMAT || renaming
+    if kind == RENAME {
+        let old = &c.last.rename
+        r.rename.before = mem.substring(a, old.before, length(old.before))
+        r.rename.after = mem.substring(a, &c.new_name[0], length(&c.new_name[0]))
+        r.rename.start = old.start
+        r.rename.end = old.end
+    }
     if !needs_text {
         r.choices = mem.alloc_slice(Choice, a, 128)
     }
@@ -192,7 +210,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         }
         if b == w.active {
             job.active = slot
-            if r.action.kind != EXPAND && r.action.kind != FORMAT {
+            if !needs_text {
                 job.row = b.d.row
                 job.col = b.d.point - doc.start(&b.d, b.d.point)
             }
@@ -201,13 +219,15 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         file.id = b.d.id
         file.version = b.d.version
         file.saved = b.d.saved
+        file.point = b.d.point
+        file.mark = b.d.mark
         file.name = mem.substring(a, b.file.path, n)
         let change = &job.files[slot]
         let old = previous(c.last, file.id, file.name)
         if old != null && c.last.ok { file.generation = old.generation }
         let updated = file.generation == 0 || old.version != file.version
         let check_ranges = needs_text && b == w.active
-        if updated || check_ranges {
+        if updated || check_ranges || kind == RENAME {
             let text = mem.alloc(storage, b.d.size + 1)
             doc.copy(&b.d, 0, b.d.size, text)
             change.source = Snapshot { text, size: b.d.size }
@@ -277,6 +297,7 @@ include "lsp_wire.jhp"
 include "lsp_symbols.jhp"
 include "lsp_selection.jhp"
 include "lsp_format.jhp"
+include "lsp_rename.jhp"
 
 fn worker(c: *Client) {
     let job = c.job
@@ -323,6 +344,8 @@ pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
     if c.selection_index >= 0 && !selection_current(c, w) { c.selection_index = -1 }
     if c.busy { return 12 }
     if c.pending.kind != 0 && !same_cursor(c, w, &c.pending) { c.pending.kind = 0 }
+    if c.pending.kind == RENAME && (!current(c.last, w) || c.last.action.kind != PREPARE_RENAME ||
+        c.last.rename.before == null || c.new_name[0] == 0) { c.pending.kind = 0 }
     let active = supported(w.active)
     if !active && (c.child.pid <= 0 || same_files(c.last, w)) { c.due = 0; return -1 }
     if c.pending.kind == 0 && current(c.last, w) { c.issue = null; c.due = 0; return -1 }
@@ -420,6 +443,56 @@ pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
         !same_cursor(c, w, &r.action) { return null }
     let choices = offered_choices(r)
     if index < choices.len { &choices[index] } else { null }
+}
+
+// A rename is reviewed twice, first at the name prompt and again after
+// the server has checked the complete edit. Revalidate every open buffer.
+pub fn rename_plan(c: *Client, w: *ws.Workspace, kind: i64) -> *Rename {
+    let r = report(c, w)
+    if r == null || !r.ok || r.action.kind != kind || !r.can_rename || r.rename.error != null ||
+        !same_cursor(c, w, &r.action) || r.rename.before == null { return null }
+    let files = revisions(r)
+    var n = 0
+    for i in 0..w.count {
+        let b = w.items[i]
+        if !supported(b) { continue }
+        if n >= files.len || b.d.point != files[n].point || b.d.mark != files[n].mark { return null }
+        n += 1
+    }
+    &r.rename
+}
+
+pub fn submit_rename(c: *Client, w: *ws.Workspace, text: *u8, size: i64) -> *u8 {
+    let plan = rename_plan(c, w, PREPARE_RENAME)
+    if plan == null || c.busy { return "Rename expired. Press F2 to retry" }
+    if size <= 0 || size >= c.new_name.len || !rename_name(text, size) {
+        return "Expected an identifier up to 256 bytes"
+    }
+    if equal(plan.before, text) { return "Name unchanged" }
+    copy_bytes(&c.new_name[0], text, size)
+    c.new_name[size] = 0
+    request(c, w, RENAME)
+    null
+}
+
+pub fn apply_rename(c: *Client, w: *ws.Workspace) -> *u8 {
+    let plan = rename_plan(c, w, RENAME)
+    if plan == null { return "Rename expired. Press F2 to retry" }
+    var edits = zeroed([128]doc.Edit)
+    let changes = plan.changes
+    let count = changes.len
+    if count <= 0 || count > edits.len { return "No edits to apply" }
+    for i, change in changes {
+        var j = 0
+        while j < w.count && w.items[j].d.id != change.id { j += 1 }
+        if j == w.count { return "Rename expired. Press F2 to retry" }
+        edits[i] = change.edit
+        edits[i].target = &w.items[j].d
+    }
+    if !ws.edit_together(w, edits[..count]) { return "Could not apply rename" }
+    w.active.follow = true
+    if changes.len == 1 { "Renamed symbol. Ctrl+Z to undo" }
+    else { "Renamed across buffers. Ctrl+Z to undo all" }
 }
 
 pub fn apply_format(c: *Client, w: *ws.Workspace) -> *u8 {
