@@ -423,8 +423,10 @@ pub fn run(e: *Editor, name: *u8) {
     if equal(name, "rename-buffer") { prompt(e, RENAME); return }
     if equal(name, "save-all-buffers") { save_all(e); return }
     if equal(name, "next-buffer") || equal(name, "previous-buffer") {
-        let delta = if equal(name, "next-buffer") { 1 } else { w.count - 1 }
-        select_buffer(e, w.items[(ws.index(w, b) + delta) % w.count])
+        let count = w.count
+        if count <= 0 { return }
+        let delta = if equal(name, "next-buffer") { 1 } else { count - 1 }
+        select_buffer(e, w.items[(ws.index(w, b) + delta) % count])
         return
     }
     if equal(name, "terminal") { toggle_terminal(e); return }
@@ -1021,29 +1023,29 @@ pub fn poll(e: *Editor, timeout: i64) -> ui.Event {
     var watched = zeroed([SESSION_LIMIT]*ws.Buffer)
     var count = 0
     var wait = timeout
-    var i = 0
     let w = &e.buffers
-    while i < w.count {
-        let b = w.items[(e.rotation + i) % w.count]
+    let total = w.count
+    for i in 0..total {
+        if count >= watched.len { break }
+        let b = w.items[(e.rotation + i) % total]
         if ws.running(b) {
             watched[count] = b
             wait = jterm.watch(b.terminal, &fds[2 * count], wait)
             count += 1
         }
-        i += 1
     }
     let ev = ui.poll_with_fds(&e.window, wait, &fds[0], count * 2)
     match ev {
         ui.Wake(slot, _) => {
+            if slot < 0 || slot >= count * 2 || slot >= fds.len { return ui.Timeout }
             let b = watched[slot / 2]
             service(e, b.terminal)
             e.rotation = ws.index(w, b) + 1
         }
         ui.Timeout => {
-            i = 0
-            while i < count {
+            for i in 0..watched.len {
+                if i >= count { break }
                 service(e, watched[i].terminal)
-                i += 1
             }
         }
         _ => {}

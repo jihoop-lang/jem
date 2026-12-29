@@ -95,7 +95,9 @@ fn hint(e: *Editor) -> *u8 {
     let hit = tabs.hit(&e.buffers, r, e.pointer_x, e.pointer_y)
     match hit.action {
         tabs.Select => {
-            let b = e.buffers.items[r.start + e.pointer_x / r.width]
+            let width = r.width
+            if width <= 0 { return null }
+            let b = e.buffers.items[r.start + e.pointer_x / width]
             if b.file.path[0] == 0 { ws.name(b) } else { b.file.path }
         }
         tabs.Close => action_hint(e, "Close buffer", "kill-buffer")

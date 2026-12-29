@@ -18,6 +18,7 @@ import std.json
 import std.utf8
 import std.path
 import std.sort
+import std.vec
 import std.string { from_c }
 import std.text { contains }
 
@@ -53,7 +54,7 @@ struct Action {
 
 pub struct Location { path: *u8, line: i64, column: i64 }
 pub struct Choice { label: *u8, detail: *u8, target: *Location }
-struct Filter { input: *mem.Buffer, rows: [var]i64, count: i64 }
+struct Filter { input: *mem.Buffer, rows: *vec.Vec(*Choice) }
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
     ok: bool, can_type_definition: bool, can_references: bool, can_symbols: bool, can_expand: bool
@@ -100,7 +101,8 @@ fn same_cursor(c: *Client, w: *ws.Workspace, request: *Action) -> bool {
 pub fn request(c: *Client, w: *ws.Workspace, kind: i64) {
     // One shared generic call site can have several concrete signatures.
     if kind == SIGNATURE && signature(c, w) != null {
-        c.signature_index = (c.signature_index + 1) % c.last.offered
+        let next = c.signature_index + 1
+        c.signature_index = if next < c.last.offered { next } else { 0 }
         return
     }
     c.enabled = true
@@ -114,16 +116,23 @@ pub fn dismiss(c: *Client) {
     c.pending.kind = 0
 }
 
+fn revisions(r: *Result) -> [var]Revision {
+    let n = r.count
+    if n < 0 || n > r.files.len { return r.files[..0] }
+    r.files[..n]
+}
+
 fn same_files(r: *Result, w: *ws.Workspace) -> bool {
     if r == null { return false }
+    let files = revisions(r)
     var i = 0
     var n = 0
     while i < w.count {
         let b = w.items[i]
         i += 1
         if !supported(b) { continue }
-        if n == r.count { return false }
-        let file = &r.files[n]
+        if n >= files.len { return false }
+        let file = &files[n]
         if file.id != b.d.id || file.version != b.d.version || file.saved != b.d.saved ||
             !equal(file.name, b.file.path) { return false }
         n += 1
@@ -142,8 +151,9 @@ pub fn report(c: *Client, w: *ws.Workspace) -> *Result {
 
 fn previous(r: *Result, id: i64, name: *u8) -> *Revision {
     if r == null { return null }
-    for i in 0..r.count {
-        let file = &r.files[i]
+    let files = revisions(r)
+    for i in 0..files.len {
+        let file = &files[i]
         if file.id == id && equal(file.name, name) { return file }
     }
     null
@@ -155,7 +165,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     r.storage = a
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
     if r.action.kind != SYMBOLS && r.action.kind != EXPAND {
-        r.choices = slice_from(mem.alloc_array(Choice, a, 128), 128)
+        r.choices = mem.alloc_slice(Choice, a, 128)
     }
     c.pending.kind = 0
     let storage = mem.arena()
@@ -168,24 +178,25 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         if !supported(b) { continue }
         total += b.d.size
         let n = length(b.file.path)
-        if r.count == 128 || total > 33554432 || !doc.valid(b.file.path, n) {
+        let slot = r.count
+        if slot < 0 || slot >= r.files.len || total > 33554432 || !doc.valid(b.file.path, n) {
             mem.release(storage)
             mem.release(a)
             return false
         }
         if b == w.active {
-            job.active = r.count
+            job.active = slot
             if r.action.kind != EXPAND {
                 job.row = b.d.row
                 job.col = b.d.point - doc.start(&b.d, b.d.point)
             }
         }
-        let file = &r.files[r.count]
+        let file = &r.files[slot]
         file.id = b.d.id
         file.version = b.d.version
         file.saved = b.d.saved
         file.name = mem.substring(a, b.file.path, n)
-        let change = &job.files[r.count]
+        let change = &job.files[slot]
         let old = previous(c.last, file.id, file.name)
         if old != null && c.last.ok { file.generation = old.generation }
         let updated = file.generation == 0 || old.version != file.version
@@ -205,7 +216,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
             if old.issue.text != null { file.issue.text = mem.substring(a, old.issue.text, length(old.issue.text)) }
             change.saved = old.saved != file.saved
         }
-        r.count += 1
+        r.count = slot + 1
     }
     c.job = job
     c.next = r
@@ -339,39 +350,48 @@ pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
 
 // The UI can ask for a count and several rows on every frame. Scan a
 // large outline just once per filter change. Never keep rows past r.
-fn filtered(r: *Result, text: *u8) -> *Filter {
+fn offered_choices(r: *Result) -> [var]Choice {
+    let choices = r.choices
+    let n = r.offered
+    if n < 0 || n > choices.len { return choices[..0] }
+    choices[..n]
+}
+
+fn filtered(r: *Result, text: *u8) -> []*Choice {
     let f = &r.filter
+    let choices = offered_choices(r)
     if f.input == null {
         f.input = mem.buffer(r.storage)
-        let capacity = r.offered
-        f.rows = slice_from(mem.alloc_array(i64, r.storage, capacity), capacity)
-    } else if equal(mem.as_c_string(f.input), text) { return f }
+        f.rows = vec.new(*Choice, r.storage)
+        vec.reserve(f.rows, choices.len)
+    } else if equal(mem.as_c_string(f.input), text) { return vec.view(f.rows) }
     f.input.len = 0
     mem.append_string(f.input, text)
-    f.count = 0
+    vec.clear(f.rows)
     let query = str(from_c(text))
-    for i in 0..r.offered {
-        let item = &r.choices[i]
+    for i in 0..choices.len {
+        let item = &choices[i]
         if contains(str(from_c(item.label)), query) ||
             (r.action.kind == SYMBOLS && contains(str(from_c(item.detail)), query)) {
-            f.rows[f.count] = i
-            f.count += 1
+            vec.push(f.rows, item)
         }
     }
-    f
+    vec.view(f.rows)
 }
 
 pub fn choice(c: *Client, prefix: *u8, index: i64) -> *Choice {
     let r = c.last
-    if r == null || index < 0 || index >= r.offered { return null }
-    if prefix[0] == 0 { return &r.choices[index] }
+    if r == null || index < 0 { return null }
+    let choices = offered_choices(r)
+    if index >= choices.len { return null }
+    if prefix[0] == 0 { return &choices[index] }
     if is_list(r.action.kind) {
-        let f = filtered(r, prefix)
-        return if index < f.count { &r.choices[f.rows[index]] } else { null }
+        let rows = filtered(r, prefix)
+        return if index < rows.len { rows[index] } else { null }
     }
     var n = 0
-    for i in 0..r.offered {
-        let item = &r.choices[i]
+    for i in 0..choices.len {
+        let item = &choices[i]
         if has_prefix(item.label, prefix) {
             if n == index { return item }
             n += 1
@@ -383,16 +403,18 @@ pub fn choice(c: *Client, prefix: *u8, index: i64) -> *Choice {
 pub fn location_count(c: *Client, text: *u8) -> i64 {
     let r = c.last
     if r == null || !is_list(r.action.kind) { return 0 }
-    if text[0] == 0 { r.offered } else { filtered(r, text).count }
+    if text[0] == 0 { r.offered } else { filtered(r, text).len }
 }
 
 // Borrow only for the current frame. A new report releases these strings.
 pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
-    if c.signature_index < 0 { return null }
+    let index = c.signature_index
+    if index < 0 { return null }
     let r = report(c, w)
-    if r == null || !r.ok || r.action.kind != SIGNATURE || c.signature_index >= r.offered ||
+    if r == null || !r.ok || r.action.kind != SIGNATURE ||
         !same_cursor(c, w, &r.action) { return null }
-    &r.choices[c.signature_index]
+    let choices = offered_choices(r)
+    if index < choices.len { &choices[index] } else { null }
 }
 
 fn selection_current(c: *Client, w: *ws.Workspace) -> bool {

@@ -15,10 +15,15 @@ fn word(c: u8) -> bool {
     ch >= 'a' && ch <= 'z' || c == '_' || ascii_digit(c) || c >= 128
 }
 
-fn classify(data: *u8, i: i64, end: i64, n: i64) -> Role {
-    let c = data[i]
+fn identifier(rest: []u8) -> str {
+    for i, c in rest {
+        if !word(c) { return str(rest[..i]) }
+    }
+    str(rest)
+}
+
+fn classify(token: str, c: u8, before_quote: bool) -> Role {
     if ascii_digit(c) { return Value }
-    let token = str(slice_from(data + i, end - i))
     let keywords = [
         "fn", "let", "var", "if", "else", "while", "pub", "import", "return", "struct",
         "for", "in", "as", "match", "module", "const", "type", "def", "theorem", "by",
@@ -30,13 +35,15 @@ fn classify(data: *u8, i: i64, end: i64, n: i64) -> Role {
     for name in ["true", "false", "null", "bool", "str", "u8", "i32", "i64", "f32", "f64"] {
         if token == name { return Value }
     }
-    if end < n && data[end] == '"' && c == 'f' && end == i + 1 { return Literal }
+    if before_quote && token == "f" { return Literal }
     if c >= 'A' && c <= 'Z' { Value } else { Plain }
 }
 
 // The caller advances by display clusters. Byte ranges work for both
 // identifiers and clusters containing more than one Unicode scalar.
-pub fn at(line: *Line, data: *u8, i: i64, n: i64) -> Role {
+pub fn at(line: *Line, data: []u8, i: i64) -> Role {
+    let n = data.len
+    if i < 0 || i >= n { return Plain }
     if i < line.until { return line.role }
     let c = data[i]
     if line.quote != 0 {
@@ -51,13 +58,12 @@ pub fn at(line: *Line, data: *u8, i: i64, n: i64) -> Role {
         return Comment
     }
     if !word(c) { return Punctuation }
-    var end = i + 1
-    while end < n && word(data[end]) { end += 1 }
+    let token = identifier(data[i..])
+    let end = i + token.len
     line.until = end
-    line.role = if line.declares { Declaration } else { classify(data, i, end, n) }
+    line.role = if line.declares { Declaration } else { classify(token, c, i + 1 < n && data[i + 1] == '"') }
     line.declares = false
     if line.role == Keyword {
-        let token = str(slice_from(data + i, end - i))
         line.declares = token == "fn" || token == "struct" || token == "type" || token == "const" ||
             token == "theorem" || token == "def"
     }

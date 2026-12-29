@@ -442,7 +442,7 @@ fn type_definition(e: *ed.Editor, root: *u8) -> i64 {
         ed.key(e, ui.LEFT, ui.ALT)
     } else if w.active != src || e.notice == null || !equal(e.notice, unavailable) { return 5 }
     if e.prompt != 0 || d.point != point || pid <= 0 { return 6 }
-    // F12 still visits the binding, including on 0.20.1.
+    // F12 still visits the binding if type definitions are unavailable.
     ed.key(e, ui.F12, 0)
     if !settle(e) || w.active != src || d.row != 1 || doc.column(d) != 4 || e.language.child.pid != pid { return 7 }
     // The field is an i64, with no user-defined type to visit.

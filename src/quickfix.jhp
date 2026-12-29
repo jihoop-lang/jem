@@ -1,7 +1,7 @@
 // Keep commands, workspace edits and multiline code out of the editor.
 // The only insertion supported here is a selective standard import.
 import std.arena as mem
-import std.bytes { ascii_digit, ascii_lower, equal, has_prefix, has_suffix, length }
+import std.bytes { ascii_digit, ascii_lower, equal, has_prefix, has_suffix }
 import std.json
 import std.text { contains, split, starts_with, ends_with }
 
@@ -23,7 +23,7 @@ fn identifier(name: str, module_name: bool) -> bool {
 
 fn standard_import(line: str) -> bool {
     let prefix = "import std."
-    if !starts_with(line, prefix) || !ends_with(line, " }") { return false }
+    if line.len < prefix.len + 2 || !starts_with(line, prefix) || !ends_with(line, " }") { return false }
     var parts = 0
     for i, part in split(line[prefix.len..line.len - 2], " { ") {
         parts += 1
@@ -55,6 +55,18 @@ fn coordinate(point: *json.Value, key: *u8) -> i64 {
     value
 }
 
+fn display_length(text: str, start: i64, end: i64) -> i64 {
+    if text.len == 0 || text.len > 256 { return -1 }
+    if start == 0 && end == 0 {
+        if !ends_with(text, "\n") { return -1 }
+        let n = if text.len >= 2 && ends_with(text, "\r\n") { text.len - 2 } else { text.len - 1 }
+        if !standard_import(text[..n]) { return -1 }
+        return n
+    }
+    if end == start || contains(text, "\n") || contains(text, "\r") { return -1 }
+    text.len
+}
+
 pub fn replacement(a: *mem.Arena, uri: *u8, actions: *json.Value) -> *Fix {
     if !has_prefix(uri, "file:///") || !has_suffix(uri, ".jhp") { return null }
     let action = only(actions, json.ARRAY)
@@ -69,25 +81,20 @@ pub fn replacement(a: *mem.Arena, uri: *u8, actions: *json.Value) -> *Fix {
     let span = json.field(change, "range")
     let text = json.get(change, "newText")
     if span == null || text == null || change.first.next.next != null { return null }
-    let n = length(text)
-    if n == 0 || n > 256 { return null }
+    let value = str(text)
     let first = json.field(span, "start")
     let last = json.field(span, "end")
     let row = coordinate(first, "line")
     let start = coordinate(first, "character")
     let end = coordinate(last, "character")
     if row < 0 || row != coordinate(last, "line") || start < 0 || end < start || end - start > 256 { return null }
-    var display = n
-    if start == 0 && end == 0 {
-        if !has_suffix(text, "\n") { return null }
-        display -= if has_suffix(text, "\r\n") { 2 } else { 1 }
-        if !standard_import(str(text)[..display]) { return null }
-    } else if end == start || contains(str(text), "\n") || contains(str(text), "\r") { return null }
+    let display = display_length(value, start, end)
+    if display < 0 { return null }
     let fix = mem.alloc_one(Fix, a)
     fix.row = row
     fix.start = start
     fix.end = end
-    fix.text = mem.substring(a, text, n)
-    fix.after = if display == n { fix.text } else { mem.substring(a, text, display) }
+    fix.text = mem.substring(a, text, value.len)
+    fix.after = if display == value.len { fix.text } else { mem.substring(a, text, display) }
     fix
 }

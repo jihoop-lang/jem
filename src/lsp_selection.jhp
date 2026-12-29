@@ -71,19 +71,21 @@ fn selection_ranges(c: *Client, result: *json.Value) -> bool {
     let first = if backward { r.action.point } else { r.action.mark }
     let last = if backward { r.action.mark } else { r.action.point }
     if p.offset > first { return false }
-    let steps = mem.alloc_array(SelectionStep, r.storage, n + 1)
-    var count = 1 // The UI saves the original selection in slot zero.
+    let steps = vec.new(SelectionStep, r.storage)
+    vec.reserve(steps, n + 1)
+    vec.push(steps, zeroed(SelectionStep)) // The UI saves the original selection in slot zero.
+    var previous_start = -1
     for i in 0..n {
         let prev = p.offset
         if !seek_selection(c.job, &p, json.field(ranges[i], "end")) || p.offset < first { return false }
         let start = &starts[i]
-        if i > 0 && prev == p.offset && starts[i - 1].offset == start.offset { return false }
+        if prev == p.offset && previous_start == start.offset { return false }
+        previous_start = start.offset
         if p.offset < last || (p.offset == last && start.offset == first) { continue }
-        steps[count] = if backward {
+        vec.push(steps, if backward {
             SelectionStep { point: start.offset, mark: p.offset, row: start.row, goal: -1 }
-        } else { SelectionStep { point: p.offset, mark: start.offset, row: p.row, goal: -1 } }
-        count += 1
+        } else { SelectionStep { point: p.offset, mark: start.offset, row: p.row, goal: -1 } })
     }
-    r.selection = slice_from(steps, count)
+    r.selection = vec.view(steps)
     true
 }

@@ -72,8 +72,11 @@ pub fn bounds(p: *Picture, box: ui.Rect) -> ui.Rect {
 pub fn percent(p: *Picture, box: ui.Rect) -> i64 {
     if p.zoom != 0 { return p.zoom }
     let r = bounds(p, box)
-    if p.width >= p.height { return (r.width*100 + p.width/2)/p.width }
-    (r.height*100 + p.height/2)/p.height
+    let width = p.width
+    let height = p.height
+    if width <= 0 || height <= 0 { return 0 }
+    if width >= height { return (r.width*100 + width/2)/width }
+    (r.height*100 + height/2)/height
 }
 
 pub fn reset(p: *Picture, zoom: i64) {
@@ -92,17 +95,20 @@ pub fn pan(p: *Picture, box: ui.Rect, dx: i64, dy: i64) {
 // Keep the image pixel under the pointer still during a wheel zoom.
 pub fn zoom(p: *Picture, box: ui.Rect, x: i64, y: i64, enlarge: bool) {
     let before = bounds(p, box)
-    if before.width == 0 || before.height == 0 { return }
+    let width = before.width
+    let height = before.height
+    if width <= 0 || height <= 0 { return }
     let old = percent(p, box)
     let size = if p.width > p.height { p.width } else { p.height }
+    if size <= 0 { return }
     let maximum = limit(104857600/size, 1, 819200)
     let next = if enlarge { (old*5+3)/4 } else { old*4/5 }
     reset(p, limit(next, 1, maximum))
     let after = bounds(p, box)
-    let px = limit(x - before.x, 0, before.width)
-    let py = limit(y - before.y, 0, before.height)
-    pan(p, box, before.x + px - after.x - (px * after.width + before.width/2) / before.width,
-                before.y + py - after.y - (py * after.height + before.height/2) / before.height)
+    let px = limit(x - before.x, 0, width)
+    let py = limit(y - before.y, 0, height)
+    pan(p, box, before.x + px - after.x - (px * after.width + width/2) / width,
+                before.y + py - after.y - (py * after.height + height/2) / height)
 }
 
 pub fn pause(p: *Picture) {

@@ -45,11 +45,15 @@ fn respond(j: *Editor, a: *mem.Arena) -> bool {
 fn dispatch(j: *Editor) {
     let a = mem.arena()
     let ready = mem.buffer(a)
-    for i in 0..j.keys {
+    for i in 0..j.bindings.len {
+        if i >= j.keys { break }
         let binding = j.bindings[i]
         append(ready, format(a, f"@key {binding.key} {binding.name}\n"))
     }
-    for i in 0..j.count { append(ready, format(a, f"@command {j.commands[i].name}\n")) }
+    for i in 0..j.commands.len {
+        if i >= j.count { break }
+        append(ready, format(a, f"@command {j.commands[i].name}\n"))
+    }
     append(ready, "@ready\n")
     if write_all(4, ready.data, ready.len) {
         mem.reset_arena(a)

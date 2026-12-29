@@ -3,12 +3,13 @@ import "../../jterm/testing/terminal.jhp" { line }
 import "../testing/window.jhp" { shell, ready, toggle, screenshot, finish }
 import std.task { Context, getenv }
 import std.testing { expect }
+import "../testing/pixels.jhp" as px
 
 fn yellow(img: str) -> bool {
     for y in 48..71 {
         for x in 14..34 {
-            let i = (y * 980 + x) * 4
-            if img[i + 2] > 180 && img[i + 1] > 120 && img[i] < 100 { return true }
+            let color = px.at(img, 980, x, y)
+            if color >> 16 > 180 && (color >> 8 & 255) > 120 && (color & 255) < 100 { return true }
         }
     }
     false

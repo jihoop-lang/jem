@@ -5,6 +5,7 @@ import "status.jhp" as state
 import "preview.jhp" as view
 import std.arena as mem
 import std.bytes *
+import std.vec
 import std.atomic
 import libjihoop.linux *
 
@@ -90,11 +91,9 @@ fn list_paths(a: *mem.Arena, t: *Target, action: i64) -> *u8 {
 // Porcelain has the index object ID but no digest of a modified worktree
 // file. Check the bytes again before adding, without writing any objects.
 fn fingerprint(c: *git.Client, a: *mem.Arena, t: *Target) -> *u8 {
-    let args = mem.alloc_array(*u8, a, t.count + 3)
-    args[0] = "hash-object"
-    args[1] = "--no-filters"
-    args[2] = "--"
-    var n = 3
+    let args = vec.new(*u8, a)
+    vec.reserve(args, t.count + 3)
+    vec.append(args, ["hash-object", "--no-filters", "--"])
     let b = mem.buffer(a)
     var i = 0
     while i < t.count {
@@ -102,7 +101,7 @@ fn fingerprint(c: *git.Client, a: *mem.Arena, t: *Target) -> *u8 {
         let info = os_file_info(path, false)
         mem.append_int(b, info.mode)
         mem.push(b, ':')
-        if info.kind == OS_REGULAR { args[n] = t.paths[i]; n += 1 }
+        if info.kind == OS_REGULAR { vec.push(args, t.paths[i]) }
         else if info.kind == OS_SYMLINK {
             let link = mem.alloc(a, 4096)
             let size = os_readlink(path, link, 4096)
@@ -114,8 +113,8 @@ fn fingerprint(c: *git.Client, a: *mem.Arena, t: *Target) -> *u8 {
         mem.push(b, 10)
         i += 1
     }
-    if n > 3 {
-        let hashes = git.read(c, a, t.repo.path, slice_from(args, n))
+    if args.len > 3 {
+        let hashes = git.read(c, a, t.repo.path, vec.view(args))
         if hashes.error != null { return null }
         mem.append(b, hashes.data, hashes.len)
     }
@@ -214,12 +213,14 @@ fn perform(c: *git.Client, a: *mem.Arena, t: *Target, action: i64) -> *u8 {
         if t.message[0] == 0 { return "Missing commit message" }
         result = git.execute(c, a, r.path, ["commit", "-m", t.message], 60000)
     } else {
-        let args = mem.alloc_array(*u8, a, t.count + 3)
+        let count = t.count
+        if count < 1 || count > 2 * state.FILES { return "Invalid number of paths" }
+        let args = mem.alloc_slice(*u8, a, count + 3)
         args[0] = if action == STAGE { "add" } else { "reset" }
         args[1] = if action == STAGE { "-A" } else { "-q" }
         args[2] = "--"
-        mem.copy_array(*u8, args + 3, t.paths, t.count)
-        result = git.execute(c, a, r.path, slice_from(args, t.count + 3), 30000)
+        for i in 0..count { args[i + 3] = t.paths[i] }
+        result = git.execute(c, a, r.path, args, 30000)
     }
     if result.code == 0 { return null }
     result.error

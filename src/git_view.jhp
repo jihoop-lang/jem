@@ -87,10 +87,12 @@ fn git_toolbar(e: *Editor, g: layout.Layout) -> bool {
     let actions: [4]*u8 = ["Stage", "Unstage", "Commit", "Push"]
     let keys: [4]*u8 = ["S", "U", "C", "P"]
     let narrow = width < 780
-    if narrow && !git_button(e, 12, y, 124, mem.join(e.temp, labels[b.filter], "  F"), SELECTION, TEXT) { return false }
+    let current = b.filter
+    if current < 0 || current >= labels.len { return false }
+    if narrow && !git_button(e, 12, y, 124, mem.join(e.temp, labels[current], "  F"), SELECTION, TEXT) { return false }
     var i = 0
     while i < board.FILTERS && !narrow {
-        let active = b.filter == i
+        let active = current == i
         let color = if i == board.CONFLICTS && b.snapshot != null && b.snapshot.conflicts > 0 { RED } else if active { TEXT } else { SECONDARY }
         let x = 12 + i * g.filter
         if !git_button(e, x, y, g.filter - 4, labels[i], PANEL, color) { return false }
@@ -202,12 +204,16 @@ fn git_list(e: *Editor, g: layout.Layout) -> bool {
         } else if !git_row(e, g, y + 2, b.rows[i + top], active) { return false }
         i += 1
     }
-    if count > g.rows {
-        let track = g.bottom - g.top
-        let thumb = track * g.rows / count + 3
-        if !ui.fill(w, ui.rect(g.split - 5, g.top + (track - thumb) * top / (count - g.rows), 3, thumb), QUIET) { return false }
-    }
+    if !git_scrollbar(w, g.split - 5, g.top, g.bottom, g.rows, count, top) { return false }
     ui.fill(w, ui.rect(g.split - 1, g.top, 1, g.bottom - g.top), RULE)
+}
+
+fn git_scrollbar(w: *ui.Window, x: i64, start: i64, end: i64, visible: i64, count: i64, offset: i64) -> bool {
+    if visible <= 0 || count <= visible { return true }
+    let track = end - start
+    let thumb = track * visible / count + 3
+    let y = start + (track - thumb) * offset / (count - visible)
+    ui.fill(w, ui.rect(x, y, 3, thumb), QUIET)
 }
 
 fn git_summary(e: *Editor, r: *status.Repo) -> *u8 {
@@ -342,14 +348,7 @@ fn git_details(e: *Editor, g: layout.Layout) -> bool {
         if page == null || pos >= page.count { break }
         if !git_line(e, g, y, page.lines[pos], failed) { return false }
     }
-    let count = layout.detail_count(b)
-    if count > g.lines {
-        let h = g.bottom - g.detail
-        let thumb = g.lines * h / count + 3
-        let y = g.detail + (h - thumb) * b.offset / (count - g.lines)
-        if !ui.fill(w, ui.rect(w.width - 5, y, 3, thumb), QUIET) { return false }
-    }
-    true
+    git_scrollbar(w, w.width - 5, g.detail, g.bottom, g.lines, layout.detail_count(b), b.offset)
 }
 
 fn git_view(e: *Editor) -> bool {

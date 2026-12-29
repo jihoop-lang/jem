@@ -8,6 +8,7 @@ fn symbols(a: *mem.Arena, id: i64, params: *json.Value, step: i64) -> bool {
     if json.field(params, "position") != null { return false }
     if step == 0 { diagnostics(a, params) }
     let uri = json.get(json.field(params, "textDocument"), "uri")
+    if uri == null { return false }
     let first = join(a, [`{"name":"한","kind":12,"location":{"uri":`, json.encode_string(a, str(uri)),
             `,"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":6}}}}`], "")
     let second = replace(a, replace(a, first, "한", "two"), `"line":0`, `"line":1`)

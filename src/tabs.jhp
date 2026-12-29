@@ -57,7 +57,8 @@ pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
     r.count = available / 112
     if r.count < 1 { r.count = 1 }
     if r.count > w.count { r.count = w.count }
-    if r.count == 0 { return r }
+    let count = r.count
+    if count <= 0 { return r }
     let active = ws.index(w, w.active)
     if active >= r.count { r.start = active - r.count + 1 }
     // A shared width keeps close targets in place when focus changes.
@@ -69,7 +70,7 @@ pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
         if need > r.width { r.width = need }
     }
     if r.width > 220 { r.width = 220 }
-    if r.width * r.count > available { r.width = available / r.count }
+    if r.width * count > available { r.width = available / count }
     if r.width < 1 { r.width = 1 }
     r.plus = r.width * r.count
     r
@@ -79,9 +80,10 @@ pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
 // retire a tab, change the active buffer or resize the strip in between.
 pub fn hit(w: *ws.Workspace, r: Layout, x: i64, y: i64) -> Hit {
     if x < 0 || x >= r.right || y < 0 || y >= HEIGHT { return zeroed(Hit) }
-    if x < r.plus {
-        let b = w.items[r.start + x / r.width]
-        let close = b == w.active && x % r.width >= r.width - CLOSE
+    let width = r.width
+    if x < r.plus && width > 0 {
+        let b = w.items[r.start + x / width]
+        let close = b == w.active && x % width >= width - CLOSE
         return Hit { action: if close { Close } else { Select }, id: b.d.id }
     }
     let action = if x >= r.commands { Commands } else if x >= r.buffers { Buffers }

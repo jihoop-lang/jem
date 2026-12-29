@@ -4,16 +4,16 @@ import std.arena as mem
 import std.bytes { equal, equal_bytes }
 import std.io { exit, write_all }
 import std.json
-import std.string { to_c }
+import std.string { from_c, to_c }
 import std.text { join }
 import libjihoop.linux { os_read }
 
 fn receive(a: *mem.Arena) -> *json.Value {
     var p = zeroed(stream.Parser)
-    while p.used < p.header.len {
-        if os_read(0, &p.header[p.used], 1) != 1 { return null }
-        p.used += 1
-        if p.used < 4 || !equal_bytes(&p.header[p.used - 4], "\r\n\r\n", 4) { continue }
+    for i in 0..p.header.len {
+        if os_read(0, &p.header[i], 1) != 1 { return null }
+        if i < 3 || !equal_bytes(&p.header[i - 3], "\r\n\r\n", 4) { continue }
+        p.used = i + 1
         let size = stream.content_size(&p, 16384)
         if size <= 0 { return null }
         let data = mem.alloc(a, size)
@@ -40,7 +40,7 @@ pub fn reply(a: *mem.Arena, id: i64, result: str) {
 pub fn diagnostics(a: *mem.Arena, params: *json.Value) {
     let uri = json.field(json.field(params, "textDocument"), "uri")
     send(a, join(a, [`{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":`,
-                json.encode_string(a, str(json.text(uri))), `,"version":1,"diagnostics":[]}}`], ""))
+                json.encode_string(a, str(from_c(json.text(uri)))), `,"version":1,"diagnostics":[]}}`], ""))
 }
 
 pub fn serve(caps: str, query: *u8, respond: fn(*mem.Arena, i64, *json.Value, i64) -> bool) -> i64 {

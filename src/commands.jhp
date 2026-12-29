@@ -9,7 +9,7 @@ fn common(i: i64) -> *u8 {
     var names: [14]*u8 = ["new-buffer", "switch-buffer", "next-buffer", "previous-buffer", "kill-buffer",
                  "rename-buffer", "terminal", "new-terminal", "toggle-terminal-panel", "open-file",
                  "quit", "reload-config", "save-all-buffers", "workspace-git"]
-    if i < names.len { names[i] } else { null }
+    if i >= 0 && i < names.len { names[i] } else { null }
 }
 
 fn buffer_command(name: *u8) -> bool {
@@ -24,23 +24,30 @@ fn buffer_command(name: *u8) -> bool {
 }
 
 pub fn suggestion(m: *ext.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
-    var i = 0
     var n = 0
     var editing: [26]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "replace", "replace-all",
                    "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region",
                    "expand-selection", "shrink-selection",
                    "goto-definition", "goto-type-definition", "find-references", "goto-symbol", "go-back", "go-forward",
                    "show-hover", "show-signature", "complete-symbol", "quick-fix"]
-    let count = if read_only { 0 } else { m.count + editing.len }
+    if !read_only {
+        for i in 0..m.names.len {
+            if i >= m.count { break }
+            if m.keys[i] != null || !has_prefix(m.names[i], prefix) { continue }
+            if n == index { return m.names[i] }
+            n += 1
+        }
+        for name in editing {
+            if !has_prefix(name, prefix) { continue }
+            if n == index { return name }
+            n += 1
+        }
+    }
+    var i = 0
     while true {
-        var name: *u8 = null
-        if i >= count {
-            name = common(i - count)
-            if name == null { return null }
-        } else if i < m.count {
-            if m.keys[i] == null { name = m.names[i] }
-        } else { name = editing[i - m.count] }
-        if name != null && has_prefix(name, prefix) {
+        let name = common(i)
+        if name == null { return null }
+        if has_prefix(name, prefix) {
             if n == index { return name }
             n += 1
         }

@@ -322,15 +322,26 @@ pub fn restore(d: *Doc, place: *Bookmark) -> bool {
 
 struct Pattern { text: []u8, prefix: []i64 }
 
+// A mismatch falls back to the longest proper prefix of the matched bytes.
+fn advance(needle: []u8, prefix: []i64, matched: i64, c: u8) -> i64 {
+    var k = matched
+    while k >= 0 && k < needle.len {
+        if needle[k] == c { return k + 1 }
+        if k == 0 || k > prefix.len { break }
+        k = prefix[k - 1]
+    }
+    0
+}
+
 // Build one prefix table per search, including its wrapped portion.
 fn pattern(data: *u8, n: i64, a: *mem.Arena) -> Pattern {
+    if data == null || n <= 0 { return zeroed(Pattern) }
     let needle = slice_from(data, n)
-    let prefix = slice_from(mem.alloc_array(i64, a, n), n)
+    let prefix = mem.alloc_slice(i64, a, n)
     var i = 1
     var k = 0
     while i < n {
-        while k > 0 && needle[k] != needle[i] { k = prefix[k - 1] }
-        if needle[k] == needle[i] { k += 1 }
+        k = advance(needle, prefix, k, needle[i])
         prefix[i] = k
         i += 1
     }
@@ -355,15 +366,14 @@ fn search(d: *Doc, q: *Pattern, from: i64, until: i64, backward: bool) -> i64 {
     let n = q.text.len
     let needle = q.text
     let prefix = q.prefix
+    if n <= 0 || n > prefix.len { return -1 }
     var i = from
     var left = from
     var right = from
     var k = 0
     var found = -1
     while i < d.size && i - k < until {
-        let c = *at(d, i)
-        while k > 0 && needle[k] != c { k = prefix[k - 1] }
-        if needle[k] == c { k += 1 }
+        k = advance(needle, prefix, k, *at(d, i))
         i += 1
         if k == n {
             left = match_boundary(d, left, i - n)
@@ -373,7 +383,7 @@ fn search(d: *Doc, q: *Pattern, from: i64, until: i64, backward: bool) -> i64 {
                 if !backward { return left }
                 found = left
             }
-            k = prefix[k - 1]
+            k = prefix[n - 1]
         }
     }
     found
@@ -392,10 +402,11 @@ pub fn highlights(a: *mem.Arena, d: *Doc, input: *mem.Buffer, top: i64) -> Highl
         // overlaps itself, an earlier match may exclude that one. Use the
         // same starting point as Replace All so scrolling cannot alter
         // which occurrences are shown.
-        for i in 0..input.len {
+        let prefix = h.query.prefix
+        for ch in h.query.text {
             if h.from == 0 { break }
-            if input.data[i] != '\n' { continue }
-            if h.query.prefix[input.len - 1] > 0 { h.from = 0; break }
+            if ch != '\n' { continue }
+            if prefix.len > 0 && prefix[prefix.len - 1] > 0 { h.from = 0; break }
             h.from = start(d, h.from - 1)
         }
     }

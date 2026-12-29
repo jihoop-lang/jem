@@ -98,7 +98,7 @@ program unexecuted. Safe mode disables this integration.
 | Keys | Alt+X command | Action |
 | --- | --- | --- |
 | F12 | `goto-definition` | Open a declaration, including a function from another open module |
-| Ctrl+F12 | `goto-type-definition` | Visit the inferred struct or enum with Jihoop 0.21.0 |
+| Ctrl+F12 | `goto-type-definition` | Visit the declaration of the inferred struct or enum |
 | Shift+F12 | `find-references` | List uses of the name at the cursor |
 | Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
 | Ctrl+E | `expand-selection` | Select the next enclosing part of the code |
@@ -123,7 +123,7 @@ In `println(square(4))`, put the cursor just before `4`. Press **Ctrl+E**
 to select `4`, again for `(4)`, and once more for `square(4)`. Press
 **Ctrl+Shift+E** to go back one step. If you start with text selected,
 Jem keeps the whole selection inside each larger range. Both commands
-preserve undo history and use `selectionRangeProvider` in Jihoop 0.23.0 or later.
+preserve undo history and use the language server's `selectionRangeProvider`.
 
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.

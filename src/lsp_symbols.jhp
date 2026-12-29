@@ -42,12 +42,43 @@ fn checked_names(text: *u8, choices: []Choice) -> bool {
     true
 }
 
+fn read_symbol(r: *Result, file: *Revision, item: *json.Value, detail: *mem.Buffer,
+               remaining: i64, out: *Choice) -> i64 {
+    let name = json.get(item, "name")
+    let kind = symbol_kind(json.integer(json.field(item, "kind")))
+    let location = json.field(item, "location")
+    let uri = json.get(location, "uri")
+    if name == null || name[0] == 0 || kind == null || uri == null || !equal(file.uri, uri) { return -1 }
+    let n = length(name)
+    if n > remaining { return -1 }
+    for i in 0..n { if name[i] <= 32 || name[i] == 127 { return -1 } }
+    let range = json.field(location, "range")
+    let start = json.field(range, "start")
+    let end = json.field(range, "end")
+    let line = coordinate(start, "line")
+    let column = coordinate(start, "character")
+    if line < 0 || column < 0 || line != coordinate(end, "line") ||
+        column + n != coordinate(end, "character") { return -1 }
+    let target = mem.alloc_one(Location, r.storage)
+    *target = Location { path: file.name, line, column }
+    detail.len = 0
+    mem.append_string(detail, kind)
+    mem.append_string(detail, "  ")
+    append_position(detail, line, column)
+    *out = Choice { label: mem.substring(r.storage, name, n),
+        detail: mem.substring(r.storage, detail.data, detail.len), target }
+    n
+}
+
 fn symbols(c: *Client, result: *json.Value) -> bool {
     if result == null { return false }
     if result.kind == json.NIL { return true }
     if result.kind != json.ARRAY { return false }
     let r = c.next
-    let file = &r.files[c.job.active]
+    let files = revisions(r)
+    let active = c.job.active
+    if active < 0 || active >= files.len { return false }
+    let file = &files[active]
     var item = result.first
     var count = 0
     while item != null {
@@ -55,41 +86,22 @@ fn symbols(c: *Client, result: *json.Value) -> bool {
         count += 1
         item = item.next
     }
-    r.choices = slice_from(mem.alloc_array(Choice, r.storage, count), count)
+    let choices = mem.alloc_slice(Choice, r.storage, count)
     let detail = mem.buffer(c.job.wire)
     var bytes = 0
     item = result.first
-    while item != null {
-        let name = json.get(item, "name")
-        let kind = symbol_kind(json.integer(json.field(item, "kind")))
-        let location = json.field(item, "location")
-        let uri = json.get(location, "uri")
-        if name == null || name[0] == 0 || kind == null || uri == null || !equal(file.uri, uri) { return false }
-        let n = length(name)
-        bytes += n
-        if bytes > doc.LIMIT { return false }
-        for i in 0..n { if name[i] <= 32 || name[i] == 127 { return false } }
-        let range = json.field(location, "range")
-        let start = json.field(range, "start")
-        let end = json.field(range, "end")
-        let line = coordinate(start, "line")
-        let column = coordinate(start, "character")
-        if line < 0 || column < 0 || line != coordinate(end, "line") ||
-            column + n != coordinate(end, "character") { return false }
-        let target = mem.alloc_one(Location, r.storage)
-        *target = Location { path: file.name, line, column }
-        detail.len = 0
-        mem.append_string(detail, kind)
-        mem.append_string(detail, "  ")
-        append_position(detail, line, column)
-        r.choices[r.offered] = Choice { label: mem.substring(r.storage, name, n),
-            detail: mem.substring(r.storage, detail.data, detail.len), target }
-        r.offered += 1
+    for slot in 0..choices.len {
+        let size = read_symbol(r, file, item, detail, doc.LIMIT - bytes, &choices[slot])
+        if size < 0 { return false }
+        bytes += size
         item = item.next
     }
+    sort.by(choices, earlier)
+    if !checked_names(c.job.active_text, choices) { return false }
+    r.choices = choices
+    r.offered = count
     // Jihoop stops at either limit without a separate truncation flag.
     r.symbol_limit = count == MAX_SYMBOLS || c.job.frame_bytes >= MAX_SYMBOL_RESPONSE
     r.locations = count
-    sort.by(r.choices, earlier)
-    checked_names(c.job.active_text, r.choices)
+    true
 }

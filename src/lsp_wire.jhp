@@ -49,10 +49,10 @@ fn read(c: *Client) -> *json.Value {
     let a = c.job.wire
     mem.reset_arena(a)
     let p = mem.alloc_one(stream.Parser, a)
-    while p.used < p.header.len {
-        if !transfer(c, &p.header[p.used], 1, false) { return null }
-        p.used += 1
-        if p.used < 4 || !equal_bytes(&p.header[p.used - 4], "\r\n\r\n", 4) { continue }
+    for i in 0..p.header.len {
+        if !transfer(c, &p.header[i], 1, false) { return null }
+        if i < 3 || !equal_bytes(&p.header[i - 3], "\r\n\r\n", 4) { continue }
+        p.used = i + 1
         let n = stream.content_size(p, MAX_FRAME)
         if n <= 0 { return null }
         let data = mem.alloc(a, n)
@@ -90,8 +90,9 @@ fn diagnostics(r: *Result, params: *json.Value) -> bool {
     let uri = json.get(params, "uri")
     let version = json.integer(json.field(params, "version"))
     if uri == null || version == json.INVALID { return true }
-    for i in 0..r.count {
-        let file = &r.files[i]
+    let files = revisions(r)
+    for i in 0..files.len {
+        let file = &files[i]
         if file.generation != version || !equal(file.uri, uri) { continue }
         let list = json.field(params, "diagnostics")
         if list == null || list.kind != json.ARRAY { return false }
@@ -234,6 +235,7 @@ fn queries_document(r: *Result) -> bool {
 }
 
 fn changed(c: *Client, i: i64) -> bool {
+    if i < 0 || i >= c.next.files.len { return false }
     let file = &c.next.files[i]
     let change = &c.job.files[i]
     if change.text == null && !change.saved { return true }
@@ -275,7 +277,8 @@ fn quick_fix(c: *Client, file: *Revision) -> bool {
 }
 
 fn discard_locations(r: *Result, reason: *u8) {
-    for i in 0..r.offered { r.choices[i] = zeroed(Choice) }
+    let choices = offered_choices(r)
+    for i in 0..choices.len { choices[i] = zeroed(Choice) }
     r.offered = 0
     r.locations = 0
     r.location_error = reason
@@ -305,9 +308,11 @@ fn append_position(b: *mem.Buffer, line: i64, column: i64) {
 // fits the entire request's budget. A later short path cannot skip ahead.
 fn keep_location(c: *Client, name: *u8, line: i64, col: i64) {
     let r = c.next
-    let keep = r.locations == r.offered && r.offered < r.choices.len
+    let choices = r.choices
+    let index = r.offered
+    let keep = r.locations == index
     r.locations += 1
-    if !keep { return }
+    if !keep || index < 0 || index >= choices.len { return }
     let label = mem.buffer(c.job.wire)
     mem.append_string(label, if r.action.kind == REFERENCES { name } else { path.base(name) })
     append_position(label, line, col)
@@ -317,8 +322,8 @@ fn keep_location(c: *Client, name: *u8, line: i64, col: i64) {
     let target = mem.alloc_one(Location, r.storage)
     let detail = mem.substring(r.storage, name, n)
     *target = Location { path: detail, line, column: col }
-    r.choices[r.offered] = Choice { label: mem.substring(r.storage, label.data, label.len), detail, target }
-    r.offered += 1
+    choices[index] = Choice { label: mem.substring(r.storage, label.data, label.len), detail, target }
+    r.offered = index + 1
 }
 
 fn locations(c: *Client, result: *json.Value) -> bool {
@@ -382,16 +387,21 @@ fn signatures(r: *Result, result: *json.Value) -> bool {
     if list == null || list.kind != json.ARRAY { return false }
     let selected = coordinate(result, "activeSignature")
     let active = coordinate(result, "activeParameter")
+    let choices = r.choices
     var item = list.first
     var i = 0
     while item != null && i < 8 {
         let label = clean(r.storage, json.field(item, "label"), 500)
         if label[0] != 0 {
             let detail = parameter(r.storage, item, active)
-            let index = if i == selected { 0 } else { r.offered }
-            if index != r.offered { r.choices[r.offered] = r.choices[0] }
-            r.choices[index] = Choice { label, detail, target: null }
-            r.offered += 1
+            let index = r.offered
+            if index < 0 || index >= choices.len { return false }
+            let entry = Choice { label, detail, target: null }
+            if i == selected && index > 0 {
+                choices[index] = choices[0]
+                choices[0] = entry
+            } else { choices[index] = entry }
+            r.offered = index + 1
         }
         i += 1
         item = item.next
@@ -412,17 +422,20 @@ fn answer(c: *Client, result: *json.Value) -> bool {
         if result.kind != json.ARRAY { return false }
         var item = result.first
         var total = 0
-        while item != null && r.offered < r.choices.len {
+        let choices = r.choices
+        var n = 0
+        while item != null && n < choices.len {
             let label = json.get(item, "label")
             if label != null && label[0] != 0 && length(label) <= 256 {
                 let detail = clean(r.storage, json.field(item, "detail"), 120)
                 total += length(label) + length(detail) + 2
                 if total > MAX_CHOICES_BYTES { break }
-                r.choices[r.offered] = Choice { label: mem.substring(r.storage, label, length(label)), detail, target: null }
-                r.offered += 1
+                choices[n] = Choice { label: mem.substring(r.storage, label, length(label)), detail, target: null }
+                n += 1
             }
             item = item.next
         }
+        r.offered = n
     }
     true
 }
@@ -437,13 +450,15 @@ fn synchronize(c: *Client) -> bool {
     r.can_expand = c.can_expand
     let cwd = path.cwd(job.arena)
     if cwd == null { return false }
-    for i in 0..r.count {
-        let file = &r.files[i]
+    let files = revisions(r)
+    for i in 0..files.len {
+        let file = &files[i]
         file.uri = path.file_uri(r.storage, path.join(job.arena, cwd, file.name))
     }
     if c.last != null && c.last.ok {
-        for i in 0..c.last.count {
-            let old = &c.last.files[i]
+        let previous_files = revisions(c.last)
+        for i in 0..previous_files.len {
+            let old = &previous_files[i]
             if previous(r, old.id, old.name) != null { continue }
             let close = document(c, "textDocument/didClose", old.uri, false)
             mem.append_string(close, "}}")
@@ -451,13 +466,14 @@ fn synchronize(c: *Client) -> bool {
         }
     }
     // Open unsaved dependencies before their active importer.
-    for i in 0..r.count {
-        if job.active != i && !changed(c, i) { return false }
+    let active = job.active
+    for i in 0..files.len {
+        if active != i && !changed(c, i) { return false }
     }
     r.error = ""
-    if job.active < 0 { return true }
-    if !changed(c, job.active) { return false }
-    let file = &r.files[job.active]
+    if active < 0 { return true }
+    if active >= files.len || !changed(c, active) { return false }
+    let file = &files[active]
     if r.action.kind == FIX {
         if !quick_fix(c, file) { return false }
     } else if queries_document(r) && !query(c, file.uri, r.action.kind, job.row, job.col) { return false }

@@ -1,13 +1,13 @@
 // Only the reader thread touches framing state or JSON. The UI samples
 // independent atomic counters at most ten times a second, even under flood.
 import std.thread
+import std.text { split, ends_with, contains }
 import std.atomic { load_acquire, store_release }
 import std.arena as mem
 import std.bytes { ascii_lower, ascii_digit, equal_bytes, copy_bytes }
 import libjihoop.linux *
 import "diagnostics.jhp" as diagnostics
 
-const HEADER = 4096
 const BODY = 8388608
 
 pub struct Monitor {
@@ -19,34 +19,37 @@ pub struct Parser {
     header: [4096]u8, data: *u8, used: i64, length: i64
 }
 
+// Return zero for other fields and -1 for a malformed length.
+fn length_field(line: str, limit: i64) -> i64 {
+    let key = "content-length:"
+    if line.len < key.len { return 0 }
+    for i, c in key {
+        if ascii_lower(line[i]) != c { return 0 }
+    }
+    var value = 0
+    var digits = false
+    var trailing = false
+    for c in line[key.len..] {
+        if c == ' ' || c == 9 { trailing = digits; continue }
+        if trailing || !ascii_digit(c) { return -1 }
+        digits = true
+        value = value * 10 + c as i64 - 48
+        if value > limit { return -1 }
+    }
+    if value > 0 { value } else { -1 }
+}
+
 pub fn content_size(p: *Parser, limit: i64) -> i64 {
+    let used = p.used
+    if used < 4 || used > p.header.len { return -1 }
+    let header = str(p.header[..used])
+    if !ends_with(header, "\r\n\r\n") { return -1 }
     var result = 0
-    var i = 0
-    while i < p.used - 2 {
-        let start = i
-        while i < p.used && p.header[i] != 13 {
-            if p.header[i] == 10 { return -1 }
-            i += 1
-        }
-        if i + 1 >= p.used || p.header[i + 1] != 10 { return -1 }
-        if i - start >= 15 {
-            var j = 0
-            let key = "content-length:"
-            while j < 15 && ascii_lower(p.header[start + j]) == key[j] { j += 1 }
-            if j == 15 {
-                if result != 0 { return -1 }
-                j += start
-                while j < i && (p.header[j] == 32 || p.header[j] == 9) { j += 1 }
-                while j < i && ascii_digit(p.header[j]) {
-                    result = result * 10 + p.header[j] as i64 - 48
-                    if result > limit { return -1 }
-                    j += 1
-                }
-                while j < i && (p.header[j] == 32 || p.header[j] == 9) { j += 1 }
-                if j != i || result == 0 { return -1 }
-            }
-        }
-        i += 2
+    for _, line in split(header, "\r\n") {
+        if contains(line, "\r") || contains(line, "\n") { return -1 }
+        let n = length_field(line, limit)
+        if n < 0 || (n > 0 && result > 0) { return -1 }
+        if n > 0 { result = n }
     }
     result
 }
@@ -55,11 +58,12 @@ pub fn feed(p: *Parser, m: *Monitor, data: *u8, n: i64) -> bool {
     var i = 0
     while i < n {
         if p.length == 0 {
-            if p.used >= HEADER { return false }
-            p.header[p.used] = data[i]
-            p.used += 1
+            let at = p.used
+            if at < 0 || at >= p.header.len { return false }
+            p.header[at] = data[i]
+            p.used = at + 1
             i += 1
-            if p.used >= 4 && equal_bytes(&p.header[p.used - 4], "\r\n\r\n", 4) {
+            if at >= 3 && equal_bytes(&p.header[at - 3], "\r\n\r\n", 4) {
                 p.length = content_size(p, BODY)
                 if p.length <= 0 { return false }
                 p.used = 0

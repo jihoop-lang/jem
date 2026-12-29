@@ -1,7 +1,7 @@
 import "../src/quickfix.jhp" { Fix, replacement }
 import std.task { Context }
 import std.json { decode, encode_string }
-import std.string { to_c }
+import std.string { from_c, to_c }
 import std.text { replace }
 import std.testing { expect, expect_equal }
 
@@ -35,8 +35,8 @@ fn imports(ctx: *Context) {
         expect_equal(fix.row, 3)
         expect_equal(fix.start, 0)
         expect_equal(fix.end, 0)
-        expect_equal(str(fix.text), text)
-        expect_equal(str(fix.after), line)
+        expect_equal(str(from_c(fix.text)), text)
+        expect_equal(str(from_c(fix.after)), line)
     }
     let valid = insertion(ctx, format(ctx.mem, f"{line}\n"))
     expect(check(ctx, replace(ctx.mem, valid, `"character":0`, `"character":1`)) == null)
@@ -61,7 +61,7 @@ pub fn safety(ctx: *Context) {
     expect_equal(fix.row, 3)
     expect_equal(fix.start, 9)
     expect_equal(fix.end, 10)
-    expect_equal(str(fix.text), "==")
+    expect_equal(str(from_c(fix.text)), "==")
     imports(ctx)
     for body in ["null", "[]", "[null]", `[{"command":"run"}]`] { expect(check(ctx, body) == null) }
     let action = OFFER[1..OFFER.len - 1]

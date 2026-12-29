@@ -6,6 +6,7 @@ import std.env
 import std.file
 import std.process
 import std.io { write_all }
+import std.string { from_c }
 import std.thread
 import std.atomic
 import libjihoop.linux *
@@ -38,19 +39,17 @@ pub fn init(h: *Host, a: *mem.Arena, entries: **u8, root: *u8, config: *u8) {
 }
 
 pub fn lookup(m: *Map, key: *u8) -> *u8 {
-    var i = 0
-    while i < m.count {
+    for i in 0..m.keys.len {
+        if i >= m.count { break }
         if m.keys[i] != null && equal(m.keys[i], key) { return m.names[i] }
-        i += 1
     }
     null
 }
 
 pub fn has(m: *Map, name: *u8) -> bool {
-    var i = 0
-    while i < m.count {
+    for i in 0..m.keys.len {
+        if i >= m.count { break }
         if m.keys[i] == null && equal(m.names[i], name) { return true }
-        i += 1
     }
     false
 }
@@ -114,7 +113,8 @@ fn send(h: *Host, b: *mem.Buffer) -> bool {
 }
 
 fn registration(m: *Map, line: *u8) -> bool {
-    if m.count >= 128 { return false }
+    let slot = m.count
+    if slot < 0 || slot >= m.names.len { return false }
     var key: *u8 = null
     var name = line
     if has_prefix(line, "@key ") {
@@ -132,9 +132,9 @@ fn registration(m: *Map, line: *u8) -> bool {
         if name[i] <= 32 || name[i] >= 127 { return false }
         i += 1
     }
-    if key != null { m.keys[m.count] = mem.substring(m.storage, key, length(key)) }
-    m.names[m.count] = mem.substring(m.storage, name, length(name))
-    m.count += 1
+    if key != null { m.keys[slot] = mem.substring(m.storage, key, length(key)) }
+    m.names[slot] = mem.substring(m.storage, name, length(name))
+    m.count = slot + 1
     true
 }
 
@@ -144,19 +144,19 @@ fn program(h: *Host, data: *u8, n: i64) -> bool {
     if n < 2 || data[0] == 0 || data[n - 1] != 0 { return false }
     copy_bytes(h.result, data, n)
     var i = 0
-    var count = 0
-    while i < n {
-        if count == 128 { return false }
+    for count in 0..h.args.len {
+        if i == n {
+            h.args[count] = null
+            h.argc = count
+            return true
+        }
         let arg = h.result + i
         let size = length(arg)
         if !doc.valid(arg, size) { return false }
         h.args[count] = arg
-        count += 1
         i += size + 1
     }
-    h.args[count] = null
-    h.argc = count
-    true
+    false
 }
 
 fn response(h: *Host, data: *u8, count: i64) -> bool {
@@ -220,7 +220,7 @@ fn include_config(b: *mem.Buffer, h: *Host) -> bool {
 fn literal(b: *mem.Buffer, value: *u8) {
     mem.push(b, 34)
     let digits = "0123456789abcdef"
-    for ch in str(value) {
+    for ch in from_c(value) {
         if ch < 32 || ch >= 127 || ch == '"' || ch == 92 {
             mem.append_string(b, "\\x")
             mem.push(b, digits[ch as i64 >> 4] as i64)

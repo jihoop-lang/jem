@@ -5,6 +5,8 @@ import std.task { Context }
 import std.testing { expect, expect_equal }
 import std.atomic { load_acquire }
 import std.bytes { length }
+import std.string { to_c }
+import std.text { repeat }
 import libjihoop.linux *
 
 fn frame(b: *mem.Buffer, body: *u8) {
@@ -12,6 +14,34 @@ fn frame(b: *mem.Buffer, body: *u8) {
     mem.append_int(b, length(body))
     mem.append_string(b, "\r\n\r\n")
     mem.append_string(b, body)
+}
+
+// Accept a full header with padded decimal length and reject malformed or duplicate fields.
+pub fn test_header(ctx: *Context) {
+    let a = ctx.mem
+    let p = mem.alloc_one(stream.Parser, a)
+    p.data = mem.alloc(a, 2)
+    var m = zeroed(stream.Monitor)
+    let fields = "\r\ncOnTeNt-LeNgTh:\t002 \t\r\n\r\n"
+    let padding = repeat(a, "x", p.header.len - fields.len - 2)
+    let valid = format(a, f"X:{padding}{fields}")
+    expect_equal(valid.len, p.header.len)
+    expect(stream.feed(p, &m, to_c(a, valid), valid.len))
+    expect(stream.feed(p, &m, "{}", 2))
+    expect_equal(m.messages, 1)
+    for header in ["Content-Length: 0", "Content-Length: 1 2", "Content-Length: 2x",
+                   "Content-Length: 2\r\nContent-Length: 2", "Other: y\nContent-Length: 2",
+                   "Content-Length: \t", "Content-Length: 2\rX", "Other: 2"] {
+        let bad = format(a, f"{header}\r\n\r\n")
+        p.used = 0
+        p.length = 0
+        expect(!stream.feed(p, &m, to_c(a, bad), bad.len))
+    }
+    let overflow = format(a, f"X:x{padding}{fields}")
+    p.used = 0
+    p.length = 0
+    expect(!stream.feed(p, &m, to_c(a, overflow), overflow.len))
+    expect_equal(m.messages, 1)
 }
 
 // Split UTF-8 and headers, skip bad JSON and reject oversized frames.

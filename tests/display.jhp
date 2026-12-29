@@ -24,7 +24,12 @@ fn row(d: *way.Display, path: str, code: str) -> str {
     way.request_close(w)
     expect_equal(way.wait(app), 0)
     let b = mem.buffer(ctx.mem)
-    for y in ed.TOP..ed.TOP + ed.CH { append(b, pixels[(y * width + ed.LEFT + 4) * 4..(y * width + 430) * 4]) }
+    for y in ed.TOP..ed.TOP + ed.CH {
+        let start = (y * width + ed.LEFT + 4) * 4
+        let end = (y * width + 430) * 4
+        if start < 0 || end < start || end > pixels.len { fail("incomplete first row"); return "" }
+        append(b, pixels[start..end])
+    }
     str(view(b))
 }
 

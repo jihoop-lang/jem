@@ -18,7 +18,7 @@ failed and review the compiler's suggestion before changing it.
 
 ## Install with Jihoop
 
-Put Git and [Jihoop 0.21.0 or later](https://jihoop-lang.github.io/jihoop/#install)
+Put Git and [Jihoop 0.26.0 or later](https://jihoop-lang.github.io/jihoop/#install)
 on `PATH` to install or build Jem 0.8.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
@@ -315,7 +315,7 @@ batch after 32,768 changes or 16 MiB of change data.
 Jem 0.8.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
-`command(jem, name, callback)`. Use Jihoop 0.21.0 or later to run them.
+`command(jem, name, callback)`. Use Jihoop 0.26.0 or later to run them.
 
 Save trusted Jihoop code in `$XDG_CONFIG_HOME/jem/init.jhp` (default
 `~/.config/jem/init.jhp`) and press **F5**. To try a temporary change,
@@ -344,6 +344,11 @@ window, run `out/jem --check-config examples/init.jhp`. This command executes
 the file's top-level code to validate the registrations. It skips your
 usual init file and does not call the registered commands. Only load code
 you trust. It runs with your user permissions.
+
+Jihoop checks callback code when you load the configuration. A line or
+selection can be empty, so check `c.text.len > 0` before reading its first
+byte with `c.text[0]`. If compilation fails on reload, Jem keeps your previous
+key bindings.
 
 ### Arguments and context
 
@@ -407,10 +412,10 @@ list. The filter is case-sensitive. **Ctrl+U** clears it. Use ↑ and ↓,
 Page Up and Page Down, or Home and End. Press Enter or click a row
 to visit it. Escape cancels without moving.
 
-Jihoop 0.21.0 sends references in batches. Jem counts up to 32,768
+Jihoop sends references in batches. Jem counts up to 32,768
 references across batches and waits for the final reply before showing
 the list. If a request fails, Jem discards the incomplete results.
-Jihoop 0.20.1 sends one reply. If it is too large to read, press **F1**
+If an older server sends a single reply too large to read, press **F1**
 to reconnect.
 
 The list keeps the first 128 locations or 60,000 bytes of paths and labels,
@@ -429,8 +434,8 @@ back to the original cursor or selection. You can start with a selection
 in either direction. Jem keeps up to 48 steps from one background request.
 Moving the cursor, changing tabs or editing an open `.jhp` file ends the sequence.
 
-Use Jihoop 0.23.0 or later for these commands. If the language server
-lacks `selectionRangeProvider`, Jem shows a notice and keeps the selection.
+If the language server lacks `selectionRangeProvider`, Jem shows a notice
+and keeps the selection.
 
 Open [outline.jhp](examples/outline.jhp) and press **Ctrl+Shift+O**
 (`goto-symbol`). **Symbols** lists the current file's checked declarations
@@ -440,7 +445,7 @@ to jump to the name. **Alt+Left** takes you back. Filtering, paging and
 cancelling work as in **References**.
 
 The outline omits fields, enum members and local variables, including script locals.
-Jihoop 0.20.1 and later return up to 8,192 symbols per file with a reply
+Jihoop returns up to 8,192 symbols per file with a reply
 limit of about 8 MiB. You can filter every returned row. **Server limit**
 means there may be more declarations than the server returned.
 
@@ -451,9 +456,9 @@ Jem can follow an inferred struct or enum type into an unsaved import.
 Built-in types such as `i64` have no declaration to visit.
 
 **Ctrl+F12** requires a Jihoop language server that advertises
-`typeDefinitionProvider`. Set `JIHOOP` to the path of Jihoop 0.21.0 or later
-before starting Jem. With Jihoop 0.20.1, Jem shows a notice and keeps
-your cursor in place. **F12** still works.
+`typeDefinitionProvider`. Set `JIHOOP` to the path of Jihoop 0.26.0 or later
+before starting Jem. If the server lacks this capability, Jem shows a
+notice and keeps your cursor in place. **F12** still works.
 
 On the `x` in `Point { x }`, **F12** offers both the local variable and the
 field declaration. The **Go to** list shows each file, line and UTF-8 byte

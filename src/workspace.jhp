@@ -7,6 +7,7 @@ import image as codec
 import jterm
 import tui
 import std.arena as mem
+import std.vec
 import std.bytes *
 
 pub struct Buffer {
@@ -207,29 +208,23 @@ fn matches(b: *Buffer, query: *u8) -> bool {
 // Prefer an exact name or the previous buffer. Keep the remaining
 // matches in tab order, with the current buffer last.
 pub fn choices(w: *Workspace, query: *u8, arena: *mem.Arena) -> []*Buffer {
-    let rows = mem.alloc_array(*Buffer, arena, w.count + 1)
+    let rows = vec.new(*Buffer, arena)
+    vec.reserve(rows, w.count)
     var first = other(w)
     var i = 0
     while query[0] != 0 && i < w.count {
         if equal(name(w.items[i]), query) { first = w.items[i]; break }
         i += 1
     }
-    var n = 0
-    if first != null && matches(first, query) {
-        rows[n] = first
-        n += 1
-    }
+    if first != null && matches(first, query) { vec.push(rows, first) }
     i = 0
     while i < w.count {
         let b = w.items[i]
-        if b != first && b != w.active && matches(b, query) {
-            rows[n] = b
-            n += 1
-        }
+        if b != first && b != w.active && matches(b, query) { vec.push(rows, b) }
         i += 1
     }
-    if w.active != null && w.active != first && matches(w.active, query) { rows[n] = w.active; n += 1 }
-    slice_from(rows, n)
+    if w.active != null && w.active != first && matches(w.active, query) { vec.push(rows, w.active) }
+    vec.view(rows)
 }
 
 fn release(b: *Buffer) {

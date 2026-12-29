@@ -5,29 +5,32 @@ import std.string { append, view }
 import std.text { collect, ends_with, lines, replace, upper, lower }
 
 fn before(left: str, right: str) -> bool {
-    var i = 0
-    while i < left.len && i < right.len {
-        if left[i] != right[i] { return left[i] < right[i] }
-        i += 1
+    for i, c in left {
+        if i >= right.len { return false }
+        if c != right[i] { return c < right[i] }
     }
     left.len < right.len
 }
 
 fn sorted(c: *Context) -> Reply {
-    let rows = collect(c.mem, lines(c.text))
+    let text = c.text
+    let rows = collect(c.mem, lines(text))
     by(rows, before)
     // Reorder just the content. Keep mixed endings in their original
     // positions, including the final break before an unselected line.
     let out = mem.buffer(c.mem)
-    var row = 0
-    for i, ch in c.text {
-        if ch != '\n' { continue }
-        append(out, rows[row])
-        let start = if i > 0 && c.text[i - 1] == '\r' { i - 1 } else { i }
-        append(out, c.text[start..i + 1])
-        row += 1
+    var i = 0
+    for row in rows {
+        append(out, row)
+        while i < text.len {
+            let ch = text[i]
+            i += 1
+            if ch == '\n' {
+                append(out, if i >= 2 && text[i - 2] == '\r' { "\r\n" } else { "\n" })
+                break
+            }
+        }
     }
-    if row < rows.len { append(out, rows[row]) }
     edit(str(view(out)))
 }
 
@@ -37,9 +40,11 @@ fn duplicate(c: *Context) -> Reply {
 }
 
 fn comment(c: *Context) -> Reply {
-    let end = if ends_with(c.text, "\n") { c.text.len - 1 } else { c.text.len }
-    let body = replace(c.mem, c.text[..end], "\n", "\n// ")
-    edit(format(c.mem, f"// {body}{c.text[end..]}"))
+    let text = c.text
+    let content = if text.len > 0 && text[text.len - 1] == '\n' { text[..text.len - 1] } else { text }
+    let body = replace(c.mem, content, "\n", "\n// ")
+    let ending = if content.len < text.len { "\n" } else { "" }
+    edit(format(c.mem, f"// {body}{ending}"))
 }
 
 pub fn defaults(compiler: str) -> *Editor {

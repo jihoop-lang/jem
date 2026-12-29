@@ -46,29 +46,37 @@ fn room(j: *Editor) {
 pub fn command(j: *Editor, name: str, callback: fn(*Context) -> Reply) {
     validate(name)
     if callback == null { fatal("missing command callback") }
-    for i in 0..j.count {
+    for i in 0..j.commands.len {
+        if i == j.count {
+            room(j)
+            j.commands[i] = Command { name, callback }
+            j.count += 1
+            return
+        }
         if j.commands[i].name == name { j.commands[i].callback = callback; return }
     }
-    room(j)
-    j.commands[j.count] = Command { name, callback }
-    j.count += 1
+    fatal("too many commands and bindings")
 }
 
 pub fn bind(j: *Editor, key: str, name: str) {
     validate(name)
-    if key.len == 0 { fatal("expected a key") }
+    if key.len < 1 { fatal("expected a key") }
     let prefix = key[..key.len - 1]
     let c = key[key.len - 1]
     if c < 'a' || c > 'z' || (prefix != "C-" && prefix != "C-S-" && prefix != "M-") {
         fatal("expected C-letter, C-S-letter or M-letter")
     }
     if key == "M-x" || key == "C-p" || key == "C-g" { fatal("reserved editor key") }
-    for i in 0..j.keys {
+    for i in 0..j.bindings.len {
+        if i == j.keys {
+            room(j)
+            j.bindings[i] = Binding { key, name }
+            j.keys += 1
+            return
+        }
         if j.bindings[i].key == key { j.bindings[i].name = name; return }
     }
-    room(j)
-    j.bindings[j.keys] = Binding { key, name }
-    j.keys += 1
+    fatal("too many commands and bindings")
 }
 
 pub fn edit(text: str) -> Reply { Reply { kind: 'E', text } }
@@ -91,7 +99,8 @@ pub fn terminal(c: *Context, argv: []str) -> Reply {
 
 pub fn invoke(c: *Context, name: str, text: str) -> Reply {
     let j = c.editor
-    for i in 0..j.count {
+    for i in 0..j.commands.len {
+        if i >= j.count { break }
         let cmd = j.commands[i]
         if cmd.name == name {
             var next = *c

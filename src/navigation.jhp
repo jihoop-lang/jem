@@ -3,13 +3,17 @@
 struct Jump { source: doc.Bookmark, target: doc.Bookmark }
 struct Navigation { entries: [64]Jump, first: i64, index: i64, count: i64 }
 
+// The fixed-size jump ring has a power-of-two capacity.
+fn jump_at(h: *Navigation, slot: i64) -> *Jump {
+    &h.entries[(h.first + slot) & (h.entries.len - 1)]
+}
+
 fn remember_jump(h: *Navigation, source: doc.Bookmark, target: *doc.Doc) {
     if h.index == h.entries.len {
         h.first = (h.first + 1) % h.entries.len
         h.index -= 1
     }
-    let at = (h.first + h.index) % h.entries.len
-    h.entries[at] = Jump { source, target: doc.bookmark(target) }
+    *jump_at(h, h.index) = Jump { source, target: doc.bookmark(target) }
     h.index += 1
     h.count = h.index
 }
@@ -97,7 +101,7 @@ fn navigate(e: *Editor, forward: bool) {
     var i = h.index
     while (forward && i < h.count) || (!forward && i > 0) {
         let slot = if forward { i } else { i - 1 }
-        let jump = &h.entries[(h.first + slot) % h.entries.len]
+        let jump = jump_at(h, slot)
         let place = if forward { &jump.target } else { &jump.source }
         i = if forward { i + 1 } else { i - 1 }
         // Only live IDs can match. Reopening a path creates a new buffer.

@@ -137,12 +137,13 @@ pub fn test_images(ctx: *Context) {
     way.key(w, "Space")
     let stopped = pixel(w, 915, 645, design.CONTROL)
     // Force a repaint while paused past both frame deadlines.
-    let i = (70 * 980 + 230) * 4
+    let paused = px.at(stopped, 980, 230, 70)
+    expect(paused == red || paused == white)
     sleep_ms(90)
     let before = way.info(w).frame
     way.key(w, "Right")
     way.after(w, before)
-    expect(way.pixels(w)[i..i + 4] == stopped[i..i + 4])
+    expect_equal(px.at(way.pixels(w), 980, 230, 70), paused)
     way.key(w, "Space")
     pixel(w, 230, 70, red)
     pixel(w, 230, 70, white)
@@ -163,23 +164,21 @@ pub fn test_inline(ctx: *Context) {
     let w = way.window(d, "Jem", app)
     way.key(w, "Ctrl+Shift+\x60")
     line(w, "printf '\\033[2J\\033[H\\033_Ga=T,f=24,s=1,v=1,c=6,q=2;AP8A\\033\\\\\\r\\n'")
-    let top = (70 * 980 + 360) * 4
-    let bottom = (410 * 980 + 16) * 4
-    let red: str = "\x00\x00\xff\xff"
-    let green: str = "\x00\xff\x00\xff"
-    way.wait_pixels(w, fn img => img[top..top + 4] == red && img[bottom..bottom + 4] == green)
+    let red = 0xff0000
+    let green = 0x00ff00
+    way.wait_pixels(w, fn img => px.at(img, 980, 360, 70) == red && px.at(img, 980, 16, 410) == green)
     toggle(w)
     way.key(w, "1")
-    way.wait_pixels(w, fn img => img[top..top + 4] != red && img[bottom..bottom + 4] == green)
+    way.wait_pixels(w, fn img => px.at(img, 980, 360, 70) != red && px.at(img, 980, 16, 410) == green)
     way.key(w, "0")
     toggle(w)
     line(w, "printf '\\033[2J\\033[H'")
-    way.wait_pixels(w, fn img => img[top..top + 4] == red && img[bottom..bottom + 4] != green)
+    way.wait_pixels(w, fn img => px.at(img, 980, 360, 70) == red && px.at(img, 980, 16, 410) != green)
     line(w, "printf '\\033[2J\\033[H\\033]1337;File=inline=1;width=8:'; base64 -w0 motion.gif; printf '\\007'; exit")
     // The gold exit status confirms the PTY has already been reaped.
     way.wait_pixels(w, fn img => px.exited(img, 980, 660))
-    way.wait_pixels(w, fn img => img[bottom..bottom + 4] == red)
-    way.wait_pixels(w, fn img => img[bottom..bottom + 4] == "\xff\xff\xff\xff")
+    pixel(w, 16, 410, red)
+    pixel(w, 16, 410, 0xffffff)
     way.key(w, "Ctrl+q")
     finish(w)
 }
@@ -221,8 +220,7 @@ pub fn test_terminal(ctx: *Context) {
 
     // Cover the VT screen, colors and pointer offsets inside the editor.
     line(w, "printf '\\033[2J\\033[H\\033[48;2;35;102;164mhello 한글\\033[0m\\n'")
-    let cell = (48 * 980 + 14) * 4
-    way.wait_pixels(w, fn img => img[cell..cell + 4] == "\xa4\x66\x23\xff")
+    pixel(w, 14, 48, 0x2366a4)
     screenshot(d, "terminal")
     way.drag(w, 16, 58, 105, 58, 1)
     way.key(w, "Ctrl+Shift+c")

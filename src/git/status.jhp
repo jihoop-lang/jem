@@ -266,7 +266,11 @@ fn before(x: *Repo, y: *Repo) -> bool {
     if a == b { compare(x.path, y.path) < 0 } else { a < b }
 }
 
-pub fn order(s: *Snapshot) { sort.by(slice_from(s.repos, s.count), before) }
+pub fn order(s: *Snapshot) {
+    let repos = s.repos
+    let n = s.count
+    if repos != null && n > 1 && n <= REPOS { sort.by(slice_from(repos, n), before) }
+}
 
 // Only worktree roots and immediate children. Do not follow directory
 // symlinks or walk through build output and dependency caches.

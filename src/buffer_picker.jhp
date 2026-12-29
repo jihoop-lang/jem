@@ -42,7 +42,7 @@ fn build_picker(e: *Editor) -> bool {
     let h = p.host
     widgets.begin(h, os_millis())
     let matches = ws.choices(&e.buffers, mem.as_c_string(p.query.input), h.frame)
-    let entries = mem.alloc_array(widgets.Item, h.frame, matches.len + 1)
+    let entries = mem.alloc_slice(widgets.Item, h.frame, matches.len)
     var found = false
     for i, b in matches {
         // The host can compare two consecutive frames after a document
@@ -59,7 +59,7 @@ fn build_picker(e: *Editor) -> bool {
                 // gave this buffer an alias. Keep just the directory below it.
                 let full = from_c(b.file.path)
                 let n = if b.custom { full.len } else { full.len - length(files.basename(b.file.path)) }
-                row.detail = if n == 0 { "./" } else { str(clone(u8, h.frame, full[..n])) }
+                row.detail = if n > 0 && n <= full.len { str(clone(u8, h.frame, full[..n])) } else { "./" }
             }
         }
         if b == e.buffers.active { row.trailing = if ws.modified(b) { "Current •" } else { "Current" } }
@@ -67,9 +67,9 @@ fn build_picker(e: *Editor) -> bool {
         entries[i] = row
         if row.id == p.selected { found = true }
     }
-    if !found { p.selected = if matches.len == 0 { 0 } else { entries[0].id } }
+    if !found { p.selected = if entries.len > 0 { entries[0].id } else { 0 } }
     let input = widgets.text_field(h, 1, p.query, "Filter by name or path", Filter)
-    let rows = widgets.list(h, 2, slice_from(entries, matches.len), p.selected, highlight)
+    let rows = widgets.list(h, 2, entries, p.selected, highlight)
     widgets.results(input, rows)
     widgets.on_open(h, rows, choose_buffer)
     widgets.row_height(rows, if e.window.height < 340 { 32 } else { 44 })

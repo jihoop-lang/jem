@@ -18,9 +18,8 @@ fn same(d: *doc.Doc, s: *u8) -> bool {
 pub fn test_syntax() {
     var line = zeroed(syntax.Line)
     let code = "fn greet(user) = say(f\"Hi, \\\"//\") // return"
-    let n = length(code)
-    for i in 0..n {
-        let role = syntax.at(&line, code, i, n)
+    for i in 0..code.len {
+        let role = syntax.at(&line, code, i)
         if i < 2 { expect(role == syntax.Keyword) }
         if i >= 3 && i < 8 { expect(role == syntax.Declaration) }
         if i >= 17 && i < 20 { expect(role == syntax.Plain) }

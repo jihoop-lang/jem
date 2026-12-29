@@ -95,6 +95,7 @@ fn buffers(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
 fn terminal(h: *ext.Host, d: *doc.Doc, a: *mem.Arena) -> i64 {
     let source = `command(jem, "argv", fn c => terminal(c, ["program", c.path, "", c.text]))
 command(jem, "bad", fn c => terminal(c, [c.text]))
+command(jem, "full", fn c => terminal(c, [for i in 0..128 => "x"]))
 command(jem, "many", fn c => terminal(c, [for i in 0..129 => "x"]))
 command(jem, "nul", fn c => terminal(c, ["program", "a\0b"]))`
     doc.load(d, source, length(source))
@@ -109,6 +110,8 @@ command(jem, "nul", fn c => terminal(c, ["program", "a\0b"]))`
     doc.move(d, 1, false)
     if !equal(wait(h, d), "Skipped outdated terminal request") || h.argc != 0 { return 5 }
     doc.load(d, "", 0)
+    if !ext.submit(h, d, "full", "", false, false) || !equal(wait(h, d), "Terminal requested") ||
+        h.argc != 128 || !equal(h.args[127], "x") || h.args[128] != null { return 10 }
     if !ext.submit(h, d, "bad", "", false, false) || !equal(wait(h, d), "Extension command failed") || h.argc != 0 { return 6 }
     if !ext.submit(h, d, "many", "", false, false) || !equal(wait(h, d), "Extension command failed") || h.argc != 0 { return 7 }
     if !ext.submit(h, d, "nul", "", false, false) || !equal(wait(h, d), "Extension command failed") || h.argc != 0 { return 9 }

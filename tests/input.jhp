@@ -59,6 +59,20 @@ pub fn test_config(ctx: *Context) {
     }
 }
 
+// Check extension callback bounds before any command is invoked.
+pub fn test_bounds(ctx: *Context) {
+    let binary = headless(ctx)
+    write(ctx, "guarded.jhp", `command(jem, "byte", fn c => message(
+        if c.text.len > 0 { format(c.mem, c.text[0]) } else { "empty" }))`)
+    write(ctx, "unproven.jhp", `command(jem, "byte", fn c => message(format(c.mem, c.text[0])))`)
+    let accepted = output(ctx, [binary, "--check-config", "guarded.jhp"])
+    expect_equal(accepted.code, 0)
+    expect_equal(accepted.stdout, "Extensions ready\n")
+    let rejected = output(ctx, [binary, "--check-config", "unproven.jhp"])
+    expect_equal(rejected.code, 1)
+    expect(contains(rejected.stderr, "JH1013"))
+}
+
 // Reject broken, oversized and symbolic images after opening a valid GIF.
 pub fn test_invalid(ctx: *Context) {
     let binary = headless(ctx)

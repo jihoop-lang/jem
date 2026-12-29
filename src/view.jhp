@@ -130,12 +130,15 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
     var state = zeroed(syntax.Line)
     var indent = colors
     let data = doc.at(d, start)
+    let size = end - start
+    if data == null || size < 0 || size > doc.LIMIT { return false }
+    let bytes = slice_from(data, size)
     let limit = if end < d.size { doc.next(d, end) } else { end }
     if b.left > 0 && p < end && !icons.draw(w, icons.Left, ui.rect(left - 17, y, 16, CH), QUIET) { return false }
     while p < end && left + (col - b.left) * CW < w.width - 16 {
         let g = doc.glyph(d, p, col)
         if left + (col - b.left + g.cells) * CW > w.width - 16 { break }
-        let role = if colors { syntax.at(&state, data, p - start, end - start) } else { syntax.Plain }
+        let role = if colors { syntax.at(&state, bytes, p - start) } else { syntax.Plain }
         if indent && data[p - start] != ' ' && data[p - start] != 9 { indent = false }
         if col >= b.left {
             let box = ui.rect(left + (col - b.left) * CW, y, g.cells * CW, CH)
