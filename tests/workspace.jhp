@@ -227,11 +227,8 @@ pub fn test_terminal(ctx: *Context) {
     way.sync(w)
     expect(way.clipboard_get(d) == "hello 한글")
     way.clipboard_set(d, "echo pasted >paste")
-    let before = way.info(w)
-    way.key(w, "Ctrl+Shift+v")
-    way.after(w, before.frame)
     way.sync(w)
-    way.key(w, "Return")
+    way.key(w, "Ctrl+Shift+v+Return")
     wait_file("paste", "pasted\n")
 
     // Built-in editing keys and extension bindings both reach a raw PTY.
@@ -266,6 +263,50 @@ pub fn test_terminal(ctx: *Context) {
     way.key(w, "Ctrl+q")
     finish(w)
     expect(read(ctx, "editor.jhp") == "let x = 10")
+}
+
+// Switch to text during a paste, then accept a fresh paste and Return in the same PTY.
+pub fn test_paste_switch(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "editor.txt"])
+    let w = way.window(d, "Jem", app)
+    toggle(w)
+    line(w, "stty raw -echo; exec dd bs=1 count=3 status=none of=result")
+    wait_file("result", "")
+    way.clipboard_set(d, "한")
+    way.sync(w)
+    // Ctrl+Shift+Tab changes targets before the clipboard reply.
+    way.key(w, "Ctrl+Shift+v+Return+Tab")
+    way.type_text(w, "new")
+    way.key(w, "Ctrl+s")
+    wait_file("editor.txt", "new")
+    toggle(w)
+    way.clipboard_set(d, "ok")
+    way.sync(w)
+    way.key(w, "Shift+Insert+Return")
+    way.wait_pixels(w, fn img => px.exited(img, 980, 660))
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(read(ctx, "result"), "ok\r")
+}
+
+// Dismissing a close confirmation leaves the same terminal ready for fresh input.
+pub fn test_paste_cancel(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode"])
+    let w = way.window(d, "Jem", app)
+    toggle(w)
+    line(w, "stty raw -echo; exec dd bs=1 count=3 status=none of=result")
+    wait_file("result", "")
+    way.clipboard_set(d, "old")
+    way.sync(w)
+    way.key(w, "Ctrl+Shift+v+Return+w")
+    way.key(w, "Escape")
+    line(w, "ok")
+    way.wait_pixels(w, fn img => px.exited(img, 980, 660))
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(read(ctx, "result"), "ok\r")
 }
 
 // Hide the terminal scrollbar when the pointer leaves its pane for the editor or footer.
