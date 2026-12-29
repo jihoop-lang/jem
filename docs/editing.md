@@ -102,6 +102,7 @@ program unexecuted. Safe mode disables this integration.
 | Shift+F12 | `find-references` | List uses of the name at the cursor |
 | F2 | `rename-symbol` | Preview a new name across open files |
 | Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
+| Ctrl+T | `goto-workspace-symbol` | Search all open Jihoop files for a declaration |
 | Ctrl+E | `expand-selection` | Select the next enclosing part of the code |
 | Ctrl+Shift+E | `shrink-selection` | Restore the previous selection or cursor |
 | Ctrl+Shift+F | `format-source` | Format selected lines or the whole `.jhp` buffer |
@@ -138,6 +139,24 @@ Formatting needs the language server and is disabled in `--safe-mode`.
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
 If the name already matches, Jem moves to its end and keeps your redo history.
+
+## Find a declaration in another tab
+
+Open the files you want to search, including any unsaved drafts with a
+`.jhp` path. Press **Ctrl+T** and start typing. The picker waits for the
+server while keeping your input out of the source file.
+
+![Two declarations named score in different files in the Workspace list](@/workspace-symbols.png)
+
+Type `score` to find both functions. Add `logic` to keep the one in
+`logic.jhp`. Each word can match the declaration, kind, path or position.
+You can combine `function` and `:2:` to find functions on line 2.
+Use ↑ and ↓ to choose a row, then **Enter** or a click to open it.
+**Alt+Left** restores the original tab and selection. **Esc** cancels.
+
+If **Server limit** appears, the list may stop at 8,192 declarations or
+about 8 MiB. Enter just a name or part of one and press **Ctrl+Enter**
+to ask the server for a narrower list. **Ctrl+U** clears the search.
 
 ## Rename a symbol
 
