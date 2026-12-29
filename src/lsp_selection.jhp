@@ -5,8 +5,8 @@ struct SelectionPoint { offset: i64, line: i64, column: i64, row: i64 }
 
 // The wire counts a bare CR as a line break. The editor counts LF bytes.
 // Walk whole display clusters so a selection never splits a character or CRLF.
-fn next_cluster(job: *Job, p: *SelectionPoint) {
-    let text = job.active_text
+fn next_cluster(source: Snapshot, p: *SelectionPoint) {
+    let text = source.text
     let i = p.offset
     if text[i] == '\r' || text[i] == '\n' {
         if text[i] == '\r' && text[i + 1] == '\n' { p.offset += 1 }
@@ -16,7 +16,7 @@ fn next_cluster(job: *Job, p: *SelectionPoint) {
         p.column = 0
     } else {
         let n = if text[i] < 128 && text[i + 1] < 128 { 1 }
-        else { tui.glyph(text + i, job.active_size - i).bytes }
+        else { tui.glyph(text + i, source.size - i).bytes }
         p.offset += n
         p.column += n
     }
@@ -28,16 +28,16 @@ fn selection_position(c: *Client, b: *mem.Buffer) {
     let a = &c.next.action
     let first = if a.point < a.mark { a.point } else { a.mark }
     var p = zeroed(SelectionPoint)
-    while p.offset < first { next_cluster(c.job, &p) }
+    while p.offset < first { next_cluster(c.job.source, &p) }
     position(b, p.line, p.column)
 }
 
-fn seek_selection(job: *Job, p: *SelectionPoint, target: *json.Value) -> bool {
+fn seek_selection(source: Snapshot, p: *SelectionPoint, target: *json.Value) -> bool {
     let line = coordinate(target, "line")
     let col = coordinate(target, "character")
     while p.line < line || (p.line == line && p.column < col) {
-        if p.offset == job.active_size { return false }
-        next_cluster(job, p)
+        if p.offset == source.size { return false }
+        next_cluster(source, p)
     }
     p.line == line && p.column == col
 }
@@ -63,7 +63,7 @@ fn selection_ranges(c: *Client, result: *json.Value) -> bool {
     var k = n
     while k > 0 {
         k -= 1
-        if !seek_selection(c.job, &p, json.field(ranges[k], "start")) { return false }
+        if !seek_selection(c.job.source, &p, json.field(ranges[k], "start")) { return false }
         starts[k] = p
     }
     let r = c.next
@@ -77,7 +77,7 @@ fn selection_ranges(c: *Client, result: *json.Value) -> bool {
     var previous_start = -1
     for i in 0..n {
         let prev = p.offset
-        if !seek_selection(c.job, &p, json.field(ranges[i], "end")) || p.offset < first { return false }
+        if !seek_selection(c.job.source, &p, json.field(ranges[i], "end")) || p.offset < first { return false }
         let start = &starts[i]
         if prev == p.offset && previous_start == start.offset { return false }
         previous_start = start.offset

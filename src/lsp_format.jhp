@@ -5,26 +5,15 @@ struct FormatEdit {
     point: i64, mark: i64, error: *u8
 }
 
-struct FormatPart {
-    start: *json.Value, end: *json.Value, text: *json.Value
-    line: i64, column: i64, order: i64
-}
-
-fn format_before(a: FormatPart, b: FormatPart) -> bool {
-    if a.line != b.line { return a.line < b.line }
-    if a.column != b.column { return a.column < b.column }
-    a.order < b.order
-}
-
 fn format_range(c: *Client, b: *mem.Buffer) {
     let a = &c.next.action
     let first = if a.point < a.mark { a.point } else { a.mark }
     let last = if a.point > a.mark { a.point } else { a.mark }
     var p = zeroed(SelectionPoint)
-    while p.offset < first { next_cluster(c.job, &p) }
+    while p.offset < first { next_cluster(c.job.source, &p) }
     mem.append_string(b, `,"range":{"start":`)
     position(b, p.line, p.column)
-    while p.offset < last { next_cluster(c.job, &p) }
+    while p.offset < last { next_cluster(c.job.source, &p) }
     mem.append_string(b, `,"end":`)
     position(b, p.line, p.column)
     mem.push(b, 125)
@@ -36,8 +25,8 @@ fn line_break(ch: u8) -> bool { ch == '\r' || ch == '\n' }
 // as one break, just as in the server's UTF-8 position encoding.
 fn format_bounds(c: *Client, edit: *FormatEdit) {
     let a = &c.next.action
-    let text = c.job.active_text
-    let n = c.job.active_size
+    let text = c.job.source.text
+    let n = c.job.source.size
     if a.point == a.mark { edit.end = n; return }
     var start = if a.point < a.mark { a.point } else { a.mark }
     var end = if a.point > a.mark { a.point } else { a.mark }
@@ -54,36 +43,23 @@ fn format_bounds(c: *Client, edit: *FormatEdit) {
 // LSP ranges address the original snapshot. Sort them before a single
 // forward walk. seek_selection rejects overlaps and partial clusters.
 fn format_text(job: *Job, result: *json.Value, first: i64, end: i64) -> *mem.Buffer {
-    let parts = vec.new(FormatPart, job.arena)
-    var item = result.first
-    while item != null {
-        if parts.len >= 4096 { return null }
-        let range = json.field(item, "range")
-        let start = json.field(range, "start")
-        let text = json.field(item, "newText")
-        if text == null || text.kind != json.STRING || text.size > doc.LIMIT || !doc.valid(text.data, text.size) {
-            return null
-        }
-        vec.push(parts, FormatPart { start, end: json.field(range, "end"), text,
-            line: coordinate(start, "line"), column: coordinate(start, "character"), order: parts.len })
-        item = item.next
-    }
-    sort.by(vec.view(parts), format_before)
+    let parts = editwire.sorted(job.arena, result, 4096)
+    if parts == null { return null }
     let out = mem.buffer(job.arena)
     var p = zeroed(SelectionPoint)
     for part in vec.view(parts) {
         let before = p.offset
-        if !seek_selection(job, &p, part.start) || p.offset < first ||
-            (p.offset >= end && end != job.active_size) { return null }
+        if !seek_selection(job.source, &p, part.start) || p.offset < first ||
+            (p.offset >= end && end != job.source.size) { return null }
         let keep = p.offset - before
-        if !seek_selection(job, &p, part.end) || p.offset > end { return null }
+        if !seek_selection(job.source, &p, part.end) || p.offset > end { return null }
         if keep + part.text.size > doc.LIMIT - out.len { return null }
-        mem.append(out, job.active_text + before, keep)
+        mem.append(out, job.source.text + before, keep)
         mem.append(out, part.text.data, part.text.size)
     }
-    let tail = job.active_size - p.offset
+    let tail = job.source.size - p.offset
     if tail > doc.LIMIT - out.len { return null }
-    mem.append(out, job.active_text + p.offset, tail)
+    mem.append(out, job.source.text + p.offset, tail)
     out
 }
 
@@ -138,10 +114,10 @@ fn compare_line(src: *u8, left: FormatLine, dst: *u8, right: FormatLine, a: *Act
 // lines in order and take only the requested span from the full reply.
 fn project_format(c: *Client, out: *mem.Buffer, ranged: bool, edit: *FormatEdit) -> bool {
     let job = c.job
-    let src = job.active_text
+    let src = job.source.text
     let dst = out.data
-    let stop = if ranged { edit.end } else { job.active_size }
-    let limit = out.len - (job.active_size - stop)
+    let stop = if ranged { edit.end } else { job.source.size }
+    let limit = out.len - (job.source.size - stop)
     var i = if ranged { edit.start } else { 0 }
     var j = i
     var first = -1
@@ -162,13 +138,13 @@ fn project_format(c: *Client, out: *mem.Buffer, ranged: bool, edit: *FormatEdit)
     if j != limit || first < 0 || after < first { return false }
     // A range may drop blank lines but must not join the last token
     // to the first line outside the selection.
-    if edit.end < job.active_size && after > first && !line_break(dst[after - 1]) { return false }
+    if edit.end < job.source.size && after > first && !line_break(dst[after - 1]) { return false }
     if a.point == edit.end && (a.point != a.mark || line_break(src[edit.end - 1])) { edit.point = after }
     if a.mark == edit.end && (a.point != a.mark || line_break(src[edit.end - 1])) { edit.mark = after }
     edit.point += edit.start - first
     edit.mark += edit.start - first
     if edit.point < edit.start || edit.mark < edit.start || edit.point > edit.start + after - first ||
-        edit.mark > edit.start + after - first || after - first > doc.LIMIT - job.active_size + edit.end - edit.start {
+        edit.mark > edit.start + after - first || after - first > doc.LIMIT - job.source.size + edit.end - edit.start {
         return false
     }
 
@@ -188,7 +164,7 @@ fn project_format(c: *Client, out: *mem.Buffer, ranged: bool, edit: *FormatEdit)
         edit.end -= 1
         after -= 1
     }
-    if edit.end < job.active_size && src[edit.end] == '\n' &&
+    if edit.end < job.source.size && src[edit.end] == '\n' &&
         ((edit.end > 0 && src[edit.end - 1] == '\r') || (after > 0 && dst[after - 1] == '\r')) {
         edit.end += 1
         after += 1
@@ -219,7 +195,7 @@ fn format_source(c: *Client, uri: *u8) -> bool {
     if result.first == null { return true }
     format_bounds(c, edit)
     let first = if ranged { edit.start } else { 0 }
-    let end = if ranged { edit.end } else { c.job.active_size }
+    let end = if ranged { edit.end } else { c.job.source.size }
     let out = format_text(c.job, result, first, end)
     if out == null || !project_format(c, out, ranged, edit) { edit.error = "Invalid formatting edits" }
     true

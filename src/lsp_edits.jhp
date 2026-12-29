@@ -1,0 +1,68 @@
+// Validate TextDocumentEdits without accepting file operations. A version
+// always identifies the text on the wire, independent of the undo index.
+import std.arena as mem
+import std.bytes { equal }
+import std.json
+import std.sort
+import std.vec
+import "buffer.jhp" as doc
+
+fn pair(item: *json.Value) -> bool {
+    item != null && item.kind == json.OBJECT && item.first != null &&
+        item.first.next != null && item.first.next.next == null
+}
+
+// Treat an empty list the same as a missing edit. Commands, additional
+// change maps and annotations are outside the capabilities we advertise.
+pub fn documents(workspace: *json.Value) -> *json.Value {
+    let list = json.field(workspace, "documentChanges")
+    if list == null || list.kind != json.ARRAY || workspace.first.next != null { return null }
+    list.first
+}
+
+pub fn target(item: *json.Value) -> *json.Value {
+    let file = json.field(item, "textDocument")
+    let edits = json.field(item, "edits")
+    if !pair(item) || !pair(file) || json.get(file, "uri") == null ||
+        json.integer(json.field(file, "version")) <= 0 || edits == null || edits.kind != json.ARRAY ||
+        edits.first == null { return null }
+    file
+}
+
+pub fn matches(file: *json.Value, uri: *u8, version: i64) -> bool {
+    let name = json.get(file, "uri")
+    name != null && equal(name, uri) && json.integer(json.field(file, "version")) == version
+}
+
+pub struct Part {
+    start: *json.Value, end: *json.Value, text: *json.Value
+    line: i64, column: i64, order: i64
+}
+
+fn before(a: Part, b: Part) -> bool {
+    if a.line != b.line { return a.line < b.line }
+    if a.column != b.column { return a.column < b.column }
+    a.order < b.order
+}
+
+// Ranges in one response refer to the same original snapshot. Walk them
+// in source order and preserve server order for insertions at one point.
+pub fn sorted(a: *mem.Arena, result: *json.Value, limit: i64) -> *vec.Vec(Part) {
+    if result == null || result.kind != json.ARRAY { return null }
+    let parts = vec.new(Part, a)
+    var item = result.first
+    while item != null {
+        if parts.len >= limit || !pair(item) { return null }
+        let range = json.field(item, "range")
+        let start = json.field(range, "start")
+        let text = json.field(item, "newText")
+        if text == null || text.kind != json.STRING || text.size > doc.LIMIT || !doc.valid(text.data, text.size) {
+            return null
+        }
+        vec.push(parts, Part { start, end: json.field(range, "end"), text, order: parts.len,
+            line: json.integer(json.field(start, "line")), column: json.integer(json.field(start, "character")) })
+        item = item.next
+    }
+    sort.by(vec.view(parts), before)
+    parts
+}

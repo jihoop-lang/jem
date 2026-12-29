@@ -142,6 +142,7 @@ fn initialize(c: *Client) -> bool {
     c.sequence = 0
     let init = begin(c, "initialize", true)
     mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]},`)
+    mem.append_string(init, `"workspace":{"workspaceEdit":{"documentChanges":true}},`)
     mem.append_string(init, `"textDocument":{"selectionRange":{},"formatting":{},"rangeFormatting":{}}}}`)
     let caps = json.field(json.field(call(c, init, false), "result"), "capabilities")
     let encoding = json.get(caps, "positionEncoding")
@@ -242,7 +243,7 @@ fn changed(c: *Client, i: i64) -> bool {
     if i < 0 || i >= c.next.files.len { return false }
     let file = &c.next.files[i]
     let change = &c.job.files[i]
-    if change.text == null && !change.saved { return true }
+    if !change.updated && !change.saved { return true }
     let opening = file.generation == 1
     let method = if change.saved { "textDocument/didSave" }
     else if opening { "textDocument/didOpen" } else { "textDocument/didChange" }
@@ -253,7 +254,7 @@ fn changed(c: *Client, i: i64) -> bool {
         mem.append_int(b, file.generation)
         if opening { mem.append_string(b, `,"languageId":"jihoop","text":`) }
         else { mem.append_string(b, `},"contentChanges":[{"text":`) }
-        json.quote(b, change.text)
+        json.quote(b, change.source.text)
         mem.append_string(b, if opening { "}}" } else { "}]}" })
     }
     if !send(c, b) { return false }
@@ -275,7 +276,7 @@ fn quick_fix(c: *Client, file: *Revision) -> bool {
     mem.append_string(b, `},"context":{"diagnostics":[],"only":["quickfix"]}}`)
     let actions = json.field(call(c, b, false), "result")
     if actions == null { return false }
-    let fix = fixes.replacement(c.next.storage, file.uri, actions)
+    let fix = fixes.replacement(c.next.storage, file.uri, file.generation, actions)
     if fix != null { c.next.fix = *fix }
     true
 }

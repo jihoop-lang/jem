@@ -13,6 +13,7 @@ import "buffer.jhp" as doc
 import "workspace.jhp" as ws
 import "stream.jhp" as stream
 import "quickfix.jhp" as fixes
+import "lsp_edits.jhp" as editwire
 pub import "quickfix.jhp" { Fix }
 import std.json
 import std.utf8
@@ -43,10 +44,11 @@ struct Revision {
 // The worker borrows only immutable snapshots and a separate scratch
 // arena for framing. Outlines and selection ranges check byte positions
 // against the active document, even when it hasn't changed.
-struct Change { text: *u8, saved: bool }
+struct Snapshot { text: *u8, size: i64 }
+struct Change { source: Snapshot, updated: bool, saved: bool }
 struct Job {
     arena: *mem.Arena, wire: *mem.Arena, frame_bytes: i64
-    active: i64, row: i64, col: i64, active_text: *u8, active_size: i64
+    active: i64, row: i64, col: i64, source: Snapshot
     location_bytes: i64, files: [128]Change
 }
 struct Action {
@@ -208,11 +210,9 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         if updated || check_ranges {
             let text = mem.alloc(storage, b.d.size + 1)
             doc.copy(&b.d, 0, b.d.size, text)
-            if updated { change.text = text }
-            if check_ranges {
-                job.active_text = text
-                job.active_size = b.d.size
-            }
+            change.source = Snapshot { text, size: b.d.size }
+            change.updated = updated
+            if check_ranges { job.source = change.source }
         }
         if updated { file.generation += 1 }
         else {
