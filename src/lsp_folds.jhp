@@ -1,0 +1,70 @@
+// Validate all line-only ranges before exposing any of them to the UI.
+// The server can return nested regions and need not order its results.
+const MAX_FOLDS = 8192
+
+fn read_folds(c: *Client, result: *json.Value) -> bool {
+    if result == null { return false }
+    if result.kind == json.NIL { return true }
+    if result.kind != json.ARRAY { return false }
+    let job = c.job
+    let list = vec.new(folding.Region, c.next.storage)
+    for item in json.children(result) {
+        let first = coordinate(item, "startLine")
+        let last = coordinate(item, "endLine")
+        if first < 0 || first >= last || last > job.active_size || list.len >= MAX_FOLDS ||
+            json.field(item, "startCharacter") != null || json.field(item, "endCharacter") != null { return false }
+        vec.push(list, folding.Region { first: first, last: last, header: 0, after: -1, closed: false })
+    }
+    let regions = vec.view(list)
+    sort.by(regions, folding.earlier)
+    // Both endpoints can be resolved in one forward scan. The stack
+    // rejects crossing ranges and shares end offsets among nested pairs.
+    let stack = vec.new(*folding.Region, job.arena)
+    var index = 0
+    var row = 0
+    var start = 0
+    while index < regions.len || stack.len != 0 {
+        if index >= 0 && index < regions.len {
+            let r = &regions[index]
+            if r.first < row { return false }
+            if r.first == row {
+                if stack.len != 0 && r.last > stack.data[stack.len - 1].last { return false }
+                r.header = start
+                vec.push(stack, r)
+                index += 1
+            }
+        }
+        var p = start
+        while p < job.active_size && job.active_text[p] != '\n' {
+            // A bare CR breaks a wire line but not an editor line.
+            if job.active_text[p] == '\r' && job.active_text[p + 1] != '\n' { return false }
+            p += 1
+        }
+        let after = if p < job.active_size { p + 1 } else { -1 }
+        while stack.len != 0 && stack.data[stack.len - 1].last == row {
+            stack.data[stack.len - 1].after = after
+            stack.len -= 1
+        }
+        if after < 0 { break }
+        start = after
+        row += 1
+    }
+    if index != regions.len || stack.len != 0 { return false }
+    c.next.regions = regions
+    true
+}
+
+fn request_folds(c: *Client, uri: *u8) -> bool {
+    if !c.can_fold {
+        c.next.fold_error = "Server does not support code folding"
+        return query(c, uri, SYNC, 0, 0)
+    }
+    let b = document(c, "textDocument/foldingRange", uri, true)
+    mem.append_string(b, "}}")
+    let reply = call(c, b, false)
+    if reply == null { return false }
+    if json.field(reply, "error") != null { c.next.fold_error = "Server could not list folding ranges" }
+    else if read_folds(c, json.field(reply, "result")) { c.next.ranges_ready = true }
+    else { c.next.fold_error = "Invalid folding ranges" }
+    true
+}

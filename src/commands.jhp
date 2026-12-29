@@ -25,9 +25,10 @@ fn buffer_command(name: *u8) -> bool {
 
 pub fn suggestion(m: *ext.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
     var n = 0
-    var editing: [26]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "replace", "replace-all",
+    var editing: [30]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "replace", "replace-all",
                    "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region",
                    "expand-selection", "shrink-selection",
+                   "fold-region", "unfold-region", "fold-all", "unfold-all",
                    "goto-definition", "goto-type-definition", "find-references", "goto-symbol", "go-back", "go-forward",
                    "show-hover", "show-signature", "complete-symbol", "quick-fix"]
     if !read_only {
@@ -84,7 +85,11 @@ pub fn shortcut(m: *ext.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
     if term { return null }
     if mods == ui.CTRL && code == 32 { return "complete-symbol" }
     if mods == ui.CTRL && c == '.' { return "quick-fix" }
+    if mods == ui.CTRL && c == '[' { return "fold-region" }
+    if mods == ui.CTRL && c == ']' { return "unfold-region" }
     if mods == (ui.CTRL | ui.SHIFT) {
+        if c == '[' || c == '{' { return "fold-all" }
+        if c == ']' || c == '}' { return "unfold-all" }
         if code == 32 { return "show-signature" }
         if c == 'e' { return "shrink-selection" }
         if c == 'o' { return "goto-symbol" }
@@ -129,6 +134,10 @@ pub fn binding(a: *mem.Arena, m: *ext.Map, term: bool, name: *u8) -> *u8 {
         }
     }
     if term { return "" }
+    if equal(name, "fold-region") { return "Ctrl+[" }
+    if equal(name, "unfold-region") { return "Ctrl+]" }
+    if equal(name, "fold-all") { return "Ctrl+Shift+[" }
+    if equal(name, "unfold-all") { return "Ctrl+Shift+]" }
     if equal(name, "quick-fix") { return "Ctrl+." }
     if equal(name, "complete-symbol") { return "Ctrl+Space" }
     if equal(name, "show-signature") { return "Ctrl+Shift+Space" }

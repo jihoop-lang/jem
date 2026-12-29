@@ -142,7 +142,9 @@ fn initialize(c: *Client) -> bool {
     c.sequence = 0
     let init = begin(c, "initialize", true)
     mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]},`)
-    mem.append_string(init, `"textDocument":{"selectionRange":{}}}}`)
+    mem.append_string(init, `"textDocument":{"selectionRange":{},"foldingRange":{"lineFoldingOnly":true,"rangeLimit":`)
+    mem.append_int(init, MAX_FOLDS)
+    mem.append_string(init, "}}}}")
     let caps = json.field(json.field(call(c, init, false), "result"), "capabilities")
     let encoding = json.get(caps, "positionEncoding")
     if encoding == null || !equal(encoding, "utf-8") { return false }
@@ -151,6 +153,7 @@ fn initialize(c: *Client) -> bool {
     c.can_references = provider(caps, "referencesProvider")
     c.can_symbols = provider(caps, "documentSymbolProvider")
     c.can_expand = provider(caps, "selectionRangeProvider")
+    c.can_fold = provider(caps, "foldingRangeProvider")
     let ready = begin(c, "initialized", false)
     mem.append_string(ready, "{}")
     send(c, ready)
@@ -476,6 +479,9 @@ fn synchronize(c: *Client) -> bool {
     let file = &files[active]
     if r.action.kind == FIX {
         if !quick_fix(c, file) { return false }
+    } else if r.action.kind == FOLD || r.action.kind == FOLD_ALL ||
+              (r.action.kind == SYNC && job.active_text != null && c.can_fold) {
+        if !request_folds(c, file.uri) { return false }
     } else if queries_document(r) && !query(c, file.uri, r.action.kind, job.row, job.col) { return false }
     let err = &file.issue
     r.error = err.text

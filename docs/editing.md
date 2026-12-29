@@ -103,6 +103,8 @@ program unexecuted. Safe mode disables this integration.
 | Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
 | Ctrl+E | `expand-selection` | Select the next enclosing part of the code |
 | Ctrl+Shift+E | `shrink-selection` | Restore the previous selection or cursor |
+| `Ctrl+[`, `Ctrl+]` | `fold-region`, `unfold-region` | Fold the current block or reopen it at its first line |
+| `Ctrl+Shift+[`, `Ctrl+Shift+]` | `fold-all`, `unfold-all` | Fold or open all regions in the current file |
 | Alt+Left, Alt+Right | `go-back`, `go-forward` | Return to a previous code location or revisit a jump |
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Shift+Space | `show-signature` | Highlight the active parameter in a call |
@@ -128,6 +130,25 @@ preserve undo history and use the language server's `selectionRangeProvider`.
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
 If the name already matches, Jem moves to its end and keeps your redo history.
+
+## Fold code
+
+Open `examples/folding.jhp` with `--lsp`. Click the arrows next to lines
+3 and 8 to focus on the loop in `main`. The badges show how many lines
+are hidden. The closing braces and original line numbers stay visible.
+
+![The fields and helper body folded in a weekly forecast](@/folding.png)
+
+Press `Ctrl+[` inside a block to fold it and again to fold its parent.
+Use `Ctrl+]` on its first line to open it. Inner folds keep their state.
+Up, Down and page keys skip folded text. **Ctrl+F** still searches the
+entire document. Try finding `peak` to open just the containing block.
+
+When the caret is next to a hidden line, **Delete** at the end of a
+folded header or **Backspace** at the start of the next visible line
+opens the fold first. A selection across a fold includes its text.
+Folding does not change the file or its undo history. Jem uses up to
+8,192 line ranges from the server and supports LF and CRLF line endings.
 
 ## Try a quick fix
 

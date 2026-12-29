@@ -10,6 +10,7 @@ import std.process
 import tui
 import libjihoop.linux *
 import "buffer.jhp" as doc
+import "folds.jhp" as folding
 import "workspace.jhp" as ws
 import "stream.jhp" as stream
 import "quickfix.jhp" as fixes
@@ -28,6 +29,8 @@ pub const TYPE_DEFINITION = 84 // T
 pub const REFERENCES = 82 // R
 pub const SYMBOLS = 79 // O
 pub const EXPAND = 69 // E
+pub const FOLD = 91
+pub const FOLD_ALL = 123
 pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
@@ -62,11 +65,13 @@ pub struct Result {
     choices: [var]Choice, offered: i64, locations: i64, location_error: *u8, fix: Fix
     filter: Filter, symbol_limit: bool
     selection: [var]SelectionStep, selection_error: *u8
+    regions: [var]folding.Region, ranges_ready: bool, fold_error: *u8
 }
 
 pub struct Client {
     enabled: bool, runtime: *u8, entries: **u8, sequence: i64
     can_fix: bool, can_type_definition: bool, can_references: bool, can_symbols: bool, can_expand: bool
+    can_fold: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -200,7 +205,9 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         let old = previous(c.last, file.id, file.name)
         if old != null && c.last.ok { file.generation = old.generation }
         let updated = file.generation == 0 || old.version != file.version
-        let check_ranges = (r.action.kind == SYMBOLS || r.action.kind == EXPAND) && b == w.active
+        let kind = r.action.kind
+        let outline = kind == FOLD || kind == FOLD_ALL || (kind == SYNC && !b.d.folds.ready)
+        let check_ranges = (kind == SYMBOLS || kind == EXPAND || outline) && b == w.active
         if updated || check_ranges {
             let text = mem.alloc(storage, b.d.size + 1)
             doc.copy(&b.d, 0, b.d.size, text)
@@ -272,6 +279,7 @@ fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
 include "lsp_wire.jhp"
 include "lsp_symbols.jhp"
 include "lsp_selection.jhp"
+include "lsp_folds.jhp"
 
 fn worker(c: *Client) {
     let job = c.job
@@ -306,7 +314,13 @@ pub fn poll(c: *Client, w: *ws.Workspace) -> i64 {
     let r = c.last
     c.signature_index = -1
     c.selection_index = -1
-    if !r.ok || !current(r, w) || !same_cursor(c, w, &r.action) { return SYNC }
+    if !r.ok || !current(r, w) { return SYNC }
+    // A visible gutter does not depend on the caret. Moving it still
+    // cancels a pending collapse, just like other interactive requests.
+    if r.ranges_ready {
+        folding.install(&w.active.d.folds, w.active.storage, r.regions)
+    }
+    if !same_cursor(c, w, &r.action) { return SYNC }
     if r.action.kind == SIGNATURE && r.offered > 0 { c.signature_index = 0 }
     r.action.kind
 }
@@ -438,6 +452,7 @@ fn select_step(c: *Client, w: *ws.Workspace, index: i64) -> *u8 {
     d.point = step.point
     d.mark = step.mark
     d.row = step.row
+    folding.reveal(&d.folds, d.row)
     d.goal = step.goal
     w.active.follow = true
     c.selection_index = index
