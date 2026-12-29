@@ -20,13 +20,15 @@ import std.utf8
 import std.path
 import std.sort
 import std.vec
-import std.string { from_c }
+import std.string { from_c, append as append_text }
 import std.text { contains, casefold_nfc, unicode_words }
 
 pub const SYNC = 83 // S
 pub const DEFINITION = 68 // D
 pub const TYPE_DEFINITION = 84 // T
 pub const REFERENCES = 82 // R
+pub const CALLERS = 73 // I
+pub const CALLEES = 85 // U
 pub const SYMBOLS = 79 // O
 pub const WORKSPACE_SYMBOLS = 65 // A
 pub const EXPAND = 69 // E
@@ -52,14 +54,14 @@ struct Change { source: Snapshot, updated: bool, saved: bool }
 struct Job {
     arena: *mem.Arena, wire: *mem.Arena, frame_bytes: i64
     active: i64, row: i64, col: i64, source: Snapshot
-    location_bytes: i64, files: [128]Change
+    location_bytes: i64, files: [128]Change, calls: *Calls
 }
 struct Action {
     kind: i64, serial: i64, visits: i64, id: i64, version: i64, point: i64, mark: i64
 }
 
 pub struct Location { path: *u8, line: i64, column: i64, buffer: i64, offset: i64 }
-pub struct Choice { label: *u8, detail: *u8, target: *Location }
+pub struct Choice { label: *u8, detail: *u8, target: *Location, call: *Location }
 pub struct RenameSite { id: i64, start: i64, path: *u8, line: i64, column: i64, text: *u8 }
 pub struct Rename {
     before: *u8, after: *u8, start: i64, end: i64, error: *u8
@@ -73,6 +75,7 @@ pub struct Result {
     choices: [var]Choice, offered: i64, locations: i64, location_error: *u8, fix: Fix
     filter: Filter, symbol_limit: bool
     can_workspace_symbols: bool, symbol_query: *u8, symbol_keys: []SymbolKey
+    can_calls: bool
     selection: [var]SelectionStep, selection_error: *u8
     can_format: bool, can_format_range: bool, formatting: FormatEdit
     can_rename: bool, rename: Rename
@@ -84,6 +87,7 @@ pub struct Client {
     can_format: bool, can_format_range: bool
     can_rename: bool, new_name: [257]u8
     can_workspace_symbols: bool, symbol_query: [257]u8
+    can_calls: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -191,7 +195,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
     let kind = r.action.kind
     let renaming = kind == PREPARE_RENAME || kind == RENAME
-    let needs_text = symbol_list(kind) || kind == EXPAND || kind == FORMAT || renaming
+    let needs_text = symbol_list(kind) || call_list(kind) || kind == EXPAND || kind == FORMAT || renaming
     if kind == WORKSPACE_SYMBOLS {
         r.symbol_query = mem.substring(a, &c.symbol_query[0], length(&c.symbol_query[0]))
     }
@@ -241,7 +245,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         if old != null && c.last.ok { file.generation = old.generation }
         let updated = file.generation == 0 || old.version != file.version
         let check_ranges = needs_text && b == w.active
-        if updated || check_ranges || kind == RENAME || kind == WORKSPACE_SYMBOLS {
+        if updated || check_ranges || kind == RENAME || kind == WORKSPACE_SYMBOLS || call_list(kind) {
             let text = mem.alloc(storage, b.d.size + 1)
             doc.copy(&b.d, 0, b.d.size, text)
             change.source = Snapshot { text, size: b.d.size }
@@ -309,6 +313,7 @@ fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
 
 include "lsp_wire.jhp"
 include "lsp_symbols.jhp"
+include "lsp_calls.jhp"
 include "lsp_selection.jhp"
 include "lsp_format.jhp"
 include "lsp_rename.jhp"
@@ -411,7 +416,7 @@ fn filtered(r: *Result, text: *u8) -> []*Choice {
     mem.append_string(f.input, text)
     vec.clear(f.rows)
     let query = str(from_c(text))
-    if r.action.kind == WORKSPACE_SYMBOLS {
+    if r.action.kind == WORKSPACE_SYMBOLS || call_list(r.action.kind) {
         filter_workspace(f, choices, r.symbol_keys, query)
         return vec.view(f.rows)
     }
@@ -591,7 +596,9 @@ pub fn step_selection(c: *Client, w: *ws.Workspace, expand: bool) -> *u8 {
 
 pub fn symbol_list(kind: i64) -> bool { kind == SYMBOLS || kind == WORKSPACE_SYMBOLS }
 
-fn is_list(kind: i64) -> bool { kind == REFERENCES || symbol_list(kind) }
+pub fn call_list(kind: i64) -> bool { kind == CALLERS || kind == CALLEES }
+
+fn is_list(kind: i64) -> bool { kind == REFERENCES || symbol_list(kind) || call_list(kind) }
 
 pub fn is_location(kind: i64) -> bool {
     kind == DEFINITION || kind == TYPE_DEFINITION || is_list(kind)

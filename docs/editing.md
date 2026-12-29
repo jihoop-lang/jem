@@ -100,6 +100,8 @@ program unexecuted. Safe mode disables this integration.
 | F12 | `goto-definition` | Open a declaration, including a function from another open module |
 | Ctrl+F12 | `goto-type-definition` | Visit the declaration of the inferred struct or enum |
 | Shift+F12 | `find-references` | List uses of the name at the cursor |
+| Alt+I | `find-callers` | Find functions that call this function |
+| Alt+O | `find-callees` | Find functions this function calls |
 | F2 | `rename-symbol` | Preview a new name across open files |
 | Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
 | Ctrl+T | `goto-workspace-symbol` | Search all open Jihoop files for a declaration |
@@ -157,6 +159,33 @@ Use ↑ and ↓ to choose a row, then **Enter** or a click to open it.
 If **Server limit** appears, the list may stop at 8,192 declarations or
 about 8 MiB. Enter just a name or part of one and press **Ctrl+Enter**
 to ask the server for a narrower list. **Ctrl+U** clears the search.
+
+## Follow direct calls
+
+Run `jem --lsp examples/checkout.jhp`. Put the cursor on `checkout` on line 5
+and press **Alt+O**. The list has three rows. The two calls to `subtotal`
+share a definition but have different call sites.
+
+![The Callees list for checkout with two calls to subtotal and one to discount](@/call-hierarchy.png)
+
+Type `dis` and press **Enter** or click the row to open the definition of
+`discount`. Now press **Alt+I** to find its callers. Select `checkout` and
+press **Shift+Enter** to jump to the call on line 9. **Alt+Left** restores
+the previous tab and selection. **Esc** closes the list without moving.
+
+You can start filtering while the server is working. Each word matches a
+name, path or position, ignoring case. **Ctrl+U** clears the filter.
+Each row shows the definition's line and UTF-8 byte column, then the call's
+line and byte column. Both start at 1.
+
+Jihoop follows direct calls, including aliases and pipelines, in open
+buffers with unsaved changes and imports it has checked. A top-level
+call belongs to its script. Open other callers to include them. Calls
+through function variables may be absent.
+
+Jem waits for the full reply before showing up to 32,768 call sites.
+Recent servers send up to 4,096 sites at a time. If an older server sends
+one reply too large to read, reconnect with **F1** and try fewer open files.
 
 ## Rename a symbol
 

@@ -331,6 +331,38 @@ fn location_rows(img: str, filtered: bool) -> bool {
     if filtered { px.at(img, 980, 15, 587) != design.PANEL } else { px.at(img, 980, 15, 559) == design.PANEL }
 }
 
+// Navigate from a function to a callee definition, then back to the calling expression.
+pub fn test_calls(ctx: *Context) {
+    let code = read(ctx, "examples/checkout.jhp")
+    let d = desktop(ctx, 980, 660)
+    write(ctx, "checkout.jhp", code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", "checkout.jhp"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    for i in 0..4 { way.key(w, "Down") }
+    for i in 0..3 { way.key(w, "Right") }
+    way.wait_pixels(w, fn img => px.caret(img, 980, 4, 3))
+    way.key(w, "Alt+o")
+    way.wait_pixels(w, fn img => location_rows(img, false))
+    screenshot(d, "call-hierarchy")
+    way.type_text(w, "DIS")
+    way.wait_pixels(w, fn img => location_rows(img, true))
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 3))
+    way.key(w, "Alt+i")
+    way.wait_pixels(w, fn img => px.at(img, 980, 120, 645) == design.ACCENT &&
+        px.at(img, 980, 15, 615) == design.SELECTION && px.at(img, 980, 15, 587) != design.PANEL)
+    way.key(w, "Shift+Return")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 8, 19))
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 3))
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 4, 3))
+    expect_equal(read(ctx, "checkout.jhp"), code)
+    way.request_close(w)
+    finish(w)
+}
+
 // Open the source outline, filter by line and return to the original text.
 pub fn test_symbols(ctx: *Context) {
     let code = replace(ctx.mem, read(ctx, "examples/outline.jhp"), "\n", "\r\n")

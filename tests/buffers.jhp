@@ -142,6 +142,11 @@ pub fn test_shortcuts() {
     expect(equal(commands.binding(a, m, false, "open-file"), ""))
     m.keys[1] = "M-o"
     expect(equal(commands.binding(a, m, false, "open-file"), "Alt+O"))
+    expect_equal(commands.binding(a, m, false, "find-callees"), "")
+    expect_equal(commands.binding(a, m, false, "find-callers"), "Alt+I")
+    expect_equal(commands.binding(a, m, true, "find-callers"), "")
+    expect_equal(commands.suggestion(m, false, "find-call", 1), "find-callees")
+    expect(commands.suggestion(m, true, "find-call", 0) == null)
     expect(equal(commands.binding(a, m, false, "reload-config"), "F5"))
     expect(equal(commands.binding(a, m, true, "reload-config"), ""))
     expect_equal(commands.binding(a, m, false, "expand-selection"), "Ctrl+E")

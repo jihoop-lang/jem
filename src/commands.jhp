@@ -25,11 +25,11 @@ fn buffer_command(name: *u8) -> bool {
 
 pub fn suggestion(m: *ext.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
     var n = 0
-    var editing: [29]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "replace", "replace-all",
+    var editing: [31]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "replace", "replace-all",
                    "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region",
                    "expand-selection", "shrink-selection",
                    "goto-definition", "goto-type-definition", "find-references", "goto-symbol", "goto-workspace-symbol",
-                   "go-back", "go-forward",
+                   "find-callers", "find-callees", "go-back", "go-forward",
                    "show-hover", "show-signature", "complete-symbol", "quick-fix", "format-source", "rename-symbol"]
     if !read_only {
         for i in 0..m.names.len {
@@ -83,6 +83,8 @@ pub fn shortcut(m: *ext.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
         if c == 't' { return "new-terminal" }
     }
     if term { return null }
+    if mods == ui.ALT && c == 'i' { return "find-callers" }
+    if mods == ui.ALT && c == 'o' { return "find-callees" }
     if mods == ui.CTRL && code == 32 { return "complete-symbol" }
     if mods == ui.CTRL && c == '.' { return "quick-fix" }
     if mods == (ui.CTRL | ui.SHIFT) {

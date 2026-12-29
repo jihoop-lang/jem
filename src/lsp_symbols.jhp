@@ -85,7 +85,7 @@ fn read_symbol(c: *Client, item: *json.Value, detail: *mem.Buffer,
     mem.append_string(detail, "  ")
     append_position(detail, line, column)
     *out = Choice { label: mem.substring(r.storage, name, n),
-        detail: mem.substring(r.storage, detail.data, detail.len), target }
+        detail: mem.substring(r.storage, detail.data, detail.len), target, call: null }
     n
 }
 
@@ -164,13 +164,14 @@ fn filter_workspace(f: *Filter, choices: [var]Choice, keys: []SymbolKey, query: 
     let words = vec.new(str, a)
     for word in unicode_words(casefold_nfc(a, query)) { add_term(words, word) }
     let missing = vec.new(str, a)
-    var id = 0
+    var previous_path: *u8 = null
     for i, key in keys {
         let item = &choices[i]
         // Each path can account for several query terms. Check it only
         // once per file, even if it contains thousands of declarations.
-        if item.target.buffer != id {
-            id = item.target.buffer
+        // Imported call targets may not have an open buffer ID.
+        if item.target.path != previous_path {
+            previous_path = item.target.path
             vec.clear(missing)
             for term in vec.view(words) {
                 if !contains(key.path, term) { vec.push(missing, term) }

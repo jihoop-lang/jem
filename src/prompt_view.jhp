@@ -16,6 +16,7 @@ fn prompt_value(e: *Editor) -> *u8 {
 fn prompt_title(e: *Editor) -> *u8 {
     if e.prompt == COMMAND { "Command" }
     else if workspace_picker(e) { "Workspace" }
+    else if call_picker(e) { if e.call_kind == lsp.CALLERS { "Callers" } else { "Callees" } }
     else if e.prompt == NEW_NAME { "New name" }
     else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
     else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
@@ -42,7 +43,8 @@ fn location_hint(e: *Editor, room: i64) -> *u8 {
         mem.append_int(b, r.locations)
     } else if r != null && r.symbol_limit { mem.append_string(b, "   Server limit") }
     let workspace = workspace_picker(e)
-    let help = if workspace && r != null && r.symbol_limit { "   Ctrl+Enter  Search by name" }
+    let help = if call_picker(e) && count > 0 { "   Enter  Definition    Shift+Enter  Call site" }
+        else if workspace && r != null && r.symbol_limit { "   Ctrl+Enter  Search by name" }
         else if workspace && r != null && r.symbol_query != null && r.symbol_query[0] != 0 {
             "   Name search   Ctrl+U  Reset"
         } else if workspace && e.input.len == 0 { "   Filter by name, kind or file    Enter  Open" }
@@ -55,7 +57,8 @@ fn location_hint(e: *Editor, room: i64) -> *u8 {
 
 fn prompt_hint(e: *Editor, room: i64) -> *u8 {
     if e.prompt == SEARCH_SYMBOLS {
-        return if e.open_symbol { "Opening first match..." } else { "Searching open files..." }
+        return if e.open_symbol { "Opening first match..." }
+            else if call_picker(e) { "Checking direct calls..." } else { "Searching open files..." }
     }
     if e.prompt == NEW_NAME { return if room >= 34 { "Ctrl+U  Clear    Enter  Preview" } else { "Enter  Preview" } }
     if e.prompt == LOCATIONS { return location_hint(e, room) }
@@ -78,7 +81,7 @@ fn prompt_hint(e: *Editor, room: i64) -> *u8 {
 }
 
 fn choice_hint(e: *Editor, item: *lsp.Choice) -> *u8 {
-    if !workspace_picker(e) || item.target == null { return item.detail }
+    if (!workspace_picker(e) && !call_picker(e)) || item.target == null { return item.detail }
     let b = mem.buffer(e.temp)
     var split = 0
     while item.detail[split] != 0 && item.detail[split] != ':' { split += 1 }
@@ -100,7 +103,7 @@ fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
     let index = e.menu + row
     let number = mem.int_string(e.temp, index + 1)
     if !label(e, 54 - length(number) * CELL, y, number, if active { TEXT } else { QUIET }) { return false }
-    let path = e.prompt == LOCATIONS && !symbol_picker(e)
+    let path = e.prompt == LOCATIONS && !symbol_picker(e) && !call_picker(e)
     let detail = if e.prompt == COMMAND { binding(e, name) } else if path { "" }
         else { choice_hint(e, lsp.choice(&e.language, mem.as_c_string(e.input), index)) }
     let hint = tabs.shorten(e.temp, detail, (w.width / 2 - 18) / CELL, true)

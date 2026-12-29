@@ -1,0 +1,12 @@
+fn subtotal(price: i64, count: i64) = price * count
+
+fn discount(amount: i64) = amount / 10
+
+fn checkout() -> i64 {
+    let books = subtotal(18, 2)
+    let pens = subtotal(3, 5)
+    let total = books + pens
+    return total - discount(total)
+}
+
+println(checkout())

@@ -62,6 +62,7 @@ fn read(c: *Client) -> *json.Value {
         let kind = c.next.action.kind
         if msg == null && is_list(kind) {
             c.next.location_error = if symbol_list(kind) { "Invalid or oversized symbols reply. Press F1 to reconnect." }
+                else if call_list(kind) { "Invalid or oversized call hierarchy. Press F1 to reconnect." }
                 else { "Invalid or oversized references reply. Press F1 to reconnect." }
         }
         return msg
@@ -127,7 +128,9 @@ fn call(c: *Client, b: *mem.Buffer, partial: bool) -> *json.Value {
             if !diagnostics(c.next, params) { return null }
         } else if partial && equal(method, "$/progress") &&
             json.integer(json.field(params, "token")) == c.sequence {
-            references(c, json.field(params, "value"), true)
+            let value = json.field(params, "value")
+            if c.job.calls != null { call_part(c, value, true) }
+            else { references(c, value, true) }
         }
     }
     null
@@ -143,7 +146,7 @@ fn initialize(c: *Client) -> bool {
     let init = begin(c, "initialize", true)
     mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]},`)
     mem.append_string(init, `"workspace":{"symbol":{},"workspaceEdit":{"documentChanges":true}},`)
-    mem.append_string(init, `"textDocument":{"rename":{"prepareSupport":true},`)
+    mem.append_string(init, `"textDocument":{"callHierarchy":{},"rename":{"prepareSupport":true},`)
     mem.append_string(init, `"selectionRange":{},"formatting":{},"rangeFormatting":{}}}}`)
     let caps = json.field(json.field(call(c, init, false), "result"), "capabilities")
     let encoding = json.get(caps, "positionEncoding")
@@ -153,6 +156,7 @@ fn initialize(c: *Client) -> bool {
     c.can_references = provider(caps, "referencesProvider")
     c.can_symbols = provider(caps, "documentSymbolProvider")
     c.can_workspace_symbols = provider(caps, "workspaceSymbolProvider")
+    c.can_calls = provider(caps, "callHierarchyProvider")
     c.can_expand = provider(caps, "selectionRangeProvider")
     c.can_format = provider(caps, "documentFormattingProvider")
     c.can_format_range = provider(caps, "documentRangeFormattingProvider")
@@ -178,6 +182,7 @@ fn position(b: *mem.Buffer, row: i64, col: i64) {
 }
 
 fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
+    if call_list(kind) { return call_hierarchy(c, uri, kind == CALLERS) }
     if kind == WORKSPACE_SYMBOLS {
         let b = begin(c, "workspace/symbol", true)
         mem.append_string(b, `{"query":`)
@@ -240,6 +245,7 @@ fn queries_document(r: *Result) -> bool {
     if kind == FORMAT { return r.can_format || (r.action.point != r.action.mark && r.can_format_range) }
     if kind == PREPARE_RENAME || kind == RENAME { return r.can_rename }
     if kind == WORKSPACE_SYMBOLS { return r.can_workspace_symbols }
+    if call_list(kind) { return r.can_calls }
     kind != FIX && (kind != TYPE_DEFINITION || r.can_type_definition) &&
         (kind != REFERENCES || r.can_references) && (kind != SYMBOLS || r.can_symbols) &&
         (kind != EXPAND || r.can_expand)
@@ -333,7 +339,7 @@ fn keep_location(c: *Client, name: *u8, line: i64, col: i64) {
     let target = mem.alloc_one(Location, r.storage)
     let detail = mem.substring(r.storage, name, n)
     *target = Location { path: detail, line, column: col, buffer: 0, offset: -1 }
-    choices[index] = Choice { label: mem.substring(r.storage, label.data, label.len), detail, target }
+    choices[index] = Choice { label: mem.substring(r.storage, label.data, label.len), detail, target, call: null }
     r.offered = index + 1
 }
 
@@ -407,7 +413,7 @@ fn signatures(r: *Result, result: *json.Value) -> bool {
             let detail = parameter(r.storage, item, active)
             let index = r.offered
             if index < 0 || index >= choices.len { return false }
-            let entry = Choice { label, detail, target: null }
+            let entry = Choice { label, detail, target: null, call: null }
             if i == selected && index > 0 {
                 choices[index] = choices[0]
                 choices[0] = entry
@@ -441,7 +447,7 @@ fn answer(c: *Client, result: *json.Value) -> bool {
                 let detail = clean(r.storage, json.field(item, "detail"), 120)
                 total += length(label) + length(detail) + 2
                 if total > MAX_CHOICES_BYTES { break }
-                choices[n] = Choice { label: mem.substring(r.storage, label, length(label)), detail, target: null }
+                choices[n] = Choice { label: mem.substring(r.storage, label, length(label)), detail, target: null, call: null }
                 n += 1
             }
             item = item.next
@@ -459,6 +465,7 @@ fn synchronize(c: *Client) -> bool {
     r.can_references = c.can_references
     r.can_symbols = c.can_symbols
     r.can_workspace_symbols = c.can_workspace_symbols
+    r.can_calls = c.can_calls
     r.can_expand = c.can_expand
     r.can_format = c.can_format
     r.can_format_range = c.can_format_range

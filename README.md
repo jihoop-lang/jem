@@ -249,6 +249,7 @@ and keeps processing output in the background.
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
 | Shift+F12 | [Find references in checked files](#jihoop-language-server) |
+| Alt+I / Alt+O | [Find callers or callees](#jihoop-language-server) |
 | F2 | [Review and rename a symbol across open files](#jihoop-language-server) |
 | Ctrl+Shift+O | [Go to a symbol in the current file](#jihoop-language-server) |
 | Ctrl+T | [Find a declaration across open Jihoop files](#jihoop-language-server) |
@@ -424,6 +425,13 @@ to reconnect.
 The list keeps the first 128 locations or 60,000 bytes of paths and labels,
 whichever limit comes first. The footer shows when the list is cut short.
 Filtering searches the retained rows.
+
+In [checkout.jhp](examples/checkout.jhp), press **Alt+O** (`find-callees`)
+on `checkout`. Each direct call gets a row, including both calls to
+`subtotal`. Type `dis` and press **Enter** for the definition of `discount`.
+Press **Alt+I** (`find-callers`) there and **Shift+Enter** to return to the
+call on line 9. The [call list](examples/call-hierarchy.png) covers open
+buffers and imports checked by Jihoop. Open other callers to include them.
 
 Open both `square.jhp` and `math.jhp`. On `square`, press **F2**
 (`rename-symbol`), type `area` and press **Enter** to preview. Use ↑ and ↓

@@ -62,7 +62,7 @@ pub struct Editor {
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
     picker: Picker, prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
     replacement: Replacement, prompt_error: *u8
-    open_symbol: bool
+    open_symbol: bool, open_site: bool, call_kind: i64
     notice: *u8, clip: *u8, paste_id: i64, menu: i64
 }
 
@@ -233,6 +233,8 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 fn reset_input(e: *Editor, mode: i64) {
     if e.prompt == SEARCH_SYMBOLS { lsp.dismiss(&e.language) }
     e.open_symbol = false
+    e.open_site = false
+    e.call_kind = 0
     if e.prompt == WITH && preview_current(e) { restore_selection(e) }
     release_picker(e)
     e.prompt = mode
@@ -386,7 +388,12 @@ pub fn symbol_picker(e: *Editor) -> bool {
 
 pub fn workspace_picker(e: *Editor) -> bool {
     let r = e.language.last
-    e.prompt == SEARCH_SYMBOLS || (e.prompt == LOCATIONS && r != null && r.action.kind == lsp.WORKSPACE_SYMBOLS)
+    (e.prompt == SEARCH_SYMBOLS && e.call_kind == 0) ||
+        (e.prompt == LOCATIONS && r != null && r.action.kind == lsp.WORKSPACE_SYMBOLS)
+}
+
+pub fn call_picker(e: *Editor) -> bool {
+    (e.prompt == SEARCH_SYMBOLS || e.prompt == LOCATIONS) && e.call_kind != 0
 }
 
 // The list grows upward from the footer. Page movement and hit testing
@@ -457,6 +464,8 @@ pub fn run(e: *Editor, name: *u8) {
         else if equal(name, "goto-definition") { lsp.DEFINITION }
         else if equal(name, "goto-type-definition") { lsp.TYPE_DEFINITION }
         else if equal(name, "find-references") { lsp.REFERENCES }
+        else if equal(name, "find-callers") { lsp.CALLERS }
+        else if equal(name, "find-callees") { lsp.CALLEES }
         else if equal(name, "goto-symbol") { lsp.SYMBOLS }
         else if equal(name, "goto-workspace-symbol") { lsp.WORKSPACE_SYMBOLS }
         else if equal(name, "show-hover") { lsp.HOVER }
@@ -465,10 +474,14 @@ pub fn run(e: *Editor, name: *u8) {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
         if action == lsp.FIX && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
         if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
-        if action == lsp.WORKSPACE_SYMBOLS {
+        if action == lsp.WORKSPACE_SYMBOLS || lsp.call_list(action) {
             if e.pending.len != 0 { return }
             prompt(e, SEARCH_SYMBOLS)
-            workspace_search(e, false)
+            if action == lsp.WORKSPACE_SYMBOLS { workspace_search(e, false) }
+            else {
+                e.call_kind = action
+                lsp.request(&e.language, w, action)
+            }
             return
         }
         if (action == lsp.FORMAT || action == lsp.PREPARE_RENAME) && e.pending.len != 0 { return }
@@ -573,7 +586,7 @@ fn accept(e: *Editor) {
         return
     }
     if mode == MESSAGE { accept_message(e, text, n); return }
-    if mode == DEFINITIONS || mode == LOCATIONS { follow_location(e, text, e.menu); return }
+    if mode == DEFINITIONS || mode == LOCATIONS { follow_location(e, text, e.menu, false); return }
     if mode == COMPLETE {
         let name = suggestion(e, e.menu)
         let ok = name != null && lsp.complete(&e.language, &e.buffers, name)
@@ -614,7 +627,7 @@ fn insert(e: *Editor, s: *u8, n: i64) {
         if n + e.input.len <= 4095 && doc.valid(s, n) {
             mem.append(e.input, s, n)
             e.menu = 0
-        } else if search_prompt(e.prompt) {
+        } else if search_prompt(e.prompt) || call_picker(e) {
             e.prompt_error = "Expected UTF-8 up to 4095 bytes. Ctrl+U Clear   Esc Cancel"
         }
     } else {
@@ -625,7 +638,7 @@ fn insert(e: *Editor, s: *u8, n: i64) {
 }
 
 fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
-    if workspace_picker(e) && workspace_key(e, code, mods, c) { return }
+    if (workspace_picker(e) || call_picker(e)) && picker_key(e, code, mods, c) { return }
     if e.prompt == NEW_NAME && mods == ui.CTRL && c == 'u' {
         e.input.len = 0
         e.prompt_error = null
@@ -642,7 +655,7 @@ fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
     }
     if mods == ui.CTRL && c == 'v' {
         paste(e)
-        if (search_prompt(e.prompt) || e.prompt == NEW_NAME || workspace_picker(e)) && e.paste_id == 0 {
+        if (search_prompt(e.prompt) || e.prompt == NEW_NAME || workspace_picker(e) || call_picker(e)) && e.paste_id == 0 {
             e.prompt_error = "Clipboard unavailable. Ctrl+U Clear   Esc Cancel"
         }
         return
@@ -965,7 +978,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if term { terminal_event(e, ev) }
             // An unavailable or oversized offer may arrive with zero bytes.
             // Never mistake a failed paste for a request to delete matches.
-            else if (search_prompt(e.prompt) || e.prompt == NEW_NAME || workspace_picker(e)) && n == 0 {
+            else if (search_prompt(e.prompt) || e.prompt == NEW_NAME || workspace_picker(e) || call_picker(e)) && n == 0 {
                 e.prompt_error = "Empty or unavailable clipboard. Ctrl+U Clear   Esc Cancel"
                 e.dirty = true
             }
@@ -1037,8 +1050,9 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
     if action != 0 {
         e.dirty = true
         let r = c.last
-        if action == lsp.WORKSPACE_SYMBOLS {
-            if e.prompt == SEARCH_SYMBOLS { show_workspace(e) }
+        if action == lsp.WORKSPACE_SYMBOLS || lsp.call_list(action) {
+            if e.prompt == SEARCH_SYMBOLS && (action == e.call_kind ||
+                (action == lsp.WORKSPACE_SYMBOLS && workspace_picker(e))) { show_search(e) }
         } else if e.prompt == 0 && e.confirm == 0 {
             if lsp.is_location(action) && e.pending.len == 0 {
                 show_locations(e, action)
@@ -1076,8 +1090,8 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
     }
     let wait = lsp.tick(c, &e.buffers, now)
     if e.prompt == SEARCH_SYMBOLS && wait < 0 {
-        prompt(e, 0)
-        if c.issue == null && c.last != null && c.last.ok { e.notice = "Workspace changed. Press Ctrl+T to retry." }
+        if c.issue == null && c.last != null && c.last.ok { expired_locations(e) }
+        else { prompt(e, 0) }
     }
     wait
 }
