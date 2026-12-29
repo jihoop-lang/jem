@@ -2,6 +2,7 @@ import gui as ui
 import tui
 import jterm
 import "buffer.jhp" as doc
+import "words.jhp" as words
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
@@ -680,12 +681,13 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         b.follow = true
         let extend = (mods & ui.SHIFT) != 0
         let ctrl = (mods & ui.CTRL) != 0
-        if code == ui.LEFT {
-            doc.move(d, if !extend && d.mark != d.point { doc.first(d) } else { doc.previous(d, d.point) }, extend)
-            return
-        }
-        if code == ui.RIGHT {
-            doc.move(d, if !extend && d.mark != d.point { doc.last(d) } else { doc.next(d, d.point) }, extend)
+        if code == ui.LEFT || code == ui.RIGHT {
+            let back = code == ui.LEFT
+            let target = if !extend && d.mark != d.point {
+                if back { doc.first(d) } else { doc.last(d) }
+            } else if ctrl { words.edge(d, back) }
+            else if back { doc.previous(d, d.point) } else { doc.next(d, d.point) }
+            doc.move(d, target, extend)
             return
         }
         if code == ui.UP || code == ui.DOWN { doc.vertical(d, if code == ui.UP { -1 } else { 1 }, extend); return }
@@ -700,7 +702,11 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             return
         }
         if code == ui.END { doc.move(d, if ctrl { d.size } else { doc.finish(d, d.point) }, extend); return }
-        if code == 8 || code == ui.DELETE { doc.erase(d, code == 8); return }
+        if code == 8 || code == ui.DELETE {
+            if mods == ui.CTRL { words.erase(d, code == 8) }
+            else { doc.erase(d, code == 8) }
+            return
+        }
         if code == 13 {
             if doc.use_crlf(d) { insert(e, "\r\n", 2) }
             else { insert(e, "\n", 1) }

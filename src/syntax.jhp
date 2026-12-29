@@ -10,14 +10,14 @@ pub struct Line {
     private declares: bool
 }
 
-fn word(c: u8) -> bool {
+pub fn identifier_byte(c: u8) -> bool {
     let ch = ascii_lower(c)
     ch >= 'a' && ch <= 'z' || c == '_' || ascii_digit(c) || c >= 128
 }
 
 fn identifier(rest: []u8) -> str {
     for i, c in rest {
-        if !word(c) { return str(rest[..i]) }
+        if !identifier_byte(c) { return str(rest[..i]) }
     }
     str(rest)
 }
@@ -57,7 +57,7 @@ pub fn at(line: *Line, data: []u8, i: i64) -> Role {
         line.role = Comment
         return Comment
     }
-    if !word(c) { return Punctuation }
+    if !identifier_byte(c) { return Punctuation }
     let token = identifier(data[i..])
     let end = i + token.len
     line.until = end

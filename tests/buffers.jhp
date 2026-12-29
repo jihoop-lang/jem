@@ -198,6 +198,89 @@ pub fn test_crlf() {
     finish(e)
 }
 
+// Jump and extend by whole names, operators and emoji, stopping at each line break.
+pub fn test_word_motion() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "foo_2+=값\t　é👩‍💻끝  \r\n  변수\n"
+    doc.load(d, source, length(source))
+    let version = d.version
+    for end in [5, 7, 10, 17, 28, 31, 33, 35, 43, 44, 44] {
+        ed.key(e, ui.RIGHT, ui.CTRL)
+        expect_equal(d.point, end)
+        expect_equal(d.mark, end)
+    }
+    for start in [43, 37, 35, 33, 28, 17, 14, 7, 5, 0, 0] {
+        ed.key(e, ui.LEFT, ui.CTRL | ui.SHIFT)
+        expect_equal(d.point, start)
+        expect_equal(d.mark, d.size)
+    }
+    expect(d.row == 0 && d.index == 0 && d.version == version)
+    ed.key(e, ui.RIGHT, ui.CTRL | ui.SHIFT)
+    expect(d.point == 5 && d.mark == d.size)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size && d.row == 2)
+    ed.run(e, "find")
+    text(e, "foo")
+    ed.key(e, ui.LEFT, ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size)
+    expect_equal(e.input.len, 3)
+    finish(e)
+}
+
+// Keep decomposed Hangul and flag pairs intact beside Unicode spaces and punctuation.
+pub fn test_word_clusters() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "한_1 🇰🇷。A"
+    doc.load(d, source, length(source))
+    ed.key(e, ui.END, 0)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "한_1 🇰🇷。"))
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "한_1 "))
+    ed.key(e, 8, ui.CTRL)
+    expect(d.size == 0 && d.index == 3)
+    for i in 0..3 { ed.key(e, 'z', ui.CTRL) }
+    expect(contents(d, source) && d.point == d.size && d.state == d.saved)
+    finish(e)
+}
+
+// Erase one word or the existing selection as one undoable edit, including across the gap.
+pub fn test_word_delete() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "one  두글\r\nbar_1"
+    doc.load(d, source, length(source))
+    ed.key(e, 8, ui.CTRL)
+    expect(d.index == 0 && d.state == d.saved)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(contents(d, "one\r\nbar_1") && d.point == 3 && d.gap == 5)
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, source) && d.point == 3 && d.mark == 3)
+    ed.key(e, 'y', ui.CTRL)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    expect(d.point == 5 && d.row == 1 && d.point == d.gap)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "onebar_1") && d.point == 3 && d.row == 0)
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == 5 && d.mark == 5 && d.row == 1)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(d.point == d.size && d.index == 1 && d.count == 2)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "one\r\n") && d.index == 2)
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size)
+    ed.key(e, ui.LEFT, ui.SHIFT)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(contents(d, "one\r\nbar_"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == d.size - 1 && d.mark == d.size)
+    finish(e)
+}
+
 // Repeat exact text in either direction and keep each buffer's last search.
 pub fn test_find() {
     let e = editor(mem.arena())

@@ -1,0 +1,76 @@
+// Text editing follows display clusters. Treat a line break as its own
+// step so erasing indentation cannot also join two lines.
+import "buffer.jhp" as doc
+import "syntax.jhp" { identifier_byte }
+import std.bytes { ascii_space }
+import std.text { unicode_words }
+import std.utf8
+
+type Part = Blank | Name | Symbol | Newline
+
+// Keep common punctuation, math symbols and emoji apart from nearby names.
+// Only the first scalar determines the class of a whole cluster.
+fn part(d: *doc.Doc, p: i64) -> Part {
+    let s = doc.at(d, p)
+    if s == null { return Blank }
+    let c = s[0]
+    if c == '\n' || (c == '\r' && doc.next(d, p) == p + 2) { return Newline }
+    if c < 128 {
+        if ascii_space(c) { return Blank }
+        return if identifier_byte(c) { Name } else { Symbol }
+    }
+    let ch = utf8.decode(s, d.size - p)
+    if ch.width < 1 || ch.width > 4 { return Symbol }
+    let cp = ch.code
+    // Use the same Unicode White_Space set as std.text.
+    for _ in unicode_words(str(slice_from(s, ch.width))) {
+        if (cp >= 0x2000 && cp <= 0x206f) || (cp >= 0x2190 && cp <= 0x2bff) ||
+            (cp >= 0x3001 && cp <= 0x3003) || (cp >= 0x3008 && cp <= 0x301f) ||
+            (cp >= 0xff01 && cp <= 0xff0f) || (cp >= 0xff1a && cp <= 0xff20) ||
+            (cp >= 0xff3b && cp <= 0xff40) || (cp >= 0xff5b && cp <= 0xff65) ||
+            (cp >= 0x1f000 && cp <= 0x1faff) { return Symbol }
+        return Name
+    }
+    Blank
+}
+
+// Remember the beginning of the last nonblank run. A single forward
+// scan avoids reconstructing each previous cluster on long accented lines.
+fn left_cluster(d: *doc.Doc, pos: i64) -> i64 {
+    var p = doc.start(d, pos)
+    var target = p
+    var last = Blank
+    while p < pos {
+        let kind = part(d, p)
+        if kind != last && kind != Blank { target = p }
+        last = kind
+        p = doc.next(d, p)
+    }
+    target
+}
+
+// ASCII bytes are unambiguous boundaries when walking backward. Avoid
+// scanning a long line to reach a nearby word in ordinary source code.
+pub fn edge(d: *doc.Doc, back: bool) -> i64 {
+    let pos = d.point
+    if back && (pos == 0 || *doc.at(d, pos - 1) == '\n') { return doc.previous(d, pos) }
+    var p = pos
+    var last = Blank
+    while (back && p > 0) || (!back && p < d.size) {
+        if back && *doc.at(d, p - 1) >= 128 { return left_cluster(d, pos) }
+        let kind = part(d, if back { p - 1 } else { p })
+        if kind == Newline { return if p == pos { doc.next(d, p) } else { p } }
+        if last != Blank && kind != last { break }
+        last = kind
+        p = if back { p - 1 } else { doc.next(d, p) }
+    }
+    p
+}
+
+// Record only the actual selection in the undo log.
+pub fn erase(d: *doc.Doc, back: bool) {
+    if d.point != d.mark { doc.erase(d, back); return }
+    let target = edge(d, back)
+    if back { doc.replace(d, target, d.point, null, 0); }
+    else { doc.replace(d, d.point, target, null, 0); }
+}

@@ -10,6 +10,7 @@ import std.process
 import tui
 import libjihoop.linux *
 import "buffer.jhp" as doc
+import "syntax.jhp" { identifier_byte }
 import "workspace.jhp" as ws
 import "stream.jhp" as stream
 import "quickfix.jhp" as fixes
@@ -546,11 +547,6 @@ fn visible_token(s: *u8, n: i64) -> bool {
     n > 0
 }
 
-fn identifier(c: u8) -> bool {
-    let low = ascii_lower(c)
-    (low >= 'a' && low <= 'z') || ascii_digit(c) || c == '_' || c >= 128
-}
-
 // Only two checked replacements contain spaces. Match them against the
 // live token. Slice annotations keep the original parameter verbatim.
 fn visible_replacement(before: *u8, size: i64, after: *u8, n: i64) -> bool {
@@ -561,9 +557,9 @@ fn visible_replacement(before: *u8, size: i64, after: *u8, n: i64) -> bool {
     let start = size + length(marker)
     if n <= start || !equal_bytes(before, after, size) || !has_prefix(after + size, marker) ||
         ascii_digit(before[0]) || ascii_digit(after[start]) { return false }
-    for i in 0..size { if !identifier(before[i]) { return false } }
+    for i in 0..size { if !identifier_byte(before[i]) { return false } }
     // The compiler infers a primitive element type with an ASCII name.
-    for i in start..n { if after[i] >= 128 || !identifier(after[i]) { return false } }
+    for i in start..n { if after[i] >= 128 || !identifier_byte(after[i]) { return false } }
     true
 }
 
@@ -597,7 +593,7 @@ pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
 
 pub fn prefix(d: *doc.Doc) -> i64 {
     var pos = d.point
-    while pos > 0 && identifier(*doc.at(d, pos - 1)) { pos -= 1 }
+    while pos > 0 && identifier_byte(*doc.at(d, pos - 1)) { pos -= 1 }
     pos
 }
 
@@ -607,7 +603,7 @@ pub fn complete(c: *Client, w: *ws.Workspace, name: *u8) -> bool {
     let d = &w.active.d
     let start = prefix(d)
     var end = d.point
-    while end < d.size && identifier(*doc.at(d, end)) { end += 1 }
+    while end < d.size && identifier_byte(*doc.at(d, end)) { end += 1 }
     let n = length(name)
     if d.mark != d.point || n < d.point - start || !equal_bytes(doc.at(d, start), name, d.point - start) { return false }
     // Accepting the existing name still advances the cursor. It must not

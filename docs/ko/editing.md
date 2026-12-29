@@ -64,11 +64,18 @@ Ctrl+O로 `examples/hello.jhp`를 열고 Ctrl+N으로 만든 메모에 한 줄�
 | F3, Shift+F3 | 현재 버퍼의 마지막 검색어로 다음 항목, 이전 항목 찾기 |
 | Ctrl+H, Ctrl+Shift+H | 한 곳 바꾸기, 일치하는 개수를 확인하고 모두 바꾸기 |
 | 방향키, Home, End, Page Up/Down | 이동. Shift로 선택. Ctrl+Home/End는 문서 처음과 끝으로 이동 |
+| Ctrl+←/→, Ctrl+Shift+←/→ | 단어 단위로 이동하거나 선택 영역 늘리기 |
+| Ctrl+Backspace, Ctrl+Delete | 선택한 부분 또는 왼쪽이나 오른쪽 단어 지우기 |
 | Ctrl+A, Ctrl+C/X/V | 전체 선택, 복사, 잘라내기, 붙여넣기 |
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
+
+`let 이름_2 = 42`의 맨 앞에서 **Ctrl+→**를 두 번 누른 뒤 **Ctrl+Shift+←**를
+누르면 `이름_2`가 선택됩니다. 단어 단위로 이동하거나 지울 때는 바로 옆의
+공백을 건너뛰고 이름이나 연속된 문장 부호의 경계에서 멈춥니다. CRLF도
+줄바꿈 하나로 처리합니다. **Ctrl+Z**를 한 번 누르면 지운 단어가 복원됩니다.
 
 **Ctrl+Shift+H**를 누르고 찾을 내용을 입력한 뒤 **Enter**를 누르세요.
 일치하는 개수를 확인하고 **All with**에 바꿀 내용을 입력한 뒤 **Enter**를
