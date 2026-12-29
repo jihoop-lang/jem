@@ -64,10 +64,20 @@ to leave the preview and keep your original selection.
 | Ctrl+H, Ctrl+Shift+H | Replace one match or preview and replace all matches |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
 | Ctrl+A, Ctrl+C/X/V | Select all, copy, cut, paste |
+| Tab, Shift+Tab | Indent selected lines, unindent the selection or current line |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
+
+Select several lines and press **Tab**. Jem adds four spaces to each
+line, or one tab to a line that already starts with a tab. It skips blank
+lines and a final line selected only up to its first column.
+**Shift+Tab** removes up to one four-column tab stop. **Ctrl+Z** undoes
+the whole edit.
+
+With no selection, **Tab** inserts a literal tab at the caret. To shift the
+current line, use **Alt+X** and run `indent-lines` or `unindent-lines`.
 
 Press **Ctrl+Shift+H**, type the text to find and press **Enter**. Check
 the match count, type the replacement in **All with** and press **Enter**.

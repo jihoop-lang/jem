@@ -1,0 +1,70 @@
+// Shift whole lines in one history entry, keeping the selection direction.
+import "buffer.jhp" as doc
+import std.arena as mem
+
+fn change(d: *doc.Doc, line: i64, end: i64, outdent: bool) -> i64 {
+    if d.point != d.mark {
+        // Do not introduce trailing space on blank lines in a block.
+        var p = line
+        while p < end && (*doc.at(d, p) == ' ' || *doc.at(d, p) == '\t') { p += 1 }
+        if p == end { return 0 }
+    }
+    if !outdent {
+        if line < end && *doc.at(d, line) == '\t' { return 1 }
+        return 4
+    }
+    var p = line
+    while p < end && p - line < 4 {
+        let c = *doc.at(d, p)
+        if c != ' ' && c != '\t' { break }
+        if doc.next(d, p) != p + 1 { break }
+        p += 1
+        if c == '\t' { break }
+    }
+    line - p
+}
+
+// Keep an edge at column zero there. Inside a removed prefix, clamp to
+// the new line start. Otherwise follow the original text byte for byte.
+fn translate(pos: i64, line: i64, delta: i64, selected: bool) -> i64 {
+    if pos < line || (pos == line && selected) { return 0 }
+    if pos + delta < line { line - pos } else { delta }
+}
+
+pub fn shift(a: *mem.Arena, d: *doc.Doc, outdent: bool) -> bool {
+    let last = doc.last(d)
+    let selected = d.point != d.mark
+    var line = doc.start(d, doc.first(d))
+    var start = -1
+    var copied = line
+    var point = d.point
+    var mark = d.mark
+    var size = d.size
+    let b = mem.buffer(a)
+    while true {
+        let end = doc.finish(d, line)
+        let delta = change(d, line, end, outdent)
+        if delta != 0 {
+            size += delta
+            if size > doc.LIMIT { return false }
+            if start < 0 { start = line; copied = line }
+            // Copy only the span between changed prefixes. The last
+            // line's suffix stays in the document, even on a long line.
+            let n = line - copied
+            if n > 0 {
+                mem.reserve(b, n)
+                doc.copy(d, copied, line, b.data + b.len)
+                b.len += n
+            }
+            if delta == 1 { mem.push(b, '\t') }
+            if delta == 4 { mem.append(b, "    ", 4) }
+            copied = if delta < 0 { line - delta } else { line }
+            point += translate(d.point, line, delta, selected)
+            mark += translate(d.mark, line, delta, selected)
+        }
+        if end >= last { break }
+        line = doc.next(d, end)
+        if line >= last { break }
+    }
+    start < 0 || doc.replace_with_selection(d, start, copied, b.data, b.len, point, mark)
+}

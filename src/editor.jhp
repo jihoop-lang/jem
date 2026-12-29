@@ -2,6 +2,7 @@ import gui as ui
 import tui
 import jterm
 import "buffer.jhp" as doc
+import "indent.jhp" as indent
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
@@ -484,6 +485,12 @@ pub fn run(e: *Editor, name: *u8) {
         if equal(name, "undo") { doc.undo(d) }
         else if equal(name, "redo") { doc.redo(d) }
         else if equal(name, "select-all") { doc.move(d, 0, false); doc.move(d, d.size, true) }
+        else if equal(name, "indent-lines") || equal(name, "unindent-lines") {
+            if e.pending.len != 0 { return }
+            let outdent = equal(name, "unindent-lines")
+            mem.reset_arena(e.temp)
+            if !indent.shift(e.temp, d, outdent) { e.notice = "Indentation would exceed 8 MiB" }
+        }
         else if equal(name, "cut") { copy(e, true) }
         else { e.notice = "Unknown command" }
     }
@@ -708,7 +715,13 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             else { insert(e, "\n", 1) }
             return
         }
-        if code == 9 { insert(e, "\t", 1); return }
+        if code == 9 {
+            if e.pending.len != 0 { return }
+            if mods == ui.SHIFT { run(e, "unindent-lines") }
+            else if mods == 0 && d.point != d.mark { run(e, "indent-lines") }
+            else if mods == 0 { insert(e, "\t", 1) }
+            return
+        }
     }
     if (mods & (ui.CTRL | ui.ALT | ui.SUPER)) == 0 && code <= 0x10ffff && tui.printable(code) {
         var bytes = zeroed([4]u8)
