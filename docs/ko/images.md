@@ -17,6 +17,10 @@ jem/out/jem gui/examples/hello.png gui/examples/hello.jhp gui/examples/light.png
 8,192픽셀까지 열 수 있습니다. 확장자가 이미지 형식이어도 새 경로나
 유효한 UTF-8 텍스트 파일은 편집할 수 있습니다.
 
+JPEG, PNG, 무손실 WebP 사진은 EXIF 방향을 반영해 표시합니다.
+상태 표시줄의 크기와 화면 맞춤, 100% 보기 모두 표시된 방향을 기준으로
+합니다. 사진을 열어도 파일 내용은 바뀌지 않습니다.
+
 ## 확대와 재생
 
 | 조작 | 동작 |

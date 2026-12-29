@@ -1,3 +1,4 @@
+import "../testing/photo.jhp" as photo
 import "../../jway/automation.jhp" as way
 import "../../jterm/testing/terminal.jhp" { line, wait_file, wait_nonempty }
 import "../testing/window.jhp" { shell, ready, toggle, compose_hangul, reaped, exists, finish, toolchain, screenshot }
@@ -611,4 +612,24 @@ pub fn test_picker(ctx: *Context) {
     way.key(w, "Ctrl+q")
     finish(w)
     expect_equal(read(ctx, "notes/review.md"), "Review")
+}
+
+// Fit and actual-size views put the rotated red corner on the right without changing the file.
+pub fn test_orientation(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    let bytes = photo.rotated(ctx)
+    write(ctx, "picture", bytes)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "picture"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    let before = way.info(w).frame
+    let fit = way.pixels(w)
+    way.key(w, "1")
+    let actual = way.wait_pixels_after(w, before, 4000, fn img => px.at(img, 980, 750, 70) == design.CANVAS)
+    way.key(w, "Ctrl+s")
+    way.request_close(w)
+    finish(w)
+    expect_equal(px.at(fit, 980, 750, 70), 0xff0000)
+    expect_equal(px.at(actual, 980, 490, 332), 0xff0000)
+    expect_equal(read(ctx, "picture"), bytes)
 }
