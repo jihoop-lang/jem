@@ -205,6 +205,32 @@ pub fn test_words(ctx: *Context) {
     finish(w)
 }
 
+// Double-click a Hangul name, then triple-click its line and copy the original CRLF.
+pub fn test_clicks(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let file = "clicks.txt"
+    let first = "let 이름_2 = 42\r\n"
+    write(ctx, file, format(ctx.mem, f"{first}끝"))
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", file])
+    let w = way.window(d, "Jem", app)
+    way.clipboard_set(d, "previous")
+    way.motion(w, ed.LEFT + 5 * ed.CW, ed.TOP + 3)
+    way.click(w)
+    way.click(w)
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "이름_2")
+    for i in 0..3 { way.click(w) }
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), first)
+    way.key(w, "Delete")
+    way.key(w, "Ctrl+s")
+    wait_file(file, "끝")
+    way.request_close(w)
+    finish(w)
+}
+
 // Copy a whole CRLF, rejoin and split its lines, duplicate and save.
 pub fn test_crlf(ctx: *Context) {
     let d = desktop(ctx, 980, 660)

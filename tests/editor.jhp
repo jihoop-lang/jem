@@ -3,6 +3,7 @@ import std.testing { expect, expect_equal }
 import std.string { to_c }
 import std.text { repeat }
 import "../src/buffer.jhp" as doc
+import "../src/words.jhp" as words
 import "../src/syntax.jhp" as syntax
 import "../src/files.jhp" as files
 import std.arena as mem
@@ -227,6 +228,33 @@ pub fn test_bookmark_boundaries(ctx: *Context) {
     doc.load(&d, "z", 1)
     expect(doc.restore(&d, &discarded))
     expect(d.point == 1 && d.mark == 1 && d.row == 0)
+}
+
+// Time out a click series, select only spaces, extend with Shift and include the last line.
+pub fn test_click_sequence(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let source = "한  x\r\n끝"
+    doc.load(&d, source, length(source))
+    var c = zeroed(words.Clicks)
+    words.press(&c, &d, 3, false, 100)
+    words.press(&c, &d, 3, false, 501)
+    expect(d.point == 3 && d.mark == 3)
+    words.press(&c, &d, 3, false, 901)
+    expect(d.mark == 3 && d.point == 5)
+    words.press(&c, &d, 3, false, 920)
+    expect(d.mark == 0 && d.point == 8 && d.row == 1)
+    words.press(&c, &d, 3, false, 940)
+    expect(d.point == 3 && d.mark == 3)
+    words.press(&c, &d, 8, true, 960)
+    expect(d.mark == 3 && d.point == 8)
+    for i in 0..3 { words.press(&c, &d, 8, false, 980 + i) }
+    expect(d.mark == 8 && d.point == d.size)
+    words.drag(&c, &d, 0)
+    expect(d.mark == d.size && d.point == 0)
+    doc.load(&d, "x", 1)
+    words.drag(&c, &d, 1)
+    expect(d.point == 0 && d.mark == 0)
 }
 
 // Restore multi-line selections and discard redo after a new edit.

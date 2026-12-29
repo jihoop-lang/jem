@@ -295,9 +295,12 @@ the block without an extra blank line, and **Ctrl+Shift+C** comments only
 the selected lines. **Alt+X** → `sort-lines` sorts their contents while
 keeping each LF or CRLF in place.
 
-Mouse selection and wheel scrolling work in the text area. IME preedit
-stays outside undo history. The editor uses tui's common cluster boundaries
-for Hangul, accents and joined emoji. Font coverage and complex shaping
+Double-click to select a word. Triple-click to select the whole line,
+including its line ending. Hold the button on the last click and drag
+to extend the selection by words or lines. Use the wheel to scroll.
+
+IME preedit stays outside undo history. The editor uses tui's common cluster
+boundaries for Hangul, accents and joined emoji. Font coverage and complex shaping
 follow gui. Only Jihoop (`.jhp`) files receive
 syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and

@@ -34,15 +34,16 @@ fn part(d: *doc.Doc, p: i64) -> Part {
     Blank
 }
 
-// Remember the beginning of the last nonblank run. A single forward
-// scan avoids reconstructing each previous cluster on long accented lines.
-fn left_cluster(d: *doc.Doc, pos: i64) -> i64 {
+// Remember the beginning of the last run, optionally skipping spaces.
+// A single forward scan avoids reconstructing each previous cluster on
+// long accented lines.
+fn left_cluster(d: *doc.Doc, pos: i64, skip_blanks: bool) -> i64 {
     var p = doc.start(d, pos)
     var target = p
     var last = Blank
     while p < pos {
         let kind = part(d, p)
-        if kind != last && kind != Blank { target = p }
+        if kind != last && (!skip_blanks || kind != Blank) { target = p }
         last = kind
         p = doc.next(d, p)
     }
@@ -51,21 +52,22 @@ fn left_cluster(d: *doc.Doc, pos: i64) -> i64 {
 
 // ASCII bytes are unambiguous boundaries when walking backward. Avoid
 // scanning a long line to reach a nearby word in ordinary source code.
-pub fn edge(d: *doc.Doc, back: bool) -> i64 {
-    let pos = d.point
+fn boundary(d: *doc.Doc, pos: i64, back: bool, skip_blanks: bool) -> i64 {
     if back && (pos == 0 || *doc.at(d, pos - 1) == '\n') { return doc.previous(d, pos) }
     var p = pos
     var last = Blank
     while (back && p > 0) || (!back && p < d.size) {
-        if back && *doc.at(d, p - 1) >= 128 { return left_cluster(d, pos) }
+        if back && *doc.at(d, p - 1) >= 128 { return left_cluster(d, pos, skip_blanks) }
         let kind = part(d, if back { p - 1 } else { p })
         if kind == Newline { return if p == pos { doc.next(d, p) } else { p } }
-        if last != Blank && kind != last { break }
+        if p != pos && kind != last && (!skip_blanks || last != Blank) { break }
         last = kind
         p = if back { p - 1 } else { doc.next(d, p) }
     }
     p
 }
+
+pub fn edge(d: *doc.Doc, back: bool) -> i64 { boundary(d, d.point, back, true) }
 
 // Record only the actual selection in the undo log.
 pub fn erase(d: *doc.Doc, back: bool) {
@@ -73,4 +75,57 @@ pub fn erase(d: *doc.Doc, back: bool) {
     let target = edge(d, back)
     if back { doc.replace(d, target, d.point, null, 0); }
     else { doc.replace(d, d.point, target, null, 0); }
+}
+
+type Unit = Character | Word | Line
+struct Span { first: i64, end: i64 }
+
+pub struct Clicks {
+    private id: i64, private version: i64, private pos: i64, private time: i64
+    private repeat: bool, private unit: Unit, private anchor: Span
+}
+
+// Mouse selection includes exactly the run under the pointer. Triple
+// clicks select a whole line, including its original line ending.
+fn span(d: *doc.Doc, pos: i64, unit: Unit) -> Span {
+    if unit == Line {
+        return Span { first: doc.start(d, pos), end: doc.next(d, doc.finish(d, pos)) }
+    }
+    if unit == Word && pos < d.size && part(d, pos) != Newline {
+        let end = boundary(d, pos, false, false)
+        return Span { first: boundary(d, end, true, false), end }
+    }
+    Span { first: pos, end: pos }
+}
+
+pub fn press(c: *Clicks, d: *doc.Doc, pos: i64, extend: bool, now: i64) {
+    let same = c.id == d.id && c.version == d.version && c.pos == pos
+    if same && c.repeat && !extend && now >= c.time && now - c.time <= 400 {
+        c.unit = match c.unit { Character => Word, Word => Line, Line => Character }
+    } else { c.unit = Character }
+    c.id = d.id
+    c.version = d.version
+    c.pos = pos
+    c.time = now
+    c.repeat = !extend
+    c.anchor = span(d, pos, c.unit)
+    doc.move(d, c.anchor.end, extend)
+    if !extend { d.mark = c.anchor.first }
+}
+
+// A reversed drag keeps all of the initial word or line. A late release
+// must never apply the saved offsets to changed text.
+pub fn drag(c: *Clicks, d: *doc.Doc, pos: i64) {
+    if c.id != d.id || c.version != d.version { return }
+    if pos != c.pos { c.repeat = false }
+    if c.unit == Character { doc.move(d, pos, true); return }
+    let anchor = c.anchor
+    if pos < anchor.first {
+        doc.move(d, span(d, pos, c.unit).first, false)
+        d.mark = anchor.end
+    } else {
+        let end = if pos < anchor.end { anchor.end } else { span(d, pos, c.unit).end }
+        doc.move(d, end, false)
+        d.mark = anchor.first
+    }
 }
