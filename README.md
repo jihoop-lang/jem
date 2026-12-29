@@ -231,6 +231,9 @@ and keeps processing output in the background.
 * Use Ctrl+Shift+C/V to copy and paste, Shift+PageUp/PageDown or the wheel
   to scroll, and Ctrl+Plus/Minus/0 to zoom or reset. Hold Shift to select
   text in a program that tracks the mouse. Pasting line breaks can run commands.
+* Press Enter immediately after Ctrl+Shift+V or Shift+Insert to send the
+  pasted text first. Switching buffers or opening a close confirmation
+  cancels a pending terminal paste and the keys queued behind it.
 * Alt+X, Alt+B, buffer cycling, the terminal shortcuts, Ctrl+Shift+W and
   Ctrl+Q work in a terminal. Text editing bindings stay in the editor, so
   Ctrl+C, Ctrl+D, Ctrl+W, Ctrl+P, Ctrl+G and Escape reach the program.
@@ -647,6 +650,8 @@ sibling jterm test helpers and a private jway display. Try
 `jihoop test workspace/files workspace/panel workspace/example workspace/program` for the
 example and `jihoop test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`
 for PTY input, concurrent output, shutdown and shell errors.
+`jihoop test workspace/paste_switch workspace/paste_cancel` checks input
+order and cancellation when switching buffers or keeping a shell open.
 `jihoop test workspace/scrollbar` checks hover behavior across panes.
 `jihoop test buffers/identity workspace/picker` covers reordered documents,
 late input, path searches and narrow windows.

@@ -240,6 +240,10 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 
 fn reset_input(e: *Editor, mode: i64) {
     if e.prompt == WITH && preview_current(e) { restore_selection(e) }
+    // A close confirmation can drop the destination without moving focus.
+    // Release the terminal's wait before forgetting its clipboard reply.
+    let b = e.buffers.active
+    if b != null && b.terminal != null { jterm.cancel_paste(b.terminal) }
     release_picker(e)
     e.prompt = mode
     e.prompt_error = null
@@ -377,7 +381,10 @@ fn copy(e: *Editor, cut: bool) {
 }
 
 fn paste(e: *Editor) {
-    if ui.request_paste(&e.window) { e.paste_id = e.buffers.active.d.id }
+    let b = e.buffers.active
+    let started = if e.prompt == 0 && b.terminal != null { jterm.request_paste(b.terminal) }
+                  else { ui.request_paste(&e.window) }
+    if started { e.paste_id = b.d.id }
     else { e.notice = "Clipboard unavailable" }
 }
 
