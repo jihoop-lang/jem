@@ -481,8 +481,8 @@ pub fn run(e: *Editor, name: *u8) {
     else if equal(name, "paste") { paste(e) }
     else {
         b.follow = true
-        if equal(name, "undo") { doc.undo(d) }
-        else if equal(name, "redo") { doc.redo(d) }
+        if equal(name, "undo") { e.notice = ws.history(w, false) }
+        else if equal(name, "redo") { e.notice = ws.history(w, true) }
         else if equal(name, "select-all") { doc.move(d, 0, false); doc.move(d, d.size, true) }
         else if equal(name, "cut") { copy(e, true) }
         else { e.notice = "Unknown command" }

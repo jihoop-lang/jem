@@ -486,6 +486,51 @@ pub fn test_viewport() {
     finish(e)
 }
 
+// Check all targets first. Undo and redo the group from either tab while histories agree.
+pub fn test_group_history() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let w = &e.buffers
+    let first = w.active
+    text(e, "one")
+    ed.key(e, 'n', ui.CTRL)
+    let second = w.active
+    text(e, "二")
+    var edits = [
+        doc.Edit { target: &first.d, start: 0, end: 3, text: "하나", size: 6, point: 0, mark: 6 },
+        doc.Edit { target: &second.d, start: 0, end: 4, text: "둘", size: 3, point: 3, mark: 3 }
+    ]
+    expect(!ws.edit_together(w, edits[..]))
+    expect(contents(&first.d, "one") && first.d.index == 1 && first.d.version == first.d.saved + 1)
+    edits[1].end = 1
+    expect(!ws.edit_together(w, edits[..]))
+    expect(contents(&first.d, "one") && contents(&second.d, "二"))
+    edits[1].end = 3
+    edits[1].target = &first.d
+    expect(!ws.edit_together(w, edits[..]))
+    edits[1].target = &second.d
+    expect(ws.edit_together(w, edits[..]))
+    expect(contents(&first.d, "하나") && contents(&second.d, "둘"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(&first.d, "one") && contents(&second.d, "二") && w.active == second)
+    ed.select_buffer(e, first)
+    ed.key(e, 'y', ui.CTRL)
+    expect(contents(&first.d, "하나") && contents(&second.d, "둘"))
+    expect(first.d.point == 0 && first.d.mark == 6 && w.active == first)
+    // A later edit in another tab must not be undone behind the user's back.
+    expect(doc.insert(&second.d, "!", 1))
+    ed.run(e, "undo")
+    expect(contents(&first.d, "one") && contents(&second.d, "둘!"))
+    expect_equal(e.notice, "Other buffers changed. Undid this buffer only")
+    ws.remove(w, second)
+    ed.run(e, "redo")
+    expect(contents(&first.d, "하나") && first.d.mark == 6 && w.count == 1)
+    ed.run(e, "undo")
+    text(e, "!")
+    ed.run(e, "undo")
+    expect(e.notice == null && contents(&first.d, "one"))
+}
+
 // Keep cursor, selection, viewport and undo history on the right buffer.
 pub fn test_state() {
     let e = editor(mem.arena())
