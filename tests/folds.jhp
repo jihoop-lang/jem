@@ -3,6 +3,8 @@ import "../src/buffer.jhp" as doc
 import "../src/editor.jhp" as ed
 import "../src/commands.jhp" as commands
 import "../src/words.jhp" as words
+import "../src/syntax.jhp" as syntax
+import "../testing/editing.jhp" { editor, finish, text, contents }
 import "../src/workspace.jhp" as ws
 import gui as ui
 import std.arena as mem
@@ -148,6 +150,39 @@ pub fn test_matches(ctx: *Context) {
     expect(doc.highlighted(&matches, d, 12, 14))
     expect(!doc.highlighted(&matches, d, 13, 14))
     expect(folding.header(&d.folds, 1).closed)
+}
+
+// Search a closed fold from a different tab. Reveal it only on Enter and keep the comment context.
+pub fn test_open_search() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let note = e.buffers.active
+    expect(ed.visit(e, "examples/hello.jhp"))
+    let b = e.buffers.active
+    let d = &b.d
+    let code = "fn demo() {\r\n    /*\r\n    한글 {}\r\n    */\r\n}\r\nfn next() {}"
+    expect(doc.load(d, code, length(code)))
+    let after = d.size - length("fn next() {}")
+    var rows = [region(0, 4, 0, after)]
+    folding.install(&d.folds, b.storage, rows[..])
+    expect(folding.collapse(&d.folds, 0, false))
+    ed.select_buffer(e, note)
+    ed.key(e, 'f', ui.ALT)
+    text(e, "한글")
+    expect(!ed.scan_open_buffers(e) && e.matches.count == 1)
+    expect(folding.header(&d.folds, 0).closed)
+    var line = doc.syntax_line(d, after)
+    expect(syntax.at(&line, "fn next() {}", 0) == syntax.Keyword)
+    ed.key(e, 13, 0)
+    expect(e.buffers.active == b && d.row == 2 && d.point - d.mark == 6)
+    expect(!folding.header(&d.folds, 0).closed)
+    doc.move(d, d.point + 2, false)
+    ed.key(e, 13, 0)
+    expect(contents(d, "fn demo() {\r\n    /*\r\n    한글 {\r\n    }\r\n    */\r\n}\r\nfn next() {}"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, code))
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect(e.buffers.active == note)
 }
 
 // Read-only views keep their own bracket keys. Safe mode never starts a worker.
