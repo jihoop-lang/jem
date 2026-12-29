@@ -198,6 +198,177 @@ pub fn test_crlf() {
     finish(e)
 }
 
+// Jump and extend by whole names, operators and emoji, stopping at each line break.
+pub fn test_word_motion() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "foo_2+=값\t　é👩‍💻끝  \r\n  변수\n"
+    doc.load(d, source, length(source))
+    let version = d.version
+    for end in [5, 7, 10, 17, 28, 31, 33, 35, 43, 44, 44] {
+        ed.key(e, ui.RIGHT, ui.CTRL)
+        expect_equal(d.point, end)
+        expect_equal(d.mark, end)
+    }
+    for start in [43, 37, 35, 33, 28, 17, 14, 7, 5, 0, 0] {
+        ed.key(e, ui.LEFT, ui.CTRL | ui.SHIFT)
+        expect_equal(d.point, start)
+        expect_equal(d.mark, d.size)
+    }
+    expect(d.row == 0 && d.index == 0 && d.version == version)
+    ed.key(e, ui.RIGHT, ui.CTRL | ui.SHIFT)
+    expect(d.point == 5 && d.mark == d.size)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size && d.row == 2)
+    ed.run(e, "find")
+    text(e, "foo")
+    ed.key(e, ui.LEFT, ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size)
+    expect_equal(e.input.len, 3)
+    finish(e)
+}
+
+// Keep decomposed Hangul and flag pairs intact beside Unicode spaces and punctuation.
+pub fn test_word_clusters() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "한_1 🇰🇷。A"
+    doc.load(d, source, length(source))
+    ed.key(e, ui.END, 0)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "한_1 🇰🇷。"))
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "한_1 "))
+    ed.key(e, 8, ui.CTRL)
+    expect(d.size == 0 && d.index == 3)
+    for i in 0..3 { ed.key(e, 'z', ui.CTRL) }
+    expect(contents(d, source) && d.point == d.size && d.state == d.saved)
+    finish(e)
+}
+
+// Erase one word or the existing selection as one undoable edit, including across the gap.
+pub fn test_word_delete() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "one  두글\r\nbar_1"
+    doc.load(d, source, length(source))
+    ed.key(e, 8, ui.CTRL)
+    expect(d.index == 0 && d.state == d.saved)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(contents(d, "one\r\nbar_1") && d.point == 3 && d.gap == 5)
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, source) && d.point == 3 && d.mark == 3)
+    ed.key(e, 'y', ui.CTRL)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    expect(d.point == 5 && d.row == 1 && d.point == d.gap)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "onebar_1") && d.point == 3 && d.row == 0)
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == 5 && d.mark == 5 && d.row == 1)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(d.point == d.size && d.index == 1 && d.count == 2)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "one\r\n") && d.index == 2)
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size)
+    ed.key(e, ui.LEFT, ui.SHIFT)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(contents(d, "one\r\nbar_"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == d.size - 1 && d.mark == d.size)
+    finish(e)
+}
+
+fn click_text(e: *ed.Editor, col: i64, row: i64) {
+    let x = ed.LEFT + col * ed.CW + 2
+    let y = ed.TOP + row * ed.CH + 3
+    ed.event(e, ui.Click(x, y))
+    ed.event(e, ui.Release(x, y))
+}
+
+// Double-click a name, reverse a word drag, then select two complete lines with three clicks.
+pub fn test_text_clicks() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "one 두글_2!\r\nred blue\nlast"
+    doc.load(d, source, length(source))
+    let end = length("one 두글_2")
+    let second = length("one 두글_2!\r\n")
+    let third = second + length("red blue\n")
+    click_text(e, 5, 0)
+    expect(d.point == 4 && d.mark == 4)
+    ed.event(e, ui.Click(ed.LEFT + 5 * ed.CW, ed.TOP + 2))
+    expect(d.point == end && d.mark == 4)
+    ed.event(e, ui.Motion(ed.LEFT + 6 * ed.CW, ed.TOP + ed.CH + 2))
+    expect(d.point == third - 1 && d.mark == 4)
+    ed.event(e, ui.Motion(ed.LEFT, ed.TOP))
+    expect(d.point == 0 && d.mark == end)
+    ed.event(e, ui.Release(ed.LEFT + 8 * ed.CW, ed.TOP + 2))
+    expect(d.point == end && d.mark == 4 && !e.dragging)
+    click_text(e, 1, 1)
+    click_text(e, 1, 1)
+    expect(d.mark == second && d.point == second + 3)
+    ed.event(e, ui.Click(ed.LEFT + ed.CW, ed.TOP + ed.CH + 2))
+    expect(d.mark == second && d.point == third && d.row == 2)
+    ed.event(e, ui.Release(ed.LEFT, ed.TOP))
+    expect(d.mark == third && d.point == 0 && d.row == 0)
+    expect(d.index == 0 && !ws.modified(e.buffers.active))
+    ed.key(e, ui.DELETE, 0)
+    expect(contents(d, "last"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, source) && d.mark == third && d.point == 0)
+    finish(e)
+}
+
+// A stationary release after scrolling keeps just the line that was triple-clicked.
+pub fn test_click_viewport() {
+    let e = editor(mem.arena())
+    e.window.height = ed.TOP + ed.BOTTOM + 2 * ed.CH
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "a\nb\nc\nd\n"
+    doc.load(d, source, length(source))
+    click_text(e, 0, 1)
+    click_text(e, 0, 1)
+    let x = ed.LEFT + 2
+    let y = ed.TOP + ed.CH + 3
+    ed.event(e, ui.Click(x, y))
+    ed.reveal(e, b)
+    expect(b.line == 1 && d.row == 2)
+    ed.event(e, ui.Release(x, y))
+    expect(d.mark == 2 && d.point == 4 && !e.dragging)
+    finish(e)
+}
+
+// Keep a late mouse release from extending a selection after input, focus loss or a tab change.
+pub fn test_click_reset() {
+    let e = editor(mem.arena())
+    let b = e.buffers.active
+    let d = &b.d
+    doc.load(d, "red blue", 8)
+    click_text(e, 1, 0)
+    ed.event(e, ui.Focus(false))
+    ed.event(e, ui.Focus(true))
+    click_text(e, 1, 0)
+    expect(d.point == 1 && d.mark == 1)
+    ed.event(e, ui.Click(ed.LEFT + ed.CW, ed.TOP))
+    expect(d.point == 3 && d.mark == 0)
+    text(e, "X")
+    ed.event(e, ui.Release(ed.LEFT + 8 * ed.CW, ed.TOP))
+    expect(contents(d, "X blue") && d.point == 1 && d.mark == 1)
+    click_text(e, 1, 0)
+    ed.key(e, ui.END, 0)
+    click_text(e, 1, 0)
+    expect(d.point == 1 && d.mark == 1)
+    ed.run(e, "new-buffer")
+    ed.select_buffer(e, b)
+    click_text(e, 1, 0)
+    expect(d.point == 1 && d.mark == 1)
+    finish(e)
+}
+
 // Repeat exact text in either direction and keep each buffer's last search.
 pub fn test_find() {
     let e = editor(mem.arena())

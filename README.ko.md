@@ -250,6 +250,8 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | F3, Shift+F3 | 현재 버퍼의 마지막 검색어로 다음 또는 이전 항목 찾기 |
 | Ctrl+H, Ctrl+Shift+H | 현재 텍스트 버퍼에서 한 곳만 바꾸거나 모두 바꾸기 |
 | 방향키, Home, End, Page Up/Down | 이동. Shift로 선택. Ctrl+Home/End는 문서 처음과 끝으로 이동 |
+| Ctrl+←/→, Ctrl+Shift+←/→ | 단어 단위로 이동하거나 선택 영역 늘리기 |
+| Ctrl+Backspace, Ctrl+Delete | 선택한 부분 또는 왼쪽이나 오른쪽 단어 지우기 |
 | Ctrl+A, Ctrl+C/X/V | 전체 선택, 복사, 잘라내기, 붙여넣기 |
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
@@ -263,6 +265,11 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
+
+`let 이름_2 = 42`의 맨 앞에서 **Ctrl+→**를 두 번 누른 뒤 **Ctrl+Shift+←**를
+누르면 `이름_2`가 선택됩니다. 단어 단위로 이동하거나 지울 때는 바로 옆의
+공백을 건너뛰고 이름이나 연속된 문장 부호의 경계에서 멈춥니다. CRLF도
+줄바꿈 하나로 처리합니다. **Ctrl+Z**를 한 번 누르면 지운 단어가 복원됩니다.
 
 찾기나 바꾸기 입력란에 글자를 입력하는 동안 일치하는 부분이 강조됩니다.
 **Escape**를 누르면 미리 보기가 닫히고 원래 선택 영역으로 돌아갑니다.
@@ -297,9 +304,12 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 바꿉니다. **Alt+X**에서 `sort-lines`를 실행하면 각 줄의 LF와 CRLF는
 그 자리에 두고 내용만 정렬합니다.
 
-마우스 드래그로 선택하고 휠로 스크롤할 수 있습니다. 한글 조합 중인
-글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자, 이어진 이모지의
-경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
+단어를 더블 클릭하거나 줄을 세 번 클릭해 선택하세요. 줄을 선택하면
+줄바꿈도 포함됩니다. 마지막 클릭에서 버튼을 누른 채 드래그하면 단어나
+줄 단위로 선택 영역을 늘릴 수 있습니다. 휠로 스크롤하세요.
+
+한글 조합 중인 글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자,
+이어진 이모지의 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
 따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)에만
 적용합니다. 반복문의 `for`와 `in`, 증명에 쓰이는 `def`, `theorem`, `by`,
 계약을 나타내는 `requires`와 `ensures`도 강조합니다. 그 밖의 텍스트 파일은
@@ -616,6 +626,9 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 단일 응답을 검사합니다. `jihoop test display/highlight display/edit display/scratch display/live stress/responsive`는
 형제 jway 및 jterm 저장소와 Vulkan이 필요합니다. 비공개 Wayland 화면에서
 확장 명령이 대기하고 알림이 들어오는 동안 저장한 바이트와 커서 위치를 확인합니다.
+
+`jihoop test buffers/word_motion buffers/word_delete`로 단어 선택과 실행 취소를
+확인하세요. `jihoop test display/words`는 안전 모드에서 복사와 저장을 검사합니다.
 
 `jihoop test editor/reverse_search editor/replace_all editor/replace_limit`로
 정확한 문자열 검색과 대용량 편집을 확인하세요.

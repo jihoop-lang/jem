@@ -2,6 +2,7 @@ import gui as ui
 import tui
 import jterm
 import "buffer.jhp" as doc
+import "words.jhp" as words
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
@@ -49,7 +50,7 @@ const QUIT_EDITOR = 2
 pub struct Editor {
     window: ui.Window, fonts: jterm.Fonts, small: ui.CellFont, strong: ui.CellFont
     regular: *ui.Face, bold: *ui.Face
-    press: tabs.Hit, hovering: bool
+    press: tabs.Hit, hovering: bool, clicks: words.Clicks
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
@@ -133,7 +134,15 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     else if edge > b.left + width { b.left = edge - width }
 }
 
-fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
+fn cancel_drag(e: *Editor) {
+    e.dragging = false
+    e.clicks = zeroed(words.Clicks)
+}
+
+fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
+    // Selecting a whole line can reveal the next row. A stationary
+    // release must not reinterpret the click in the new viewport.
+    if !press && x == e.pointer_x && y == e.pointer_y { return }
     let b = e.buffers.active
     if b.image != null {
         picture.pan(b.image, image_area(e), x - e.pointer_x, y - e.pointer_y)
@@ -151,7 +160,10 @@ fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
         line = doc.next(d, end)
         n -= 1
     }
-    doc.move(d, doc.locate(d, line, (x - text_left(e, b)) / CW + b.left), extend)
+    let pos = doc.locate(d, line, (x - text_left(e, b)) / CW + b.left)
+    if press {
+        words.press(&e.clicks, d, pos, (ui.modifiers(&e.window) & ui.SHIFT) != 0, os_millis())
+    } else { words.drag(&e.clicks, d, pos) }
     b.follow = true
     e.dirty = true
 }
@@ -235,7 +247,7 @@ fn reset_input(e: *Editor, mode: i64) {
     e.menu = 0
     e.pending.len = 0
     e.paste_id = 0
-    e.dragging = false
+    cancel_drag(e)
     e.resizing = false
     e.terminal_drag = false
     e.press = zeroed(tabs.Hit)
@@ -603,6 +615,7 @@ fn image_key(e: *Editor, p: *picture.Picture, code: i64, c: u8) {
 }
 
 pub fn key(e: *Editor, code: i64, mods: i64) {
+    cancel_drag(e)
     e.dirty = true
     e.notice = null
     let b = e.buffers.active
@@ -680,12 +693,13 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         b.follow = true
         let extend = (mods & ui.SHIFT) != 0
         let ctrl = (mods & ui.CTRL) != 0
-        if code == ui.LEFT {
-            doc.move(d, if !extend && d.mark != d.point { doc.first(d) } else { doc.previous(d, d.point) }, extend)
-            return
-        }
-        if code == ui.RIGHT {
-            doc.move(d, if !extend && d.mark != d.point { doc.last(d) } else { doc.next(d, d.point) }, extend)
+        if code == ui.LEFT || code == ui.RIGHT {
+            let back = code == ui.LEFT
+            let target = if !extend && d.mark != d.point {
+                if back { doc.first(d) } else { doc.last(d) }
+            } else if ctrl { words.edge(d, back) }
+            else if back { doc.previous(d, d.point) } else { doc.next(d, d.point) }
+            doc.move(d, target, extend)
             return
         }
         if code == ui.UP || code == ui.DOWN { doc.vertical(d, if code == ui.UP { -1 } else { 1 }, extend); return }
@@ -700,7 +714,11 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             return
         }
         if code == ui.END { doc.move(d, if ctrl { d.size } else { doc.finish(d, d.point) }, extend); return }
-        if code == 8 || code == ui.DELETE { doc.erase(d, code == 8); return }
+        if code == 8 || code == ui.DELETE {
+            if mods == ui.CTRL { words.erase(d, code == 8) }
+            else { doc.erase(d, code == 8) }
+            return
+        }
         if code == 13 {
             if doc.use_crlf(d) { insert(e, "\r\n", 2) }
             else { insert(e, "\n", 1) }
@@ -750,6 +768,7 @@ fn header_release(e: *Editor, x: i64, y: i64) {
 fn click(e: *Editor, x: i64, y: i64) {
     e.pointer_x = x
     e.pointer_y = y
+    if y < tabs.HEIGHT || y >= e.window.height - tabs.FOOTER { cancel_drag(e) }
     if y < tabs.HEIGHT && (e.prompt == 0 || e.prompt == GIT) {
         let target = header_hit(e, x, y)
         if target.action == tabs.Move { ui.begin_move(&e.window); }
@@ -801,7 +820,7 @@ fn click(e: *Editor, x: i64, y: i64) {
         terminal_event(e, ui.Click(x, y))
     } else {
         e.dragging = true
-        mouse(e, x, y, (ui.modifiers(&e.window) & ui.SHIFT) != 0)
+        mouse(e, x, y, true)
     }
 }
 
@@ -860,7 +879,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
                 e.hovering = false
                 e.press = zeroed(tabs.Hit)
                 e.resizing = false
-                e.dragging = false
+                cancel_drag(e)
                 e.terminal_drag = false
                 e.pending.len = 0
             }
@@ -928,7 +947,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
                 if e.terminal_drag || ui.contains(area, x, y) { terminal_event(e, ev) }
                 else if ui.contains(area, e.pointer_x, e.pointer_y) { terminal_event(e, ui.Leave) }
             }
-            else if e.dragging { mouse(e, x, y, true) }
+            else if e.dragging { mouse(e, x, y, false) }
             e.pointer_x = x
             e.pointer_y = y
         }
@@ -936,7 +955,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if e.press.action != tabs.None { header_release(e, x, y) }
             else if e.resizing { e.resizing = false }
             else if term && e.terminal_drag { terminal_event(e, ev); e.terminal_drag = false }
-            else if e.dragging { mouse(e, x, y, true); e.dragging = false }
+            else if e.dragging { mouse(e, x, y, false); e.dragging = false }
             e.pointer_x = x
             e.pointer_y = y
         }

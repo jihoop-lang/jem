@@ -243,6 +243,8 @@ and keeps processing output in the background.
 | F3, Shift+F3 | Repeat the last search in this buffer, forward or backward |
 | Ctrl+H, Ctrl+Shift+H | Replace one match or all matches in the current text buffer |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
+| Ctrl+Left/Right, Ctrl+Shift+Left/Right | Move or extend the selection by a word |
+| Ctrl+Backspace, Ctrl+Delete | Delete the selection or one word to the left or right |
 | Ctrl+A, Ctrl+C/X/V | Select all, copy, cut, paste |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
@@ -256,6 +258,11 @@ and keeps processing output in the background.
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
 | Ctrl+. | [Preview a quick fix for the first error in a Jihoop file](#try-a-quick-fix) |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
+
+In `let 이름_2 = 42`, start at the left and press **Ctrl+Right** twice.
+**Ctrl+Shift+Left** selects `이름_2`. Word commands skip adjacent spaces
+and stop at the edge of a name or punctuation run. A line break takes
+one step, even with CRLF. **Ctrl+Z** restores a deleted word in one step.
 
 Find and Replace highlight matching text as you type. Press **Escape**
 to leave the preview and keep your original selection.
@@ -288,9 +295,12 @@ the block without an extra blank line, and **Ctrl+Shift+C** comments only
 the selected lines. **Alt+X** → `sort-lines` sorts their contents while
 keeping each LF or CRLF in place.
 
-Mouse selection and wheel scrolling work in the text area. IME preedit
-stays outside undo history. The editor uses tui's common cluster boundaries
-for Hangul, accents and joined emoji. Font coverage and complex shaping
+Double-click to select a word. Triple-click to select the whole line,
+including its line ending. Hold the button on the last click and drag
+to extend the selection by words or lines. Use the wheel to scroll.
+
+IME preedit stays outside undo history. The editor uses tui's common cluster
+boundaries for Hangul, accents and joined emoji. Font coverage and complex shaping
 follow gui. Only Jihoop (`.jhp`) files receive
 syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
@@ -610,6 +620,9 @@ for 25,001 frames and a single 50,000-diagnostic payload. The optional
 the sibling jway and jterm checkouts and Vulkan. They drive a private
 Wayland display, check saved bytes and verify the caret position while
 a callback waits and a producer streams notifications.
+
+Run `jihoop test buffers/word_motion buffers/word_delete` for word selection
+and undo. Use `jihoop test display/words` to check copying and saving in safe mode.
 
 Run `jihoop test editor/reverse_search editor/replace_all editor/replace_limit`
 for exact matches and large edits. Try `jihoop test buffers/find buffers/replace buffers/replace_batch buffers/replace_cancel`
