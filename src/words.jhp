@@ -71,7 +71,11 @@ pub fn edge(d: *doc.Doc, back: bool) -> i64 { boundary(d, d.point, back, true) }
 
 // Record only the actual selection in the undo log.
 pub fn erase(d: *doc.Doc, back: bool) {
-    if d.point != d.mark { doc.erase(d, back); return }
+    // A line break is a single editing step. Use the same first-key
+    // reveal as plain Delete and Backspace beside a folded block.
+    let p = d.point
+    if p != d.mark || (back && p > 0 && *doc.at(d, p - 1) == '\n') ||
+       (!back && p < d.size && part(d, p) == Newline) { doc.erase(d, back); return }
     let target = edge(d, back)
     if back { doc.replace(d, target, d.point, null, 0); }
     else { doc.replace(d, d.point, target, null, 0); }

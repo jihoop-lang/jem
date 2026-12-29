@@ -5,6 +5,7 @@ import std.bytes { copy_bytes, equal_bytes }
 import std.utf8
 import libjihoop.cstring { memmove }
 import tui
+import "folds.jhp" as folds
 
 pub const LIMIT = 8388608
 const HISTORY = 2 * LIMIT
@@ -22,6 +23,7 @@ pub struct Doc {
     id: i64
     data: *u8, gap: i64, size: i64, default_crlf: bool
     point: i64, mark: i64, row: i64, goal: i64
+    folds: folds.State
     version: i64, state: i64, saved: i64
     changes: *Change, log: *u8, index: i64, count: i64
 }
@@ -59,6 +61,7 @@ pub fn load(d: *Doc, s: *u8, n: i64) -> bool {
     d.gap = n
     let end = finish(d, 0)
     d.default_crlf = end < n && s[end] == '\r'
+    folds.clear(&d.folds)
     d.point = 0
     d.mark = 0
     d.row = 0
@@ -163,10 +166,55 @@ pub fn move(d: *Doc, pos: i64, extend: bool) {
         if *at(d, i) == 10 { d.row -= 1 }
     }
     d.point = pos
+    folds.reveal(&d.folds, d.row)
     if !extend { d.mark = pos }
     d.goal = -1
 }
 
+// A visible line keeps its real byte offset and source row. Jump over
+// hidden text without scanning its bytes on every repaint or wheel tick.
+pub struct Line { offset: i64, row: i64 }
+
+pub fn below(d: *Doc, line: *Line, end: i64) -> bool {
+    let r = folds.header(&d.folds, line.row)
+    if r != null && r.closed {
+        if r.after < 0 { return false }
+        line.row = r.last + 1
+        line.offset = r.after
+    } else {
+        if end >= d.size { return false }
+        line.row += 1
+        line.offset = next(d, end)
+    }
+    true
+}
+
+pub fn above(d: *Doc, line: *Line) -> bool {
+    if line.offset == 0 { return false }
+    let r = folds.hiding(&d.folds, line.row - 1)
+    if r != null { line.row = r.first; line.offset = r.header }
+    else { line.row -= 1; line.offset = start(d, line.offset - 1) }
+    true
+}
+
+pub fn walk(d: *Doc, line: *Line, delta: i64) {
+    var n = delta
+    while n > 0 && below(d, line, finish(d, line.offset)) { n -= 1 }
+    while n < 0 && above(d, line) { n += 1 }
+}
+
+pub fn visible_vertical(d: *Doc, delta: i64, extend: bool) {
+    if !folds.active(&d.folds) { vertical(d, delta, extend); return }
+    let goal = if d.goal < 0 { column(d) } else { d.goal }
+    var line = Line { row: d.row, offset: start(d, d.point) }
+    walk(d, &line, delta)
+    d.point = locate(d, line.offset, goal)
+    d.row = line.row
+    if !extend { d.mark = d.point }
+    d.goal = goal
+}
+
+// Bookmarks use real source rows, even if the destination is folded.
 pub fn vertical(d: *Doc, delta: i64, extend: bool) {
     let goal = if d.goal < 0 { column(d) } else { d.goal }
     var line = start(d, d.point)
@@ -194,6 +242,12 @@ fn shift(d: *Doc, p: i64) {
 
 fn splice(d: *Doc, p: i64, removed: i64, data: *u8, n: i64) {
     move(d, p, false)
+    if folds.active(&d.folds) {
+        var rows = 0
+        for i in 0..removed { if *at(d, p + i) == 10 { rows -= 1 } }
+        for i in 0..n { if data[i] == 10 { rows += 1 } }
+        folds.edit(&d.folds, p, p + removed, n - removed, rows)
+    } else { folds.clear(&d.folds) }
     shift(d, p)
     copy_bytes(d.data + p, data, n)
     d.size += n - removed
@@ -309,6 +363,16 @@ pub fn erase(d: *Doc, back: bool) {
     var p = first(d)
     var end = last(d)
     if p == end {
+        // Reveal a hidden neighbor on the first keystroke. Never merge
+        // an invisible line into the visible one by accident.
+        if folds.active(&d.folds) {
+            if back && p > 0 && *at(d, p - 1) == 10 {
+                let prior = folds.hiding(&d.folds, d.row - 1)
+                if prior != null { folds.expand(&d.folds, prior.first, false); return }
+            }
+            if !back && p < d.size && (*at(d, p) == 10 || crlf(d, p)) &&
+               folds.expand(&d.folds, d.row, false) { return }
+        }
         if back { p = previous(d, p) } else { end = next(d, p) }
     }
     replace(d, p, end, null, 0);
@@ -457,20 +521,25 @@ pub fn highlights(a: *mem.Arena, d: *Doc, input: *mem.Buffer, top: i64) -> Highl
     var h = zeroed(Highlights)
     if input != null && input.len > 0 && input.len <= d.size {
         h.query = pattern(input.data, input.len, a)
-        h.from = top
-        // A pasted multiline match can start above the viewport. If it
-        // overlaps itself, an earlier match may exclude that one. Use the
-        // same starting point as Replace All so scrolling cannot alter
-        // which occurrences are shown.
-        let prefix = h.query.prefix
-        for ch in h.query.text {
-            if h.from == 0 { break }
-            if ch != '\n' { continue }
-            if prefix.len > 0 && prefix[prefix.len - 1] > 0 { h.from = 0; break }
-            h.from = start(d, h.from - 1)
-        }
+        resume_highlights(&h, d, top)
     }
     h
+}
+
+// Skip text above the viewport or inside a fold. A pasted multiline
+// match can start before the first visible row. If it overlaps itself,
+// keep the prior scan position to show the same matches as Replace All.
+pub fn resume_highlights(h: *Highlights, d: *Doc, top: i64) {
+    if h.query.text.len == 0 || h.from >= top { return }
+    let prefix = h.query.prefix
+    var first = top
+    for ch in h.query.text {
+        if ch != '\n' { continue }
+        if prefix.len > 0 && prefix[prefix.len - 1] > 0 { return }
+        first = start(d, first - 1)
+        if first <= h.from { return }
+    }
+    h.from = first
 }
 
 // Positions and limits are cluster boundaries. Scrolling horizontally

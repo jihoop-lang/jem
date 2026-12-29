@@ -1,4 +1,5 @@
 import "../src/view.jhp" { ADDED, REMOVED }
+import "../src/editor.jhp" as ed
 import "../testing/pixels.jhp" as px
 import gui.design as design
 import "../../jway/automation.jhp" as way
@@ -334,6 +335,53 @@ fn location_rows(img: str, filtered: bool) -> bool {
     let x = if filtered { 144 } else { 120 }
     if px.at(img, 980, x, 645) != design.ACCENT || px.at(img, 980, 15, 615) != design.SELECTION { return false }
     if filtered { px.at(img, 980, 15, 587) != design.PANEL } else { px.at(img, 980, 15, 559) == design.PANEL }
+}
+
+fn folded(img: str, row: i64) -> bool {
+    let y = ed.TOP + row * ed.CH
+    px.has(img, 980, ed.LEFT - 18, y, ed.LEFT, y + ed.CH, design.ACCENT)
+}
+
+fn toggle_fold(w: *way.Window, row: i64) {
+    way.motion(w, ed.LEFT - 9, ed.TOP + row * ed.CH + ed.CH / 2)
+    way.click(w)
+}
+
+// Click the gutter and use keyboard folding. Search enters hidden source without editing it.
+pub fn test_folding(ctx: *Context) {
+    let code = replace(ctx.mem, read(ctx, "examples/folding.jhp"), "\n", "\r\n")
+    let d = desktop(ctx, 980, 660)
+    let file = "forecast.jhp"
+    write(ctx, file, code)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--lsp", file])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+Shift+[")
+    way.wait_pixels(w, fn img => folded(img, 0) && folded(img, 1) && folded(img, 4) && folded(img, 7))
+    way.key(w, "Ctrl+Shift+]")
+    way.wait_pixels(w, fn img => !folded(img, 0) && !folded(img, 4))
+    toggle_fold(w, 2)
+    way.wait_pixels(w, fn img => folded(img, 2))
+    toggle_fold(w, 5)
+    way.wait_pixels(w, fn img => folded(img, 5))
+    way.motion(w, ed.LEFT + 40, ed.TOP + ed.CH * 14 + 10)
+    way.click(w)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 14, 4) && folded(img, 2) && folded(img, 5))
+    screenshot(d, "lsp-folding")
+    way.key(w, "Ctrl+Home")
+    way.key(w, "Ctrl+f")
+    way.type_text(w, "peak")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => folded(img, 2) && !folded(img, 5) && px.caret(img, 980, 7, 12))
+    way.key(w, "Ctrl+c")
+    expect_equal(way.clipboard_get(d), "peak")
+    way.key(w, "Ctrl+[")
+    way.wait_pixels(w, fn img => folded(img, 5))
+    way.key(w, "Ctrl+]")
+    way.wait_pixels(w, fn img => !folded(img, 5))
+    way.request_close(w)
+    finish(w)
+    expect_equal(read(ctx, file), code)
 }
 
 // Open the source outline, filter by line and return to the original text.

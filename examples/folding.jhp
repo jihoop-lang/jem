@@ -1,0 +1,30 @@
+// Sample temperatures in degrees Celsius.
+// Fold the helpers to focus on the report.
+struct Reading {
+    day: str
+    celsius: i64
+}
+
+fn highest(samples: []Reading) -> i64 {
+    if samples.len == 0 { return 0 }
+    var peak = samples[0].celsius
+    for sample in samples {
+        if sample.celsius > peak {
+            peak = sample.celsius
+        }
+    }
+    peak
+}
+
+fn main() {
+    let week = [
+        Reading { day: "월요일", celsius: 21 },
+        Reading { day: "화요일", celsius: 26 },
+        Reading { day: "수요일", celsius: 24 },
+    ]
+    let best = highest(week)
+    for reading in week {
+        let mark = if reading.celsius == best { " ★" } else { "" }
+        println(f"{reading.day} {reading.celsius} °C{mark}")
+    }
+}

@@ -4,6 +4,7 @@ import jterm
 import "buffer.jhp" as doc
 import "words.jhp" as words
 import "indent.jhp" as indent
+import "folds.jhp" as folds
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
@@ -93,26 +94,18 @@ pub fn rows(e: *Editor) -> i64 {
 // Keep four digits of gutter space. A larger line number grows the
 // gutter for the entire viewport, using the same origin for mouse input.
 pub fn text_left(e: *Editor, b: *ws.Buffer) -> i64 {
-    var last = b.line + rows(e)
+    let f = &b.d.folds
+    var last = folds.source(f, folds.screen(f, b.line) + rows(e) - 1) + 1
     var left = LEFT
     while last > 9999 { left += tabs.CELL; last = last / 10 }
     left
 }
 
 pub fn scroll(e: *Editor, b: *ws.Buffer, delta: i64) {
-    var n = delta
-    while n > 0 {
-        let last = doc.finish(&b.d, b.top)
-        if last == b.d.size { break }
-        b.top = doc.next(&b.d, last)
-        b.line += 1
-        n -= 1
-    }
-    while n < 0 && b.top > 0 {
-        b.top = doc.start(&b.d, b.top - 1)
-        b.line -= 1
-        n += 1
-    }
+    var line = doc.Line { offset: b.top, row: b.line }
+    doc.walk(&b.d, &line, delta)
+    b.top = line.offset
+    b.line = line.row
     b.follow = false
     e.dirty = true
 }
@@ -123,12 +116,14 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     if !b.follow || !ws.editable(b) { return }
     let d = &b.d
     let height = rows(e)
-    var top = b.line
-    if d.row < top { top = d.row }
-    if d.row >= top + height { top = d.row - height + 1 }
+    folds.reveal(&d.folds, d.row)
+    let row = folds.screen(&d.folds, d.row)
+    var top = folds.screen(&d.folds, b.line)
+    if row < top { top = row }
+    if row >= top + height { top = row - height + 1 }
     b.top = doc.start(d, d.point)
     b.line = d.row
-    scroll(e, b, top - d.row)
+    scroll(e, b, top - row)
     let width = (e.window.width - text_left(e, b) - 16) / CW
     let col = doc.column(d)
     // The renderer clips whole clusters. Reserve all cells of the one
@@ -138,6 +133,28 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     if edge <= width { b.left = 0 }
     else if width < cells || col < b.left { b.left = col }
     else if edge > b.left + width { b.left = edge - width }
+}
+
+fn set_fold(e: *Editor, row: i64, close: bool, all: bool, follow: bool) {
+    let b = e.buffers.active
+    let d = &b.d
+    if close {
+        if !folds.collapse(&d.folds, row, all) {
+            e.notice = if all { "No folding ranges in this file" } else { "No open region here" }
+            return
+        }
+        let hidden = folds.hiding(&d.folds, d.row)
+        if hidden != null {
+            doc.move(d, doc.locate(d, hidden.header, doc.column(d)), false)
+        }
+        let top = folds.hiding(&d.folds, b.line)
+        if top != null { b.top = top.header; b.line = top.first }
+    } else if !folds.expand(&d.folds, row, all) {
+        e.notice = if all { "No folded regions" } else { "No folded region here" }
+        return
+    }
+    if follow { b.follow = true }
+    e.dirty = true
 }
 
 fn cancel_drag(e: *Editor) {
@@ -157,18 +174,27 @@ fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
     }
     reveal(e, b)
     let d = &b.d
-    var line = b.top
+    var line = doc.Line { offset: b.top, row: b.line }
     var n = (y - TOP) / CH
     if n >= rows(e) { n = rows(e) - 1 }
-    while n > 0 {
-        let end = doc.finish(d, line)
-        if end == d.size { break }
-        line = doc.next(d, end)
-        n -= 1
+    if n > 0 { doc.walk(d, &line, n) }
+    let left = text_left(e, b)
+    let extend = (ui.modifiers(&e.window) & ui.SHIFT) != 0
+    if press && !extend && b.left == 0 && x >= left - 18 && x < left && y >= TOP &&
+       y < TOP + rows(e) * CH && folds.screen(&d.folds, line.row) - folds.screen(&d.folds, b.line) == n {
+        let r = folds.header(&d.folds, line.row)
+        if r != null {
+            cancel_drag(e)
+            if e.pending.len == 0 {
+                lsp.dismiss(&e.language)
+                set_fold(e, line.row, !r.closed, false, false)
+            }
+            return
+        }
     }
-    let pos = doc.locate(d, line, (x - text_left(e, b)) / CW + b.left)
+    let pos = doc.locate(d, line.offset, (x - left) / CW + b.left)
     if press {
-        words.press(&e.clicks, d, pos, (ui.modifiers(&e.window) & ui.SHIFT) != 0, os_millis())
+        words.press(&e.clicks, d, pos, extend, os_millis())
     } else { words.drag(&e.clicks, d, pos) }
     b.follow = true
     e.dirty = true
@@ -469,6 +495,20 @@ pub fn run(e: *Editor, name: *u8) {
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
     if equal(name, "go-back") { navigate(e, false); return }
     if equal(name, "go-forward") { navigate(e, true); return }
+    let fold = equal(name, "fold-region") || equal(name, "fold-all")
+    if fold || equal(name, "unfold-region") || equal(name, "unfold-all") {
+        if e.pending.len != 0 { return }
+        if e.safe { e.notice = "Language server disabled in safe mode"; return }
+        if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
+        let all = has_suffix(name, "-all")
+        if fold && !d.folds.ready {
+            lsp.request(&e.language, w, if all { lsp.FOLD_ALL } else { lsp.FOLD })
+        } else {
+            lsp.dismiss(&e.language)
+            set_fold(e, d.row, fold, all, true)
+        }
+        return
+    }
     let shrink = equal(name, "shrink-selection")
     let action = if equal(name, "quick-fix") { lsp.FIX }
         else if equal(name, "format-source") { lsp.FORMAT }
@@ -794,9 +834,9 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             doc.move(d, target, extend)
             return
         }
-        if code == ui.UP || code == ui.DOWN { doc.vertical(d, if code == ui.UP { -1 } else { 1 }, extend); return }
+        if code == ui.UP || code == ui.DOWN { doc.visible_vertical(d, if code == ui.UP { -1 } else { 1 }, extend); return }
         if code == ui.PAGE_UP || code == ui.PAGE_DOWN {
-            doc.vertical(d, if code == ui.PAGE_UP { -rows(e) } else { rows(e) }, extend)
+            doc.visible_vertical(d, if code == ui.PAGE_UP { -rows(e) } else { rows(e) }, extend)
             return
         }
         if code == ui.HOME {
@@ -952,6 +992,7 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
             e.dirty = true
             return
         }
+        reveal(e, b)
         scroll(e, b, if lines > 20 { 20 } else if lines < -20 { -20 } else { lines })
     }
 }
@@ -1083,6 +1124,9 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
         } else if e.prompt == 0 && e.confirm == 0 {
             if lsp.is_location(action) && e.pending.len == 0 {
                 show_locations(e, action)
+            } else if (action == lsp.FOLD || action == lsp.FOLD_ALL) && e.pending.len == 0 {
+                if r.fold_error != null { e.notice = r.fold_error }
+                else { set_fold(e, e.buffers.active.d.row, true, action == lsp.FOLD_ALL, true) }
             } else if action == lsp.EXPAND && e.pending.len == 0 {
                 e.notice = lsp.begin_selection(c, &e.buffers)
             } else if action == lsp.FORMAT && e.pending.len == 0 {

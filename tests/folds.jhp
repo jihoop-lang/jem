@@ -1,0 +1,173 @@
+import "../src/folds.jhp" as folding
+import "../src/buffer.jhp" as doc
+import "../src/editor.jhp" as ed
+import "../src/commands.jhp" as commands
+import "../src/words.jhp" as words
+import "../src/workspace.jhp" as ws
+import gui as ui
+import std.arena as mem
+import std.bytes { length }
+import std.task { Context }
+import std.testing { expect, expect_equal }
+
+fn region(first: i64, last: i64, start: i64, after: i64) -> folding.Region {
+    folding.Region { first: first, last: last, header: start, after: after, closed: false }
+}
+
+fn sample(a: *mem.Arena) -> *doc.Doc {
+    let d = mem.alloc_one(doc.Doc, a)
+    doc.init(d, a)
+    let text = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9"
+    expect(doc.load(d, text, length(text)))
+    var rows = [region(1, 5, 2, 12), region(2, 3, 4, 8), region(7, 9, 14, -1)]
+    folding.install(&d.folds, a, rows[..])
+    d
+}
+
+// Nested folds retain their state across outer toggles. The last can include EOF.
+pub fn test_rows(ctx: *Context) {
+    let d = sample(ctx.mem)
+    let f = &d.folds
+    expect(folding.collapse(f, 3, false))
+    expect(folding.header(f, 2).closed && !folding.header(f, 1).closed)
+    expect(folding.collapse(f, 2, false))
+    expect(folding.collapse(f, 9, false))
+    let expected = [0, 1, 6, 7]
+    for i in 0..expected.len {
+        expect_equal(folding.screen(f, expected[i]), i)
+        expect_equal(folding.source(f, i), expected[i])
+    }
+    expect(folding.screen(f, 5) == 1 && folding.screen(f, 9) == 3)
+    doc.move(d, 1, false)
+    doc.visible_vertical(d, 20, true)
+    expect(d.row == 7 && d.point == 15 && d.mark == 1)
+    doc.visible_vertical(d, -2, false)
+    expect(d.row == 1 && d.point == 3 && d.mark == 3)
+    expect(folding.expand(f, 1, false))
+    expect(folding.source(f, 3) == 4)
+    doc.visible_vertical(d, 2, false)
+    expect(d.row == 4 && d.point == 9)
+    doc.visible_vertical(d, -10, false)
+    expect(d.row == 0 && d.point == 1)
+    doc.move(d, 6, false)
+    expect(!folding.header(f, 2).closed && folding.header(f, 7).closed)
+    expect(d.index == 0 && d.state == d.saved && d.size == 19)
+}
+
+// Earlier edits, undo, redo and a fresh outline keep unaffected regions at the right bytes.
+pub fn test_edits(ctx: *Context) {
+    let d = sample(ctx.mem)
+    let f = &d.folds
+    expect(folding.collapse(f, 0, true))
+    expect(doc.insert(d, "한\r\n", 5))
+    expect(!f.ready && folding.header(f, 2).header == 7 && folding.header(f, 2).after == 17)
+    doc.undo(d)
+    expect(folding.header(f, 1).closed && folding.header(f, 1).after == 12)
+    doc.redo(d)
+    var rows = [region(2, 6, 7, 17), region(3, 4, 9, 13), region(8, 9, 19, 23)]
+    folding.install(f, ctx.mem, rows[..])
+    expect(f.ready && folding.header(f, 2).closed && folding.header(f, 3).closed)
+    expect(!folding.header(f, 8).closed)
+    doc.move(d, 7, false)
+    expect(doc.insert(d, "!", 1))
+    expect(folding.header(f, 2) == null && folding.header(f, 3).header == 10)
+    expect(doc.load(d, "new", 3) && !folding.active(f) && !f.ready)
+}
+
+// A search uncovers its exact match. Delete and Backspace reveal a hidden neighbor first.
+pub fn test_boundaries(ctx: *Context) {
+    let d = sample(ctx.mem)
+    let f = &d.folds
+    expect(folding.collapse(f, 0, true))
+    expect(doc.find(d, "3", 1, ctx.mem))
+    expect(d.row == 3 && d.mark == 6 && d.point == 7)
+    expect(!folding.header(f, 1).closed && !folding.header(f, 2).closed && folding.header(f, 7).closed)
+    doc.move(d, 3, false)
+    expect(folding.collapse(f, 1, false))
+    doc.erase(d, false)
+    expect(d.index == 0 && d.size == 19 && !folding.header(f, 1).closed)
+    expect(folding.collapse(f, 1, false))
+    doc.move(d, 12, false)
+    doc.erase(d, true)
+    expect(d.index == 0 && d.size == 19 && !folding.header(f, 1).closed)
+    expect(folding.collapse(f, 1, false))
+    words.erase(d, true)
+    expect(d.index == 0 && d.size == 19 && !folding.header(f, 1).closed)
+    doc.move(d, 3, false)
+    expect(folding.collapse(f, 1, false))
+    words.erase(d, false)
+    expect(d.index == 0 && d.size == 19 && !folding.header(f, 1).closed)
+    doc.move(d, 12, false)
+    doc.erase(d, true)
+    expect(d.index == 1 && d.size == 18 && d.row == 5)
+}
+
+// A folded viewport uses real source numbers for the gutter, mouse, scrolling and selection.
+pub fn test_viewport(ctx: *Context) {
+    let e = mem.alloc_one(ed.Editor, ctx.mem)
+    ed.init(e, ctx.mem)
+    e.window.width = 800
+    e.window.height = 220
+    expect(ed.visit(e, null))
+    let b = e.buffers.active
+    let d = &b.d
+    let src = "한\r\nT\nU\nV\n끝"
+    expect(doc.load(d, src, length(src)))
+    var rows = [region(0, 3, 0, 11)]
+    folding.install(&d.folds, b.storage, rows[..])
+    let y = ed.TOP + ed.CH / 2
+    ed.event(e, ui.Click(ed.LEFT - 8, y))
+    ed.event(e, ui.Release(ed.LEFT - 8, y))
+    expect(folding.active(&d.folds) && !e.dragging)
+    ed.event(e, ui.Click(ed.LEFT, y + ed.CH))
+    ed.event(e, ui.Release(ed.LEFT, y + ed.CH))
+    expect(d.row == 4 && d.point == 11 && d.mark == 11)
+    ed.key(e, ui.UP, ui.SHIFT)
+    expect(d.row == 0 && d.mark == 11 && d.point == 0)
+    ed.scroll(e, b, 1)
+    expect(b.line == 4 && b.top == 11)
+    ed.scroll(e, b, -1)
+    expect(b.line == 0 && b.top == 0)
+    ed.key(e, ui.PAGE_DOWN, 0)
+    ed.reveal(e, b)
+    expect(d.row == 4 && b.line == 0)
+    ed.event(e, ui.Click(ed.LEFT - 8, y))
+    expect(!folding.active(&d.folds) && d.index == 0)
+    ws.close(&e.buffers)
+    mem.release(e.temp)
+}
+
+// A multiline search can start inside a hidden range and finish on the next visible line.
+pub fn test_matches(ctx: *Context) {
+    let d = sample(ctx.mem)
+    expect(folding.collapse(&d.folds, 1, false))
+    let q = mem.buffer(ctx.mem)
+    mem.append_string(q, "5\n6")
+    var matches = doc.highlights(ctx.mem, d, q, 0)
+    doc.resume_highlights(&matches, d, 12)
+    expect(doc.highlighted(&matches, d, 12, 14))
+    expect(!doc.highlighted(&matches, d, 13, 14))
+    expect(folding.header(&d.folds, 1).closed)
+}
+
+// Read-only views keep their own bracket keys. Safe mode never starts a worker.
+pub fn test_commands(ctx: *Context) {
+    let e = mem.alloc_one(ed.Editor, ctx.mem)
+    ed.init(e, ctx.mem)
+    expect(ed.visit(e, null))
+    let m = &e.host.active
+    expect_equal(commands.binding(e.temp, m, false, "fold-all"), "Ctrl+Shift+[")
+    expect_equal(commands.binding(e.temp, m, true, "fold-all"), "")
+    expect_equal(commands.suggestion(m, false, "unfold-r", 0), "unfold-region")
+    expect(commands.suggestion(m, true, "fold-", 0) == null)
+    expect(commands.shortcut(m, true, '[', '[', ui.CTRL) == null)
+    expect_equal(commands.shortcut(m, false, '}', '}', ui.CTRL | ui.SHIFT), "unfold-all")
+    ed.key(e, '[', ui.CTRL)
+    expect_equal(e.notice, "Open a .jhp file first")
+    e.safe = true
+    ed.run(e, "fold-all")
+    expect_equal(e.notice, "Language server disabled in safe mode")
+    expect(!e.language.enabled)
+    ws.close(&e.buffers)
+    mem.release(e.temp)
+}

@@ -11,6 +11,7 @@ import tui
 import libjihoop.linux *
 import "buffer.jhp" as doc
 import "syntax.jhp" { identifier_byte }
+import "folds.jhp" as folding
 import "workspace.jhp" as ws
 import "stream.jhp" as stream
 import "quickfix.jhp" as fixes
@@ -31,6 +32,8 @@ pub const REFERENCES = 82 // R
 pub const SYMBOLS = 79 // O
 pub const WORKSPACE_SYMBOLS = 65 // A
 pub const EXPAND = 69 // E
+pub const FOLD = 91
+pub const FOLD_ALL = 123
 pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
@@ -77,6 +80,7 @@ pub struct Result {
     selection: [var]SelectionStep, selection_error: *u8
     can_format: bool, can_format_range: bool, formatting: FormatEdit
     can_rename: bool, rename: Rename
+    regions: [var]folding.Region, ranges_ready: bool, fold_error: *u8
 }
 
 pub struct Client {
@@ -85,6 +89,7 @@ pub struct Client {
     can_format: bool, can_format_range: bool
     can_rename: bool, new_name: [257]u8
     can_workspace_symbols: bool, symbol_query: [257]u8
+    can_fold: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -192,7 +197,8 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
     let kind = r.action.kind
     let renaming = kind == PREPARE_RENAME || kind == RENAME
-    let needs_text = symbol_list(kind) || kind == EXPAND || kind == FORMAT || renaming
+    let outline = kind == FOLD || kind == FOLD_ALL || (kind == SYNC && !w.active.d.folds.ready)
+    let needs_text = symbol_list(kind) || kind == EXPAND || kind == FORMAT || renaming || outline
     if kind == WORKSPACE_SYMBOLS {
         r.symbol_query = mem.substring(a, &c.symbol_query[0], length(&c.symbol_query[0]))
     }
@@ -313,6 +319,7 @@ include "lsp_symbols.jhp"
 include "lsp_selection.jhp"
 include "lsp_format.jhp"
 include "lsp_rename.jhp"
+include "lsp_folds.jhp"
 
 fn worker(c: *Client) {
     let job = c.job
@@ -347,7 +354,13 @@ pub fn poll(c: *Client, w: *ws.Workspace) -> i64 {
     let r = c.last
     c.signature_index = -1
     c.selection_index = -1
-    if !r.ok || !current(r, w) || !same_cursor(c, w, &r.action) { return SYNC }
+    if !r.ok || !current(r, w) { return SYNC }
+    // A visible gutter does not depend on the caret. Moving it still
+    // cancels a pending collapse, just like other interactive requests.
+    if r.ranges_ready {
+        folding.install(&w.active.d.folds, w.active.storage, r.regions)
+    }
+    if !same_cursor(c, w, &r.action) { return SYNC }
     if r.action.kind == SIGNATURE && r.offered > 0 { c.signature_index = 0 }
     r.action.kind
 }
@@ -546,6 +559,7 @@ fn select_step(c: *Client, w: *ws.Workspace, index: i64) -> *u8 {
     d.point = step.point
     d.mark = step.mark
     d.row = step.row
+    folding.reveal(&d.folds, d.row)
     d.goal = step.goal
     w.active.follow = true
     c.selection_index = index

@@ -270,6 +270,8 @@ paste and the edits queued behind it. The wait ends after five seconds.
 | Ctrl+T | [Find a declaration across open Jihoop files](#jihoop-language-server) |
 | Ctrl+E, Ctrl+Shift+E | [Expand the selection, shrink it one step](#jihoop-language-server) |
 | Ctrl+Shift+F | [Format the selected lines or the whole Jihoop buffer](#jihoop-language-server) |
+| `Ctrl+[`, `Ctrl+]` | [Fold or unfold a region](#fold-code) |
+| `Ctrl+Shift+[`, `Ctrl+Shift+]` | Fold or unfold all regions |
 | Alt+Left, Alt+Right | [Go back or forward through code locations](#jihoop-language-server) |
 | F1, Ctrl+Space | [Inspect a name, complete a symbol](#jihoop-language-server) |
 | Ctrl+Shift+Space | [Show the active parameter in a call](#jihoop-language-server) |
@@ -573,6 +575,21 @@ changed text after the first check. A job times out after 20 seconds. Jem
 discards stale results when a file changes and cancels pending navigation,
 completion and quick fixes when you move the cursor or switch buffers.
 
+### Fold code
+
+Run `jem --lsp examples/folding.jhp` from the Jem directory. Click the
+arrows beside lines 3 and 8 to hide the fields and the helper body.
+The line numbers still match the source. Search for `peak` with **Ctrl+F**
+to jump into the helper and leave the fields folded.
+
+![Jem with two folded regions and the forecast loop visible](examples/folding.png)
+
+Use `Ctrl+[` (`fold-region`) inside a block to fold it. Repeat to fold
+the enclosing block. On a folded header, `Ctrl+]` (`unfold-region`) opens it.
+`Ctrl+Shift+[` (`fold-all`) and `Ctrl+Shift+]` (`unfold-all`) work across
+the current buffer. Folding leaves the text and undo history untouched.
+Jem uses up to 8,192 line ranges from the Jihoop language server.
+
 ### Try a quick fix
 
 Open a new file with `jem --lsp first.jhp`. Type this example with a single
@@ -666,6 +683,8 @@ Use `jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`
 for selection direction, stale ranges and Unicode boundaries.
 Use `jihoop test rename/workspace rename/shorthand rename/replies rename/stale`
 for grouped undo, shorthand fields, invalid responses and changed buffers.
+Check folding with `jihoop test folds lsp/folding lsp/folding_limit lsp/folding_changes lsp/folding_replies`.
+Use `jihoop test lsp_ui/folding` to exercise the shortcuts, gutter and search in a private window.
 With jway and Vulkan, `jihoop test lsp_ui` checks the underline, F12,
 Ctrl+F12, Shift+F12, F2, Ctrl+Shift+O, Back and Forward, the definition picker,
 selection expansion and shrinking, parameter hints, completion and both

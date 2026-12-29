@@ -278,6 +278,8 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Ctrl+T | [열어 둔 Jihoop 파일에서 선언 찾기](#jihoop-언어-서버) |
 | Ctrl+E, Ctrl+Shift+E | [선택 영역 확대, 한 단계 축소](#jihoop-언어-서버) |
 | Ctrl+Shift+F | [선택한 줄이나 Jihoop 버퍼 전체의 서식 정리](#jihoop-언어-서버) |
+| `Ctrl+[`, `Ctrl+]` | [코드 영역 접기, 펼치기](#코드-접기) |
+| `Ctrl+Shift+[`, `Ctrl+Shift+]` | 모든 영역 접기, 펼치기 |
 | Alt+Left, Alt+Right | [코드 이동 기록에서 뒤로 가기, 앞으로 가기](#jihoop-언어-서버) |
 | F1, Ctrl+Space | [이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
 | Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
@@ -580,6 +582,21 @@ F1으로 다시 시도하세요.
 커서를 옮기거나 버퍼를 전환하면 대기 중인 정의 이동, 자동 완성, 빠른 수정을
 취소합니다.
 
+### 코드 접기
+
+Jem 디렉터리에서 `jem --lsp examples/folding.jhp`를 실행하세요. 3번 줄과
+8번 줄 옆의 화살표를 누르면 필드 목록과 보조 함수 본문이 접힙니다. 줄 번호는
+원본과 같습니다. **Ctrl+F**로 `peak`를 찾으면 필드 목록은 접어 둔 채
+보조 함수가 열리고 검색 결과로 이동합니다.
+
+![두 영역을 접고 기온을 출력하는 반복문을 확인하는 화면](examples/folding.png)
+
+블록 안에서 `Ctrl+[`(`fold-region`)를 누르면 해당 블록이 접힙니다. 한 번 더
+누르면 바깥 블록도 접힙니다. 접힌 줄에서 `Ctrl+]`(`unfold-region`)로
+다시 펼치세요. `Ctrl+Shift+[`(`fold-all`)와 `Ctrl+Shift+]`(`unfold-all`)는
+현재 버퍼의 모든 영역을 접거나 펼칩니다. 본문과 실행 취소 기록은 바뀌지
+않습니다. Jem은 Jihoop 언어 서버가 보내는 영역을 최대 8,192개까지 표시합니다.
+
 ### 빠른 수정 체험하기
 
 `jem --lsp first.jhp`로 새 파일을 여세요. 아래 예제처럼 두 번째 줄에
@@ -670,6 +687,9 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 심벌 목록과 버퍼 변경, 잘못된 응답, 서버의 심벌 개수 제한을 확인합니다.
 `jihoop test workspace_symbols/navigation workspace_symbols/limit lsp_ui/workspace_symbols`로
 여러 파일의 선언 검색과 제한을 넘긴 이름 검색, 비공개 화면 동작을 검사합니다.
+`jihoop test folds lsp/folding lsp/folding_limit lsp/folding_changes lsp/folding_replies`로
+코드 접기를 확인하세요. `jihoop test lsp_ui/folding`은 전용 창에서 단축키와
+줄 번호 옆 화살표, 검색을 확인합니다.
 `jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`로
 선택 방향과 유니코드 문자 경계를 확인하고 오래된 응답을 무시하는지 검사합니다.
 `jihoop test rename/workspace rename/shorthand rename/replies rename/stale`로

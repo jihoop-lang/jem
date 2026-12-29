@@ -17,6 +17,7 @@ import std.env
 import std.json { quote_bytes }
 import "editor.jhp" *
 import "buffer.jhp" as doc
+import "folds.jhp" as folds
 import "lsp.jhp" as lsp
 import "git/board.jhp" as board
 import "git/layout.jhp" as layout
@@ -112,6 +113,20 @@ fn glyph(e: *Editor, box: ui.Rect, bytes: *u8, n: i64, role: syntax.Role) -> boo
     ui.cell_text(&e.window, font, box, bytes, n, color)
 }
 
+fn fold_label(e: *Editor, x: i64, y: i64, count: i64, selected: bool, error: bool) -> bool {
+    let s = mem.buffer(e.temp)
+    mem.append_string(s, "… ")
+    mem.append_int(s, count)
+    mem.append_string(s, if count == 1 { " line" } else { " lines" })
+    let text = mem.as_c_string(s)
+    let width = tui.width(text, s.len) * CELL + 16
+    if x + width > e.window.width - 8 { return true }
+    let box = ui.rect(x, y + 2, width, CH - 4)
+    let color = if error { RED } else if selected { TEXT } else { SECONDARY }
+    ui.rounded(&e.window, box, RADIUS, if selected { SELECTION } else { CONTROL }) &&
+        label(e, x + 8, y, text, color)
+}
+
 fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
         result: *lsp.Result, matches: *doc.Highlights) -> bool {
     let w = &e.window
@@ -119,7 +134,16 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
     let left = text_left(e, b)
     let active = row == d.row && b == e.buffers.active && e.focused
     let error = result != null && result.ok && result.error[0] != 0 && result.row == row
+    let region = folds.header(&d.folds, row)
+    let closed = region != null && region.closed
+    let issue = closed && result != null && result.ok && result.error[0] != 0 &&
+        result.row > row && result.row <= region.last
     if active && !ui.fill(w, ui.rect(0, y, w.width, CH), PANEL) { return false }
+    if b.left == 0 && region != null {
+        let arrow = if closed { icons.Right } else { icons.Down }
+        let color = if issue { RED } else if closed { ACCENT } else { QUIET }
+        if !icons.draw(w, arrow, ui.rect(left - 18, y, 18, CH), color) { return false }
+    }
     var num = zeroed(IntBuffer)
     let digits = format_int(&num, row + 1)
     let number = if error { RED } else if active { TEXT } else { QUIET }
@@ -163,6 +187,12 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
            !ui.fill(w, ui.rect(x, y, CW, CH), if selected { SELECTION } else { MATCH }) { return false }
         if error && start + result.start == end && !ui.fill(w, ui.rect(x, y + CH - 2, CW, 2), RED) { return false }
     }
+    if closed && p == end {
+        let x = left + (if col > b.left { col - b.left + 1 } else { 1 }) * CW
+        let selected = d.mark != d.point && doc.last(d) > end &&
+            (region.after < 0 || doc.first(d) < region.after)
+        if !fold_label(e, x, y, region.last - row, selected, issue) { return false }
+    }
     if active && e.prompt == 0 {
         let x = left + (doc.column(d) - b.left) * CW
         if x >= left && x < w.width && !cursor(e, x, y, CW, e.fonts.regular) { return false }
@@ -185,12 +215,13 @@ fn document(e: *Editor, b: *ws.Buffer) -> bool {
     let query = if !search_prompt(e.prompt) || e.prompt_error != null { null }
         else if e.prompt == WITH { e.replacement.query } else { e.input }
     var matches = doc.highlights(e.temp, &b.d, query, b.top)
-    var pos = b.top
+    var pos = doc.Line { offset: b.top, row: b.line }
     for i in 0..rows(e) {
-        let end = doc.finish(&b.d, pos)
-        if !line(e, b, TOP + i * CH, b.line + i, pos, end, result, &matches) { return false }
-        if end == b.d.size { break }
-        pos = doc.next(&b.d, end)
+        let end = doc.finish(&b.d, pos.offset)
+        if !line(e, b, TOP + i * CH, pos.row, pos.offset, end, result, &matches) { return false }
+        let previous = pos.row
+        if !doc.below(&b.d, &pos, end) { break }
+        if pos.row > previous + 1 { doc.resume_highlights(&matches, &b.d, pos.offset) }
     }
     true
 }

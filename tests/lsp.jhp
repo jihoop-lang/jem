@@ -3,6 +3,7 @@ import "../src/editor.jhp" as ed
 import "../src/buffer.jhp" as doc
 import "../src/workspace.jhp" as ws
 import "../src/lsp.jhp" as lsp
+import "../src/folds.jhp" as folds
 import std.arena as mem
 import std.task { Context, jihoop }
 import std.testing { expect, expect_equal }
@@ -112,6 +113,126 @@ fn unchanged_completion(e: *ed.Editor, root: *u8) -> i64 {
     if !matches(d, changed) { return 7 }
     doc.undo(d)
     if !matches(d, "let 점수 = 43\r\nprintln(점심)\r\n") { return 8 }
+    0
+}
+
+fn folding(e: *ed.Editor, root: *u8) -> i64 {
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "// 접기\r\n// 🌱\r\nfn main() {\r\n    if true {\r\n        println(42)\r\n    }\r\n}\r\n"
+    expect(doc.insert(d, source, length(source)))
+    let version = d.version
+    doc.move(d, length("// 접기\r\n// 🌱\r\nfn main() {\r\n    if true {\r\n"), false)
+    ed.key(e, '[', ui.CTRL)
+    expect(settle(e) && e.language.last != null && e.language.last.ok)
+    if !e.language.can_fold {
+        expect_equal(e.notice, "Server does not support code folding")
+        expect(d.row == 4 && !folds.active(&d.folds))
+        return 0
+    }
+    let f = &d.folds
+    expect(f.ready && d.row == 3 && folds.header(f, 3).last == 4 && folds.header(f, 3).closed)
+    expect(!folds.header(f, 2).closed && folds.header(f, 2).last == 5)
+    expect(folds.header(f, 0).last == 1 && folds.header(f, 0).after == length("// 접기\r\n// 🌱\r\n"))
+    let seq = e.language.sequence
+    ed.key(e, '[', ui.CTRL)
+    expect(folds.header(f, 2).closed && d.row == 2)
+    ed.key(e, ui.DOWN, 0)
+    expect(d.row == 6)
+    ed.key(e, ui.UP, 0)
+    ed.key(e, ']', ui.CTRL)
+    expect(!folds.header(f, 2).closed && folds.header(f, 3).closed)
+    ed.key(e, '{', ui.CTRL | ui.SHIFT)
+    expect(folds.header(f, 0).closed && folds.header(f, 2).closed)
+    ed.key(e, ']', ui.CTRL | ui.SHIFT)
+    expect(!folds.active(f) && e.language.sequence == seq)
+    ed.run(e, "fold-all")
+    ed.run(e, "new-buffer")
+    expect(!folds.active(&e.buffers.active.d.folds))
+    ed.select_buffer(e, b)
+    expect(folds.active(f) && d.index == 1 && d.version == version && matches(d, source))
+    doc.move(d, 0, false)
+    expect(doc.insert(d, "\r\n", 2))
+    expect(folds.header(f, 3).closed && folds.header(f, 3).header == length("\r\n// 접기\r\n// 🌱\r\n"))
+    expect(settle(e) && f.ready && folds.header(f, 3).closed)
+    expect(ws.save(&e.buffers, b, mem.join(e.buffers.arena, root, "/copy.txt"), e.temp) == null)
+    expect(!f.ready && !folds.active(f))
+    0
+}
+
+fn folding_limit(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = mem.buffer(e.temp)
+    for i in 0..8192 { mem.append_string(source, "// 한\n// 🌱\n\n") }
+    expect(doc.insert(d, source.data, source.len))
+    doc.move(d, 0, false)
+    ed.run(e, "fold-all")
+    expect(settle(e) && e.language.last != null && e.language.last.ok)
+    if !e.language.can_fold { return 0 }
+    expect_equal(e.language.last.regions.len, 8192)
+    expect(folds.header(&d.folds, 24573).closed)
+    doc.visible_vertical(d, 16384, true)
+    expect(d.point == d.size && d.mark == 0 && d.row == 24576)
+    doc.visible_vertical(d, -16384, false)
+    expect(d.point == 0 && d.row == 0 && d.index == 1)
+    0
+}
+
+fn folding_changes(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "fn main() {\n    println(1)\n}\n"
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, 0, false)
+    ed.run(e, "fold-all")
+    expect(ed.poll_language(e, os_millis()) > 0)
+    doc.move(d, 2, false)
+    expect(settle(e) && !folds.active(&d.folds) && d.point == 2)
+    if !e.language.can_fold { return 0 }
+    expect(d.folds.ready)
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    ed.run(e, "fold-region")
+    expect(!folds.active(&d.folds))
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    for i in 0..4 {
+        folds.clear(&d.folds)
+        ed.key(e, '[', ui.CTRL)
+        expect(ed.poll_language(e, os_millis()) > 0)
+        if i == 0 { ed.key(e, 27, 0) }
+        else if i == 1 { ed.run(e, "unfold-all") }
+        else if i == 2 { ed.event(e, ui.Preedit("가", 3, 3, 3)) }
+        else { expect(doc.insert(d, " ", 1)) }
+        expect(settle(e) && !folds.active(&d.folds))
+        ed.event(e, ui.Preedit("", 0, 0, 0))
+    }
+    expect(d.point == 3 && d.index == 2)
+    0
+}
+
+fn folding_replies(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "한\r\né\n👩‍💻\n3\n4"
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, 0, false)
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for i in 0..12 {
+        folds.clear(&d.folds)
+        ed.run(e, "fold-all")
+        expect(settle(e) && e.language.last != null && e.language.last.ok)
+        if i == 0 { pid = e.language.child.pid }
+        expect(pid > 0 && e.language.child.pid == pid)
+        if i < 11 {
+            let message = if i == 10 { "No folding ranges in this file" }
+                else if i == 9 { "Server could not list folding ranges" } else { "Invalid folding ranges" }
+            expect_equal(e.notice, message)
+            expect(!folds.active(&d.folds) && folds.header(&d.folds, 0) == null)
+        } else {
+            expect(folds.header(&d.folds, 0).closed && folds.header(&d.folds, 1).closed)
+            expect(folds.header(&d.folds, 0).after == length("한\r\né\n👩‍💻\n"))
+            expect(folds.header(&d.folds, 3).after == -1)
+        }
+    }
+    expect(d.index == 1 && d.point == 0 && matches(d, source))
     0
 }
 
@@ -1429,6 +1550,21 @@ pub fn test_selection(ctx: *Context) -> i64 { exercise(ctx, "/선택 #%.jhp", se
 
 // Drop pending and cached ranges on edits, tab switches, cancellation, prompts and preedit.
 pub fn test_selection_changes(ctx: *Context) -> i64 { exercise(ctx, "/draft.jhp", selection_changes) }
+
+// Fold unsaved source and comments, preserving nested regions across tabs, saves and edits.
+pub fn test_folding(ctx: *Context) -> i64 { exercise(ctx, "/접기 #%.jhp", folding) }
+
+// Walk both directions across the server's full 8,192-region outline.
+pub fn test_folding_limit(ctx: *Context) -> i64 { exercise(ctx, "/many.jhp", folding_limit) }
+
+// Cancellation, edits, composing text and moving the caret supersede a pending fold.
+pub fn test_folding_changes(ctx: *Context) -> i64 { exercise(ctx, "/fold.jhp", folding_changes) }
+
+// Refuse invalid and crossing ranges as a whole, then accept an unordered valid response.
+pub fn test_folding_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/fold_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/reply.jhp", folding_replies)
+}
 
 // Reject broken parent chains and cluster splits, then reuse the session up to 48 ranges.
 pub fn test_selection_replies(ctx: *Context) -> i64 {

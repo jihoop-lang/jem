@@ -1,0 +1,36 @@
+// Keep one stdio session alive for both invalid and valid outlines.
+import "lsp_peer.jhp" { diagnostics, reply, send, serve }
+import std.arena as mem
+import std.json
+import std.text { join, repeat }
+
+fn answer(a: *mem.Arena, id: i64, params: *json.Value, step: i64) -> bool {
+    if json.field(params, "position") != null { return false }
+    diagnostics(a, params)
+    let start = `[{"startLine":0,"endLine":2},`
+    let invalid = [
+        `{"startLine":1,"endLine":3}`, `{"startLine":3,"endLine":7}`,
+        `{"startLine":0,"endLine":1}`, `{"startLine":2,"endLine":2}`,
+        `{"startLine":-1,"endLine":1}`, `{"startLine":"1","endLine":2}`,
+        `{"startLine":1,"endLine":2,"endCharacter":0}`, `{"startLine":1}`
+    ]
+    if step >= 0 && step < invalid.len {
+        reply(a, id, join(a, [start, invalid[step], "]"], ""))
+    } else if step == 8 {
+        let many = repeat(a, `{"startLine":1,"endLine":2},`, 8191)
+        reply(a, id, join(a, [start, many, `{"startLine":3,"endLine":4}]`], ""))
+    } else if step == 9 {
+        send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id),
+                    `,"error":{"code":-32803,"message":"Server cancelled"}}`], ""))
+    } else if step == 10 {
+        reply(a, id, "null")
+    } else {
+        reply(a, id, `[{"startLine":3,"endLine":4},{"startLine":1,"endLine":2},{"startLine":0,"endLine":2}]`)
+    }
+    true
+}
+
+fn main() -> i64 {
+    serve(`{"capabilities":{"positionEncoding":"utf-8","foldingRangeProvider":{}}}`,
+        "textDocument/foldingRange", answer)
+}

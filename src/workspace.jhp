@@ -1,6 +1,7 @@
 // Buffers stay at stable addresses. Only the array of pointers grows.
 // Closing a buffer retires its text, history or PTY in one operation.
 import "buffer.jhp" as doc
+import "folds.jhp" as folds
 import "files.jhp" as files
 import "picture.jhp" as picture
 import image as codec
@@ -227,6 +228,7 @@ pub fn save(w: *Workspace, b: *Buffer, path: *u8, temp: *mem.Arena) -> *u8 {
     if existing != null && existing != b { return "Path open in another buffer" }
     let target = if existing == b { b.file.path } else { path }
     let error = files.save(&b.file, target, &b.d, temp)
+    if error == null && !has_suffix(b.file.path, ".jhp") { folds.clear(&b.d.folds) }
     if error == null && existing == null && !b.custom { default_name(w, b) }
     error
 }
