@@ -242,6 +242,12 @@ and keeps processing output in the background.
 
 ## Editing
 
+Press **Ctrl+V** and then **Ctrl+S** to save the pasted text right away.
+In Find or Save As, **Enter** waits for the pasted query or path. If
+the prompt cannot accept the text, press **Ctrl+U** to clear it and retry.
+Switching buffers, losing focus or pressing **Escape** cancels a pending
+paste and the edits queued behind it. The wait ends after five seconds.
+
 | Keys | Action |
 | --- | --- |
 | Ctrl+S, Ctrl+Shift+S | Save the current file, save to a new path |

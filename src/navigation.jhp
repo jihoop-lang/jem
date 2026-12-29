@@ -75,13 +75,7 @@ fn follow_location(e: *Editor, filter: *u8, index: i64) {
     b.follow = true
 }
 
-fn location_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
-    if mods == ui.CTRL && c == 'u' {
-        e.input.len = 0
-        e.paste_id = 0
-        e.menu = 0
-        return true
-    }
+fn location_key(e: *Editor, code: i64) -> bool {
     if code != ui.HOME && code != ui.END && code != ui.PAGE_UP && code != ui.PAGE_DOWN { return false }
     let count = lsp.location_count(&e.language, mem.as_c_string(e.input))
     if count == 0 { return true }

@@ -109,6 +109,55 @@ pub fn test_toolbar(ctx: *Context) {
     finish(w)
 }
 
+// Paste over a selection before moving to the end and saving in one keyboard batch.
+pub fn test_paste_save(ctx: *Context) {
+    let d = desktop(ctx, 1280, 960)
+    write(ctx, "note.txt", "old")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "note.txt"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Ctrl+a")
+    way.clipboard_set(d, "한글")
+    way.sync(w)
+    way.key(w, "Ctrl+v+End+s")
+    wait_file("note.txt", "한글")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Use the whole pasted path when Enter follows immediately in Save As.
+pub fn test_paste_path(ctx: *Context) {
+    let d = desktop(ctx, 1280, 960)
+    write(ctx, "note.txt", "original")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "note.txt"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Ctrl+Shift+s")
+    way.clipboard_set(d, "한글 copy.txt")
+    way.sync(w)
+    way.key(w, "Ctrl+v+Return")
+    wait_file("한글 copy.txt", "original")
+    way.key(w, "Ctrl+q")
+    finish(w)
+    expect_equal(read(ctx, "note.txt"), "original")
+}
+
+// Submit a pasted Hangul query and replace the match in the document.
+pub fn test_paste_find(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    write(ctx, "note.txt", "left 한글 right")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "note.txt"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "Ctrl+f")
+    way.clipboard_set(d, "한글")
+    way.sync(w)
+    way.key(w, "Ctrl+v+Return")
+    way.wait_pixels(w, fn img => px.at(img, 980, ed.LEFT + 5 * ed.CW, ed.TOP) == design.SELECTION)
+    way.type_text(w, "done")
+    way.key(w, "Ctrl+s")
+    wait_file("note.txt", "left done right")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
 // Paste a multiline selection, find across wrap and save a separate copy.
 pub fn test_scratch(ctx: *Context) {
     let d = desktop(ctx, 1280, 960)
