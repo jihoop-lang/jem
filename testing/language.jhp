@@ -1,0 +1,43 @@
+// Drive a headless Jem instance through the real asynchronous LSP worker.
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/workspace.jhp" as ws
+import "../src/lsp.jhp" as lsp
+import std.arena as mem
+import std.task { Context, environment }
+import std.string { to_c }
+import std.bytes { length }
+import libjihoop.linux { os_millis, os_poll }
+
+pub fn exercise(ctx: *Context, input: *u8, comptime run: fn(*ed.Editor, *u8) -> i64) -> i64 {
+    let a = ctx.mem
+    let e = mem.alloc_one(ed.Editor, a)
+    ed.init(e, a)
+    e.entries = environment(ctx)
+    e.window.width = 980
+    e.window.height = 660
+    lsp.init(&e.language, e.entries, null)
+    let root = to_c(a, ctx.tmp)
+    let status = if ed.visit(e, mem.join(a, root, input)) { run(e, root) } else { 101 }
+    lsp.close(&e.language)
+    ws.close(&e.buffers)
+    mem.release(e.temp)
+    status
+}
+
+pub fn settle(e: *ed.Editor) -> bool {
+    let deadline = os_millis() + 6000
+    while os_millis() < deadline {
+        if ed.poll_language(e, os_millis()) < 0 { return true }
+        os_poll(null, 0, 3)
+    }
+    false
+}
+
+pub fn matches(d: *doc.Doc, text: *u8) -> bool {
+    if d.size != length(text) { return false }
+    for i in 0..d.size {
+        if *doc.at(d, i) != text[i] { return false }
+    }
+    true
+}

@@ -19,13 +19,50 @@ pub struct Buffer {
 
 pub struct Workspace {
     arena: *mem.Arena, items: **Buffer, count: i64, capacity: i64
-    active: *Buffer, sequence: i64, visits: i64
+    active: *Buffer, sequence: i64, visits: i64, edit_sequence: i64
 }
 
 pub fn modified(b: *Buffer) -> bool { b.d.state != b.d.saved }
 pub fn editable(b: *Buffer) -> bool { b.terminal == null && b.image == null }
 pub fn running(b: *Buffer) -> bool { b.terminal != null && !b.terminal.ended }
 pub fn name(b: *Buffer) -> *u8 { mem.as_c_string(b.title) }
+
+pub fn edit_together(w: *Workspace, edits: []doc.Edit) -> bool {
+    if edits.len > w.count { return false }
+    for edit in edits {
+        var i = 0
+        while i < w.count && &w.items[i].d != edit.target { i += 1 }
+        if i == w.count || !editable(w.items[i]) { return false }
+    }
+    w.edit_sequence += 1
+    doc.replace_group(edits, w.edit_sequence)
+}
+
+fn history_step(b: *Buffer, forward: bool) {
+    if forward { doc.redo(&b.d) } else { doc.undo(&b.d) }
+    b.follow = true
+}
+
+// History rows store only a group number. Closing a tab cannot leave a
+// dangling reference, and an unrelated edit never gets rolled back.
+pub fn history(w: *Workspace, forward: bool) -> *u8 {
+    let group = doc.next_group(&w.active.d, forward)
+    if group.id == 0 { history_step(w.active, forward); return null }
+    var found = 0
+    for i in 0..w.count {
+        if doc.next_group(&w.items[i].d, forward).id == group.id { found += 1 }
+    }
+    if found != group.count {
+        history_step(w.active, forward)
+        return if forward { "Other buffers changed. Redid this buffer only" }
+            else { "Other buffers changed. Undid this buffer only" }
+    }
+    for i in 0..w.count {
+        let b = w.items[i]
+        if doc.next_group(&b.d, forward).id == group.id { history_step(b, forward) }
+    }
+    if forward { "Redid changes in all affected buffers" } else { "Undid changes in all affected buffers" }
+}
 
 pub fn index(w: *Workspace, b: *Buffer) -> i64 {
     var i = 0

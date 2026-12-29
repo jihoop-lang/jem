@@ -1,8 +1,9 @@
-// Keep commands, workspace edits and multiline code out of the editor.
+// Keep commands, edits to other files and multiline code out of quick fixes.
 // The only insertion supported here is a selective standard import.
 import std.arena as mem
 import std.bytes { ascii_digit, ascii_lower, equal, has_prefix, has_suffix }
 import std.json
+import "lsp_edits.jhp" as wire
 import std.text { contains, split, starts_with, ends_with }
 
 pub struct Fix {
@@ -67,16 +68,27 @@ fn display_length(text: str, start: i64, end: i64) -> i64 {
     text.len
 }
 
-pub fn replacement(a: *mem.Arena, uri: *u8, actions: *json.Value) -> *Fix {
+fn quick_edits(workspace: *json.Value, uri: *u8, version: i64) -> *json.Value {
+    let file = wire.documents(workspace)
+    if file != null {
+        if file.next != null || !wire.matches(wire.target(file), uri, version) { return null }
+        return json.field(file, "edits")
+    }
+    // Older servers only support one unversioned changes map.
+    let files = only(workspace, json.OBJECT)
+    if files == null || !equal(files.key, "changes") { return null }
+    let edits = only(files, json.OBJECT)
+    if edits == null || !equal(edits.key, uri) { return null }
+    edits
+}
+
+pub fn replacement(a: *mem.Arena, uri: *u8, version: i64, actions: *json.Value) -> *Fix {
     if !has_prefix(uri, "file:///") || !has_suffix(uri, ".jhp") { return null }
     let action = only(actions, json.ARRAY)
     let kind = json.get(action, "kind")
     if kind == null || !equal(kind, "quickfix") ||
         json.field(action, "disabled") != null || json.field(action, "command") != null { return null }
-    let files = only(json.field(action, "edit"), json.OBJECT)
-    if files == null || !equal(files.key, "changes") { return null }
-    let edits = only(files, json.OBJECT)
-    if edits == null || !equal(edits.key, uri) { return null }
+    let edits = quick_edits(json.field(action, "edit"), uri, version)
     let change = only(edits, json.ARRAY)
     let span = json.field(change, "range")
     let text = json.get(change, "newText")

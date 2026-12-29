@@ -42,6 +42,8 @@ pub const REPLACE = 12
 pub const REPLACE_ALL = 13
 pub const WITH = 14
 pub const LOCATIONS = 15
+pub const NEW_NAME = 16
+pub const REVIEW_RENAME = 17
 pub const DIVIDER = 28
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -460,6 +462,7 @@ pub fn run(e: *Editor, name: *u8) {
     let shrink = equal(name, "shrink-selection")
     let action = if equal(name, "quick-fix") { lsp.FIX }
         else if equal(name, "format-source") { lsp.FORMAT }
+        else if equal(name, "rename-symbol") { lsp.PREPARE_RENAME }
         else if shrink || equal(name, "expand-selection") { lsp.EXPAND }
         else if equal(name, "show-signature") { lsp.SIGNATURE }
         else if equal(name, "goto-definition") { lsp.DEFINITION }
@@ -472,7 +475,7 @@ pub fn run(e: *Editor, name: *u8) {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
         if action == lsp.FIX && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
         if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
-        if action == lsp.FORMAT && e.pending.len != 0 { return }
+        if (action == lsp.FORMAT || action == lsp.PREPARE_RENAME) && e.pending.len != 0 { return }
         if action == lsp.EXPAND {
             if e.pending.len == 0 { e.notice = lsp.step_selection(&e.language, w, !shrink) }
             return
@@ -501,8 +504,8 @@ pub fn run(e: *Editor, name: *u8) {
     else if equal(name, "paste") { paste(e) }
     else {
         b.follow = true
-        if equal(name, "undo") { doc.undo(d) }
-        else if equal(name, "redo") { doc.redo(d) }
+        if equal(name, "undo") { e.notice = ws.history(w, false) }
+        else if equal(name, "redo") { e.notice = ws.history(w, true) }
         else if equal(name, "select-all") { doc.move(d, 0, false); doc.move(d, d.size, true) }
         else if equal(name, "cut") { copy(e, true) }
         else { e.notice = "Unknown command" }
@@ -533,11 +536,46 @@ fn apply_fix(e: *Editor) {
     else { e.notice = "Cannot apply quick fix" }
 }
 
+pub fn rename_fits(e: *Editor, plan: *lsp.Rename) -> bool {
+    e.window.height >= 195 && e.window.width >= 448 && plan.width <= (e.window.width - 116) / tabs.CELL
+}
+
+fn review_key(e: *Editor, code: i64, mods: i64) {
+    let plan = lsp.rename_plan(&e.language, &e.buffers, lsp.RENAME)
+    if e.safe || plan == null {
+        prompt(e, 0)
+        e.notice = "Rename expired. Press F2 to retry"
+        return
+    }
+    if mods != 0 { return }
+    if code == 13 {
+        if !rename_fits(e, plan) || e.pending.len != 0 { return }
+        let message = lsp.apply_rename(&e.language, &e.buffers)
+        prompt(e, 0)
+        e.notice = message
+        return
+    }
+    let last = plan.sites.len - 1
+    if code == ui.UP || code == ui.LEFT { e.menu -= 1 }
+    if code == ui.DOWN || code == ui.RIGHT { e.menu += 1 }
+    if code == ui.PAGE_UP { e.menu -= 10 }
+    if code == ui.PAGE_DOWN { e.menu += 10 }
+    if code == ui.HOME || e.menu < 0 { e.menu = 0 }
+    if code == ui.END || e.menu > last { e.menu = last }
+}
+
 fn accept(e: *Editor) {
     if e.prompt_error != null || e.paste_id != 0 || e.pending.len != 0 { return }
     let mode = e.prompt
     let text = mem.as_c_string(e.input)
     let n = e.input.len
+    if mode == NEW_NAME {
+        let message = if e.safe { "Language server disabled in safe mode" }
+            else { lsp.submit_rename(&e.language, &e.buffers, text, n) }
+        prompt(e, 0)
+        e.notice = message
+        return
+    }
     if mode == MESSAGE { accept_message(e, text, n); return }
     if mode == DEFINITIONS || mode == LOCATIONS { follow_location(e, text, e.menu); return }
     if mode == COMPLETE {
@@ -558,13 +596,17 @@ fn accept(e: *Editor) {
 
 fn insert(e: *Editor, s: *u8, n: i64) -> bool {
     if n <= 0 || e.prompt == GIT { return false }
-    if e.prompt == FIX { prompt(e, 0) }
+    if e.prompt == FIX || e.prompt == REVIEW_RENAME { prompt(e, 0) }
     if e.prompt == 0 && !ws.editable(e.buffers.active) { return false }
     e.dirty = true
     e.notice = null
     e.confirm = 0
     if e.prompt != 0 {
         if e.prompt_error != null { return false }
+        if e.prompt == NEW_NAME && (n > 256 - e.input.len || !doc.valid(s, n)) {
+            e.prompt_error = "Name must fit in 256 UTF-8 bytes. Ctrl+U Clear   Esc Cancel"
+            return false
+        }
         if e.prompt == MESSAGE {
             var i = 0
             while i < n {
@@ -688,6 +730,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         return
     }
     if e.prompt == BUFFERS { picker_event(e, ui.Stroke(code, mods)); return }
+    if e.prompt == REVIEW_RENAME { review_key(e, code, mods); return }
     if e.prompt != 0 {
         prompt_key(e, code, mods, c)
         if code == 13 || code == 8 || code == 9 { return }
@@ -708,6 +751,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             return
         }
         if code == ui.F12 && mods == ui.SHIFT { run(e, "find-references"); return }
+        if code == ui.F1 + 1 && mods == 0 { run(e, "rename-symbol"); return }
         if code == ui.F1 && mods == 0 { run(e, "show-hover"); return }
         if e.host.busy && e.host.reload && (mods & (ui.CTRL | ui.ALT)) != 0 && c >= 'a' && c <= 'z' {
             e.notice = "Loading commands. Try the shortcut again."
@@ -849,6 +893,11 @@ fn click(e: *Editor, x: i64, y: i64) {
 
 fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
     if e.prompt == GIT { git_wheel(e, dy); return }
+    if e.prompt == REVIEW_RENAME && dy != 0 {
+        review_key(e, if dy > 0 { ui.DOWN } else { ui.UP }, 0)
+        e.dirty = true
+        return
+    }
     if e.prompt != 0 { return }
     let b = if split(e) { visible(e, e.pointer_y >= divider(e)) } else { e.buffers.active }
     if b.terminal != null {
@@ -917,7 +966,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
         }
         ui.Preedit(data, n, begin, end) => {
             if e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
-            if e.prompt == FIX && n > 0 { prompt(e, 0) }
+            if (e.prompt == FIX || e.prompt == REVIEW_RENAME) && n > 0 { prompt(e, 0) }
             if term { terminal_event(e, ev); return }
             e.pending.len = 0
             mem.append(e.pending, data, n)
@@ -988,6 +1037,13 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
     if e.prompt == LOCATIONS && e.pending.len == 0 && !lsp.locations_current(c, &e.buffers, true) {
         expired_locations(e)
     }
+    if e.prompt == NEW_NAME || e.prompt == REVIEW_RENAME {
+        let kind = if e.prompt == NEW_NAME { lsp.PREPARE_RENAME } else { lsp.RENAME }
+        if lsp.rename_plan(c, &e.buffers, kind) == null {
+            prompt(e, 0)
+            e.notice = "Rename expired. Press F2 to retry"
+        }
+    }
     if action != 0 {
         e.dirty = true
         let r = c.last
@@ -998,6 +1054,11 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
                 e.notice = lsp.begin_selection(c, &e.buffers)
             } else if action == lsp.FORMAT && e.pending.len == 0 {
                 e.notice = lsp.apply_format(c, &e.buffers)
+            } else if (action == lsp.PREPARE_RENAME || action == lsp.RENAME) && e.pending.len == 0 && !e.safe {
+                if !r.can_rename { e.notice = "This server does not support checked renames" }
+                else if r.rename.error != null { e.notice = r.rename.error }
+                else if lsp.rename_plan(c, &e.buffers, action) == null { e.notice = "Rename expired. Press F2 to retry" }
+                else { prompt(e, if action == lsp.PREPARE_RENAME { NEW_NAME } else { REVIEW_RENAME }) }
             } else if action == lsp.HOVER {
                 if r.hover == null || length(r.hover) > 2048 { e.notice = "No information at cursor" }
                 else {

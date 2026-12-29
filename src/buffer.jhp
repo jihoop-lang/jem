@@ -10,9 +10,12 @@ pub const LIMIT = 8388608
 const HISTORY = 2 * LIMIT
 const STEPS = 32768
 
+pub struct Group { id: i64, count: i64 }
+
 struct Change {
     start: i64, removed: i64, added: i64, offset: i64
     point: i64, mark: i64, destination: i64, anchor: i64, before: i64, after: i64
+    group: Group
 }
 
 pub struct Doc {
@@ -223,10 +226,49 @@ pub fn replace_to(d: *Doc, p: i64, end: i64, s: *u8, n: i64, caret: i64) -> bool
 // Both endpoints are absolute byte offsets in the resulting document.
 // They may lie outside the changed span, for example after formatting.
 pub fn replace_with_selection(d: *Doc, p: i64, end: i64, s: *u8, n: i64, point: i64, mark: i64) -> bool {
+    let edit = Edit { target: d, start: p, end, text: s, size: n, point, mark }
+    if !valid_edit(edit) { return false }
+    if p != end || n != 0 { record(edit, zeroed(Group)) }
+    true
+}
+
+pub struct Edit { target: *Doc, start: i64, end: i64, text: *u8, size: i64, point: i64, mark: i64 }
+
+fn valid_edit(edit: Edit) -> bool {
+    let d = edit.target
+    let p = edit.start
+    let end = edit.end
+    let s = edit.text
+    let n = edit.size
     if p < 0 || p > end || end > d.size || n < 0 || n > LIMIT - d.size + end - p || !valid(s, n) { return false }
     let size = d.size - (end - p) + n
-    if point < 0 || point > size || mark < 0 || mark > size { return false }
-    if p == end && n == 0 { return true }
+    edit.point >= 0 && edit.point <= size && edit.mark >= 0 && edit.mark <= size
+}
+
+// The UI owns all targets. Validate the complete group before the first
+// splice. The history and gap storage for each document are preallocated.
+pub fn replace_group(edits: []Edit, id: i64) -> bool {
+    if id <= 0 || edits.len == 0 { return false }
+    for i, edit in edits {
+        let d = edit.target
+        if d == null || !valid_edit(edit) || (edit.start == edit.end && edit.size == 0) { return false }
+        if match_boundary(d, start(d, edit.start), edit.start) != edit.start ||
+            match_boundary(d, start(d, edit.end), edit.end) != edit.end { return false }
+        for j in 0..i { if edits[j].target == edit.target { return false } }
+    }
+    let group = if edits.len > 1 { Group { id, count: edits.len } } else { zeroed(Group) }
+    for edit in edits { record(edit, group) }
+    true
+}
+
+fn record(edit: Edit, group: Group) {
+    let d = edit.target
+    let p = edit.start
+    let end = edit.end
+    let s = edit.text
+    let n = edit.size
+    let point = edit.point
+    let mark = edit.mark
     var offset = 0
     if d.index > 0 {
         let prev = &d.changes[d.index - 1]
@@ -234,6 +276,7 @@ pub fn replace_with_selection(d: *Doc, p: i64, end: i64, s: *u8, n: i64, point: 
     }
     if d.index == STEPS || offset + end - p + n > HISTORY { d.index = 0; offset = 0 }
     let c = &d.changes[d.index]
+    c.group = group
     c.start = p
     c.removed = end - p
     c.added = n
@@ -252,7 +295,12 @@ pub fn replace_with_selection(d: *Doc, p: i64, end: i64, s: *u8, n: i64, point: 
     d.state = c.after
     d.index += 1
     d.count = d.index
-    true
+}
+
+pub fn next_group(d: *Doc, forward: bool) -> Group {
+    let index = if forward { d.index } else { d.index - 1 }
+    if index < 0 || index >= d.count { return zeroed(Group) }
+    d.changes[index].group
 }
 
 pub fn insert(d: *Doc, s: *u8, n: i64) -> bool { replace(d, first(d), last(d), s, n) }

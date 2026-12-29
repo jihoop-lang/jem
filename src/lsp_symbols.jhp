@@ -97,7 +97,7 @@ fn symbols(c: *Client, result: *json.Value) -> bool {
         item = item.next
     }
     sort.by(choices, earlier)
-    if !checked_names(c.job.active_text, choices) { return false }
+    if !checked_names(c.job.source.text, choices) { return false }
     r.choices = choices
     r.offered = count
     // Jihoop stops at either limit without a separate truncation flag.
