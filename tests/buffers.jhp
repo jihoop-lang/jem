@@ -283,6 +283,134 @@ pub fn test_replace() {
     finish(e)
 }
 
+// Simulate a pending read without a display. The display cases use Ctrl+V.
+fn pending_paste(e: *ed.Editor) {
+    let d = &e.buffers.active.d
+    e.paste_id = d.id
+    let p = &e.after_paste
+    p.deadline = os_millis() + 5000
+    p.prompt = e.prompt
+    p.version = d.version
+    p.point = d.point
+    p.mark = d.mark
+    p.count = 0
+    p.used = 0
+}
+
+// Keep borrowed IME text and ordinary edits in order, with separate undo steps.
+pub fn test_paste_input() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    text(e, "XY")
+    doc.move(d, 1, false)
+    pending_paste(e)
+    ed.event(e, ui.Preedit("하", 3, 0, 3))
+    var syllable = zeroed([3]u8)
+    copy_bytes(&syllable[0], "한", 3)
+    ed.event(e, ui.Commit(&syllable[0], 3))
+    copy_bytes(&syllable[0], "다", 3)
+    ed.event(e, ui.Stroke(13, 0))
+    ed.event(e, ui.Stroke('!', 0))
+    expect(contents(d, "XY") && e.pending.len == 0)
+    ed.event(e, ui.Clipboard("글", 3))
+    expect(contents(d, "X글한\n!Y"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, "X글한\nY"))
+    pending_paste(e)
+    text(e, "다음")
+    ed.event(e, ui.Clipboard(null, 0))
+    expect(contents(d, "X글한\n다음Y"))
+    finish(e)
+}
+
+// A failed or oversized offer cannot submit a partial command. Clear the error and retry.
+pub fn test_paste_prompt() {
+    let e = editor(mem.arena())
+    ed.key(e, 'x', ui.ALT)
+    text(e, "new-buffer")
+    ed.event(e, ui.Stroke('v', ui.CTRL))
+    ed.event(e, ui.Stroke(13, 0))
+    expect(e.prompt == ed.COMMAND && e.prompt_error != null && e.buffers.count == 1)
+    for bytes in [0, 4096] {
+        ed.event(e, ui.Stroke('u', ui.CTRL))
+        expect(e.prompt_error == null && e.input.len == 0)
+        text(e, "new-buffer")
+        pending_paste(e)
+        ed.event(e, ui.Stroke(13, 0))
+        ed.event(e, ui.Clipboard(mem.alloc(e.temp, bytes + 1), bytes))
+        ed.event(e, ui.Stroke(13, 0))
+        expect(e.prompt == ed.COMMAND && e.prompt_error != null && e.buffers.count == 1)
+    }
+    ed.event(e, ui.Stroke('u', ui.CTRL))
+    pending_paste(e)
+    ed.event(e, ui.Stroke(13, 0))
+    text(e, "late")
+    ed.event(e, ui.Clipboard("new-buffer", 10))
+    expect(e.prompt == 0 && e.buffers.count == 2 && e.buffers.active.d.size == 0)
+    finish(e)
+}
+
+// Enter during composition cannot submit a partially pasted command.
+pub fn test_paste_composition() {
+    let e = editor(mem.arena())
+    ed.key(e, 'x', ui.ALT)
+    text(e, "new-")
+    pending_paste(e)
+    ed.event(e, ui.Preedit("e", 1, 0, 1))
+    ed.event(e, ui.Stroke(13, 0))
+    text(e, "er")
+    ed.event(e, ui.Clipboard("buff", 4))
+    expect(e.prompt == ed.COMMAND && e.buffers.count == 1 && e.pending.len == 0)
+    expect_equal(mem.as_c_string(e.input), "new-buffer")
+    ed.event(e, ui.Stroke(13, 0))
+    expect(e.buffers.count == 2 && e.prompt == 0)
+    finish(e)
+}
+
+// Drop a late clipboard reply if focus, the selection or the document changed.
+pub fn test_paste_target() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    text(e, "one")
+    pending_paste(e)
+    ed.event(e, ui.Stroke(8, 0))
+    ed.event(e, ui.Focus(false))
+    ed.event(e, ui.Focus(true))
+    ed.event(e, ui.Clipboard("old", 3))
+    expect(contents(d, "one"))
+    pending_paste(e)
+    doc.move(d, 0, false)
+    ed.event(e, ui.Clipboard("old", 3))
+    expect(contents(d, "one"))
+    pending_paste(e)
+    doc.insert(d, "two ", 4)
+    doc.move(d, 0, false)
+    ed.event(e, ui.Clipboard("old", 3))
+    expect(contents(d, "two one"))
+    finish(e)
+}
+
+// Bound the time, number of keys and copied IME bytes a stalled paste can retain.
+pub fn test_paste_limits() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    pending_paste(e)
+    e.after_paste.deadline = os_millis()
+    ed.event(e, ui.Timeout)
+    expect(e.paste_id == 0 && e.notice != null)
+    ed.event(e, ui.Clipboard("late", 4))
+    pending_paste(e)
+    for i in 0..e.after_paste.events.len + 1 { ed.event(e, ui.Stroke('a', 0)) }
+    expect(e.paste_id == 0 && d.size == 0)
+    pending_paste(e)
+    let n = e.after_paste.text.len + 1
+    ed.event(e, ui.Commit(mem.alloc(e.temp, n), n))
+    ed.event(e, ui.Clipboard("late", 4))
+    text(e, "new")
+    expect(e.paste_id == 0 && contents(d, "new"))
+    finish(e)
+}
+
 // Count pasted multiline matches, delete them together and undo or redo the whole batch.
 pub fn test_replace_batch() {
     let e = editor(mem.arena())

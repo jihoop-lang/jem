@@ -60,6 +60,7 @@ pub struct Editor {
     picker: Picker, prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
     replacement: Replacement, prompt_error: *u8
     notice: *u8, clip: *u8, paste_id: i64, menu: i64
+    after_paste: PendingPaste
 }
 
 pub fn init(e: *Editor, a: *mem.Arena) {
@@ -161,6 +162,7 @@ include "sessions.jhp"
 include "git_panel.jhp"
 include "search.jhp"
 include "navigation.jhp"
+include "paste.jhp"
 
 pub fn release_picker(e: *Editor) {
     let p = &e.picker
@@ -230,10 +232,7 @@ fn reset_input(e: *Editor, mode: i64) {
     if e.prompt == WITH && preview_current(e) { restore_selection(e) }
     release_picker(e)
     e.prompt = mode
-    e.prompt_error = null
-    e.input.len = 0
-    e.menu = 0
-    e.pending.len = 0
+    clear_input(e)
     e.paste_id = 0
     e.dragging = false
     e.resizing = false
@@ -367,6 +366,8 @@ fn copy(e: *Editor, cut: bool) {
 fn paste(e: *Editor) {
     if ui.request_paste(&e.window) { e.paste_id = e.buffers.active.d.id }
     else { e.notice = "Clipboard unavailable" }
+    if e.paste_id != 0 && e.after_paste.deadline == 0 &&
+       (e.prompt != 0 || e.buffers.active.terminal == null) { begin_paste(e) }
 }
 
 pub fn lists_choices(mode: i64) -> bool {
@@ -512,6 +513,7 @@ fn apply_fix(e: *Editor) {
 }
 
 fn accept(e: *Editor) {
+    if e.prompt_error != null || e.paste_id != 0 || e.pending.len != 0 { return }
     let mode = e.prompt
     let text = mem.as_c_string(e.input)
     let n = e.input.len
@@ -533,38 +535,51 @@ fn accept(e: *Editor) {
     else if mode == OPEN { visit(e, text); }
 }
 
-fn insert(e: *Editor, s: *u8, n: i64) {
-    if n <= 0 || e.prompt == GIT { return }
+fn insert(e: *Editor, s: *u8, n: i64) -> bool {
+    if n <= 0 || e.prompt == GIT { return false }
     if e.prompt == FIX { prompt(e, 0) }
-    if e.prompt == 0 && !ws.editable(e.buffers.active) { return }
+    if e.prompt == 0 && !ws.editable(e.buffers.active) { return false }
     e.dirty = true
     e.notice = null
     e.confirm = 0
     if e.prompt != 0 {
-        if e.prompt_error != null { return }
+        if e.prompt_error != null { return false }
         if e.prompt == MESSAGE {
             var i = 0
             while i < n {
-                if s[i] < 32 || s[i] == 127 { return }
+                if s[i] < 32 || s[i] == 127 { return false }
                 i += 1
             }
         }
         if n + e.input.len <= 4095 && doc.valid(s, n) {
             mem.append(e.input, s, n)
             e.menu = 0
-        } else if search_prompt(e.prompt) {
+            return true
+        } else {
             e.prompt_error = "Expected UTF-8 up to 4095 bytes. Ctrl+U Clear   Esc Cancel"
         }
     } else {
         let b = e.buffers.active
         b.follow = true
-        if !doc.insert(&b.d, s, n) { e.notice = "Expected UTF-8 text up to 8 MiB" }
+        if doc.insert(&b.d, s, n) { return true }
+        e.notice = "Expected UTF-8 text up to 8 MiB"
     }
+    false
+}
+
+fn clear_input(e: *Editor) {
+    e.prompt_error = null
+    e.input.len = 0
+    e.menu = 0
+    e.pending.len = 0
+    e.after_paste.deadline = 0
 }
 
 fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
+    if mods == ui.CTRL && c == 'u' { clear_input(e); e.paste_id = 0; return }
+    if e.prompt_error != null { return }
     if search_prompt(e.prompt) && search_key(e, code, mods, c) { return }
-    if e.prompt == LOCATIONS && location_key(e, code, mods, c) { return }
+    if e.prompt == LOCATIONS && location_key(e, code) { return }
     if code == 13 { accept(e); return }
     if code == 8 {
         e.input.len = tui.previous(e.input.data, e.input.len)
@@ -573,7 +588,7 @@ fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
     }
     if mods == ui.CTRL && c == 'v' {
         paste(e)
-        if search_prompt(e.prompt) && e.paste_id == 0 {
+        if e.paste_id == 0 {
             e.prompt_error = "Clipboard unavailable. Ctrl+U Clear   Esc Cancel"
         }
         return
@@ -619,7 +634,6 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     if e.prompt == GIT { git_key(e, code, c, mods); return }
     if e.prompt == MESSAGE {
         if code == 27 || (mods == ui.CTRL && c == 'g') { prompt(e, GIT); return }
-        if mods == ui.CTRL && c == 'u' { e.input.len = 0; return }
     }
     if code == 27 && e.confirm != 0 { e.confirm = 0; return }
     if e.prompt == 0 {
@@ -846,6 +860,7 @@ fn interactive(e: *Editor, y: i64) -> bool {
 
 pub fn event(e: *Editor, ev: ui.Event) {
     if intercept_picker(e, ev) { return }
+    if defer_paste_input(e, ev) { return }
     let b = e.buffers.active
     let term = b.terminal != null && e.prompt == 0
     match ev {
@@ -870,7 +885,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             e.press = zeroed(tabs.Hit)
             e.pending.len = 0
             if term { e.confirm = 0; e.notice = null; terminal_event(e, ev) }
-            else { insert(e, data, n) }
+            else { insert(e, data, n); }
         }
         ui.Preedit(data, n, begin, end) => {
             if e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
@@ -887,13 +902,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if e.paste_id != b.d.id { return }
             e.paste_id = 0
             if term { terminal_event(e, ev) }
-            // An unavailable or oversized offer may arrive with zero bytes.
-            // Never mistake a failed paste for a request to delete matches.
-            else if search_prompt(e.prompt) && n == 0 {
-                e.prompt_error = "Empty or unavailable clipboard. Ctrl+U Clear   Esc Cancel"
-                e.dirty = true
-            }
-            else { insert(e, data, n) }
+            else { finish_paste(e, data, n) }
         }
         ui.Click(x, y) => { e.hovering = true; click(e, x, y) }
         ui.MouseButton(_, down, _, y) => {
@@ -1022,7 +1031,7 @@ pub fn poll(e: *Editor, timeout: i64) -> ui.Event {
     var fds = zeroed([WATCH_LIMIT]PollFd)
     var watched = zeroed([SESSION_LIMIT]*ws.Buffer)
     var count = 0
-    var wait = timeout
+    var wait = paste_wait(e, timeout)
     let w = &e.buffers
     let total = w.count
     for i in 0..total {
