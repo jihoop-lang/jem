@@ -1,6 +1,7 @@
 // Buffers stay at stable addresses. Only the array of pointers grows.
 // Closing a buffer retires its text, history or PTY in one operation.
 import "buffer.jhp" as doc
+import "folds.jhp" as folds
 import "files.jhp" as files
 import "picture.jhp" as picture
 import image as codec
@@ -9,6 +10,7 @@ import tui
 import std.arena as mem
 import std.vec
 import std.bytes *
+import std.string { view }
 
 pub struct Buffer {
     storage: *mem.Arena, title: *mem.Buffer, custom: bool, visited: i64
@@ -19,13 +21,78 @@ pub struct Buffer {
 
 pub struct Workspace {
     arena: *mem.Arena, items: **Buffer, count: i64, capacity: i64
-    active: *Buffer, sequence: i64, visits: i64
+    active: *Buffer, sequence: i64, visits: i64, edit_sequence: i64
 }
 
 pub fn modified(b: *Buffer) -> bool { b.d.state != b.d.saved }
 pub fn editable(b: *Buffer) -> bool { b.terminal == null && b.image == null }
 pub fn running(b: *Buffer) -> bool { b.terminal != null && !b.terminal.ended }
 pub fn name(b: *Buffer) -> *u8 { mem.as_c_string(b.title) }
+
+pub fn by_id(w: *Workspace, id: i64) -> *Buffer {
+    for i in 0..w.count { if w.items[i].d.id == id { return w.items[i] } }
+    null
+}
+
+pub fn edit_together(w: *Workspace, edits: []doc.Edit) -> bool {
+    if edits.len > w.count { return false }
+    for edit in edits {
+        var i = 0
+        while i < w.count && &w.items[i].d != edit.target { i += 1 }
+        if i == w.count || !editable(w.items[i]) { return false }
+    }
+    w.edit_sequence += 1
+    doc.replace_group(edits, w.edit_sequence)
+}
+
+fn history_step(b: *Buffer, forward: bool) {
+    if forward { doc.redo(&b.d) } else { doc.undo(&b.d) }
+    b.follow = true
+}
+
+// History rows store only a group number. Closing a tab cannot leave a
+// dangling reference, and an unrelated edit never gets rolled back.
+pub fn history(w: *Workspace, forward: bool) -> *u8 {
+    let group = doc.next_group(&w.active.d, forward)
+    if group.id == 0 { history_step(w.active, forward); return null }
+    var found = 0
+    for i in 0..w.count {
+        if doc.next_group(&w.items[i].d, forward).id == group.id { found += 1 }
+    }
+    if found != group.count {
+        history_step(w.active, forward)
+        return if forward { "Other buffers changed. Redid this buffer only" }
+            else { "Other buffers changed. Undid this buffer only" }
+    }
+    for i in 0..w.count {
+        let b = w.items[i]
+        if doc.next_group(&b.d, forward).id == group.id { history_step(b, forward) }
+    }
+    if forward { "Redid changes in all affected buffers" } else { "Undid changes in all affected buffers" }
+}
+
+// Use the tab's display name, including a duplicate suffix or custom name.
+// A Linux file name can contain controls or invalid UTF-8. Keep these out
+// of the compositor and leave room for an ellipsis and " — Jem" in 4000 bytes.
+pub fn window_title(a: *mem.Arena, b: *Buffer) -> str {
+    let title = mem.buffer(a)
+    if modified(b) { mem.append_string(title, "* ") }
+    let label = b.title
+    var i = 0
+    while i < label.len {
+        let cluster = tui.glyph(label.data + i, label.len - i)
+        let n = if cluster.safe { cluster.bytes } else { 3 }
+        if title.len + n > 4000 - 3 - 8 {
+            mem.append_string(title, "…")
+            break
+        }
+        if cluster.safe { mem.append(title, label.data + i, cluster.bytes) }
+        else { mem.append_string(title, "�") }
+        i += cluster.bytes
+    }
+    mem.append_string(title, " — Jem")
+    str(view(title))
+}
 
 pub fn index(w: *Workspace, b: *Buffer) -> i64 {
     var i = 0
@@ -185,6 +252,7 @@ pub fn save(w: *Workspace, b: *Buffer, path: *u8, temp: *mem.Arena) -> *u8 {
     if existing != null && existing != b { return "Path open in another buffer" }
     let target = if existing == b { b.file.path } else { path }
     let error = files.save(&b.file, target, &b.d, temp)
+    if error == null && !has_suffix(b.file.path, ".jhp") { folds.clear(&b.d.folds) }
     if error == null && existing == null && !b.custom { default_name(w, b) }
     error
 }

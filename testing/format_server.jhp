@@ -1,0 +1,54 @@
+// A range-only peer replies to a backward selection in UTF-8 coordinates.
+// Each invalid edit must leave the document and the live server intact.
+import "lsp_peer.jhp" { diagnostics, reply, send, serve }
+import std.arena as mem
+import std.json
+import std.text { join }
+
+fn edit(a: *mem.Arena, first: i64, end: i64, text: str) -> str {
+    join(a, [`{"range":{"start":{"line":0,"character":`, format(a, first),
+            `},"end":{"line":0,"character":`, format(a, end),
+            `}},"newText":`, json.encode_string(a, text), "}"], "")
+}
+
+fn formatting(a: *mem.Arena, id: i64, params: *json.Value, step: i64) -> bool {
+    let range = json.field(params, "range")
+    let first = json.field(range, "start")
+    let end = json.field(range, "end")
+    let options = json.field(params, "options")
+    if json.integer(json.field(first, "line")) != 0 || json.integer(json.field(first, "character")) != 6 ||
+        json.integer(json.field(end, "line")) != 1 || json.integer(json.field(end, "character")) != 0 ||
+        json.integer(json.field(options, "tabSize")) != 4 || !json.enabled(options, "insertSpaces") ||
+        json.field(params, "position") != null { return false }
+    if step == 0 { diagnostics(a, params) }
+    let gap = edit(a, 3, 6, " ")
+    var part = edit(a, 12, 13, " = ")
+    if step == 0 { part = edit(a, 13, 14, "2") }
+    if step == 1 { part = edit(a, 7, 7, " ") } // Inside 한.
+    if step == 2 { part = edit(a, 10, 10, " ") } // Inside e + acute.
+    if step == 3 { part = edit(a, 4, 6, " ") }
+    if step == 4 {
+        part = `{"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":0}},"newText":" "}`
+    }
+    if step == 5 { part = edit(a, 15, 15, " ") } // Inside CRLF.
+    if step == 6 { part = edit(a, 12, 12, " \0 ") }
+    if step == 7 { part = edit(a, 12, 11, " ") }
+    if step == 8 { reply(a, id, "{}"); return true }
+    if step == 9 { reply(a, id, "null"); return true }
+    if step == 10 {
+        send(a, join(a, [`{"jsonrpc":"2.0","id":`, format(a, id),
+            `,"error":{"code":-32803,"message":"Could not format"}}`], ""))
+        return true
+    }
+    if step == 11 { // Removing this break would merge code with the next, unselected line.
+        part = `{"range":{"start":{"line":0,"character":14},"end":{"line":1,"character":0}},"newText":""}`
+    }
+    // The final two valid edits are deliberately in reverse order.
+    reply(a, id, join(a, ["[", part, ",", gap, "]"], ""))
+    true
+}
+
+fn main() -> i64 {
+    serve(`{"capabilities":{"positionEncoding":"utf-8","documentRangeFormattingProvider":{}}}`,
+        "textDocument/rangeFormatting", formatting)
+}

@@ -1,0 +1,68 @@
+// Included by buffer.jhp. Save lexical context at line starts, never
+// pointers into the gap buffer. The last row makes a forward paint linear.
+// For long jumps, keep at most one checkpoint per 4 KiB of source.
+const COLOR_STEP = 4096
+
+struct ColorPoint {
+    start: i64, state: syntax.State
+}
+
+struct ColorIndex {
+    arena: *mem.Arena, points: *ColorPoint, count: i64, recent: ColorPoint
+}
+
+fn forget_lines(d: *Doc, pos: i64) {
+    let c = &d.colors
+    if c.recent.start > pos { c.recent = zeroed(ColorPoint) }
+    while c.count > 0 && c.points[c.count - 1].start > pos { c.count -= 1 }
+}
+
+fn nearest(c: *ColorIndex, pos: i64) -> ColorPoint {
+    var lo = 0
+    var hi = c.count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c.points[mid].start <= pos { lo = mid + 1 }
+        else { hi = mid }
+    }
+    var point = if lo == 0 { zeroed(ColorPoint) } else { c.points[lo - 1] }
+    if c.recent.start <= pos && c.recent.start > point.start { point = c.recent }
+    point
+}
+
+// Whole logical lines are contiguous on one side of the gap. Even on
+// a short screen, scan the text past the right edge and any hidden rows.
+fn color_at(d: *Doc, start: i64) -> syntax.Line {
+    if start < 0 || start > d.size || (start > 0 && *at(d, start - 1) != '\n') {
+        return zeroed(syntax.Line)
+    }
+    let c = &d.colors
+    var point = nearest(c, start)
+    var last = if c.count > 0 { c.points[c.count - 1].start } else { 0 }
+    while point.start < start {
+        let p = point.start
+        // Scan many lines at once. Never split a delimiter, a CRLF or
+        // a string escape across two chunks, even beside the gap.
+        let end = if p < d.gap && d.gap < start { d.gap } else { start }
+        var size = end - p
+        let text = at(d, p)
+        if size <= 0 || size > LIMIT || text == null { return zeroed(syntax.Line) }
+        let step = last + COLOR_STEP - p
+        if step > 0 && step < size {
+            var n = step
+            while n < size && text[n - 1] != '\n' { n += 1 }
+            size = n
+        }
+        if size <= 0 || size > LIMIT { return zeroed(syntax.Line) }
+        point.state = syntax.after(point.state, slice_from(text, size), p == 0)
+        point.start += size
+        if point.start - last >= COLOR_STEP && c.count < LIMIT / COLOR_STEP && c.arena != null {
+            if c.points == null { c.points = mem.alloc_array(ColorPoint, c.arena, LIMIT / COLOR_STEP) }
+            c.points[c.count] = point
+            c.count += 1
+            last = point.start
+        }
+    }
+    c.recent = point
+    syntax.begin(point.state, start == 0)
+}

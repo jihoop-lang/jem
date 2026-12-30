@@ -1,0 +1,212 @@
+// A call group has one declaration and potentially many source sites.
+// Retain both destinations. An unopened import is read only on explicit
+// navigation. Open files (including unsaved ones) use the job's snapshots.
+struct CallRange { row: i64, col: i64, last: i64, end: i64 }
+struct Routine {
+    label: *u8, file: *u8, slot: i64, region: CallRange, declaration: *Location
+}
+struct Endpoint { slot: i64, row: i64, col: i64, destination: *Location }
+struct Calls {
+    focus: Routine, checks: *vec.Vec(Endpoint), bytes: i64
+    rows: *vec.Vec(Choice), keys: *vec.Vec(SymbolKey)
+}
+
+fn not_after(row: i64, col: i64, last: i64, end: i64) -> bool {
+    row < last || (row == last && col <= end)
+}
+
+fn call_range(item: *json.Value, span: *CallRange) -> bool {
+    let first = json.field(item, "start")
+    let last = json.field(item, "end")
+    span.row = coordinate(first, "line")
+    span.col = coordinate(first, "character")
+    span.last = coordinate(last, "line")
+    span.end = coordinate(last, "character")
+    span.row >= 0 && span.col >= 0 && span.col <= doc.LIMIT && span.last <= doc.LIMIT &&
+        span.end >= 0 && span.end <= doc.LIMIT && not_after(span.row, span.col, span.last, span.end)
+}
+
+fn inside_call(range: CallRange, part: CallRange) -> bool {
+    not_after(range.row, range.col, part.row, part.col) && not_after(part.last, part.end, range.last, range.end)
+}
+
+fn endpoints(checks: *vec.Vec(Endpoint), slot: i64, span: CallRange, destination: *Location) {
+    if slot < 0 { return }
+    vec.push(checks, Endpoint { slot, row: span.row, col: span.col, destination })
+    vec.push(checks, Endpoint { slot, row: span.last, col: span.end, destination: null })
+}
+
+fn call_target(c: *Client, checks: *vec.Vec(Endpoint), routine: *Routine, span: CallRange) -> *Location {
+    let target = mem.alloc_one(Location, c.next.storage)
+    *target = Location { path: routine.file, line: span.row, column: span.col, buffer: 0, offset: -1 }
+    endpoints(checks, routine.slot, span, target)
+    target
+}
+
+fn call_item(c: *Client, checks: *vec.Vec(Endpoint), item: *json.Value, out: *Routine) -> bool {
+    let uri = json.get(item, "uri")
+    let name = json.get(item, "name")
+    let kind = coordinate(item, "kind")
+    if name == null || name[0] == 0 || length(name) > 4096 || symbol_kind(kind) == null ||
+       uri == null || length(uri) > 3 * 4096 + length("file://localhost") { return false }
+    var at = zeroed(CallRange)
+    if !call_range(json.field(item, "range"), &out.region) ||
+       !call_range(json.field(item, "selectionRange"), &at) || !inside_call(out.region, at) ||
+       (kind != 1 && at.row == at.last && at.col == at.end) { return false }
+    let path_name = path.file_path(c.job.wire, uri)
+    if path_name == null || length(path_name) >= 4096 { return false }
+    out.slot = -1
+    let files = revisions(c.next)
+    for i in 0..files.len {
+        if equal(files[i].uri, uri) {
+            out.slot = i
+            out.file = files[i].name
+            break
+        }
+    }
+    if out.slot < 0 { out.file = mem.substring(c.next.storage, path_name, length(path_name)) }
+    out.label = clean(c.next.storage, json.field(item, "name"), 4096)
+    endpoints(checks, out.slot, out.region, null)
+    out.declaration = call_target(c, checks, out, at)
+    true
+}
+
+fn endpoint_order(a: Endpoint, b: Endpoint) -> bool {
+    if a.slot != b.slot { return a.slot < b.slot }
+    if a.row != b.row { a.row < b.row } else { a.col < b.col }
+}
+
+// Walk each source once even for recursive calls, repeated destinations
+// and out-of-order replies. Never publish a partial list on a bad range.
+fn check_endpoints(c: *Client, checks: [var]Endpoint) -> bool {
+    sort.by(checks, endpoint_order)
+    var slot = -1
+    var buffer_id = 0
+    var source = zeroed(Snapshot)
+    var p = zeroed(SelectionPoint)
+    for point in checks {
+        if point.slot != slot {
+            slot = point.slot
+            if slot < 0 || slot >= c.next.count || slot >= c.job.files.len || slot >= c.next.files.len { return false }
+            source = c.job.files[slot].source
+            buffer_id = c.next.files[slot].id
+            p = zeroed(SelectionPoint)
+        }
+        if source.text == null || !seek_position(source, &p, point.row, point.col) { return false }
+        if point.destination != null {
+            point.destination.buffer = buffer_id
+            point.destination.offset = p.offset
+        }
+    }
+    true
+}
+
+fn append_calls(c: *Client, result: *json.Value) -> bool {
+    if result.kind != json.ARRAY { return false }
+    let r = c.next
+    let calls = c.job.calls
+    let incoming = r.action.kind == CALLERS
+    let detail = mem.buffer(c.job.wire)
+    var group = result.first
+    while group != null {
+        let ranges = json.field(group, "fromRanges")
+        if ranges == null || ranges.kind != json.ARRAY || ranges.first == null { return false }
+        var peer = zeroed(Routine)
+        let item = json.field(group, if incoming { "from" } else { "to" })
+        if !call_item(c, calls.checks, item, &peer) { return false }
+        let origin = if incoming { &peer } else { &calls.focus }
+        let dest = peer.declaration
+        let key = SymbolKey { name: casefold_nfc(r.storage, str(from_c(peer.label))),
+            path: casefold_nfc(r.storage, str(from_c(peer.file))) }
+        var range = ranges.first
+        while range != null {
+            if calls.rows.len >= MAX_REFERENCES { return false }
+            var site = zeroed(CallRange)
+            if !call_range(range, &site) || !inside_call(origin.region, site) ||
+               (site.row == site.last && site.col == site.end) { return false }
+            let target = call_target(c, calls.checks, origin, site)
+            detail.len = 0
+            append_position(detail, dest.line, dest.column)
+            mem.append_string(detail, "  call ")
+            mem.append_int(detail, site.row + 1)
+            mem.push(detail, ':')
+            mem.append_int(detail, site.col + 1)
+            vec.push(calls.rows, Choice { label: peer.label, detail: mem.substring(r.storage, detail.data, detail.len),
+                                          target: dest, call: target })
+            vec.push(calls.keys, key)
+            range = range.next
+        }
+        group = group.next
+    }
+    true
+}
+
+// Drain a bad stream through its final response. Keep the list private
+// until every frame has arrived and all the open sources have been checked.
+fn call_part(c: *Client, result: *json.Value, partial: bool) {
+    let r = c.next
+    if r.location_error != null { return }
+    let calls = c.job.calls
+    calls.bytes += c.job.frame_bytes
+    if result == null || calls.bytes > MAX_FRAME ||
+       (!partial && calls.rows.len > 0 && result.first != null) ||
+       ((partial || result.kind != json.NIL) && !append_calls(c, result)) {
+        r.location_error = "Invalid or oversized call hierarchy"
+        return
+    }
+    if partial { return }
+    if !check_endpoints(c, vec.view(calls.checks)) {
+        r.location_error = "Invalid call location in an open buffer"
+        return
+    }
+    r.choices = vec.view(calls.rows)
+    r.symbol_keys = vec.view(calls.keys)
+    r.locations = calls.rows.len
+    r.offered = r.locations
+}
+
+fn call_hierarchy(c: *Client, uri: *u8, incoming: bool) -> bool {
+    let b = document(c, "textDocument/prepareCallHierarchy", uri, true)
+    mem.append_string(b, `},"position":`)
+    selection_position(c, b)
+    mem.push(b, 125)
+    let reply = call(c, b, false)
+    if reply == null { return false }
+    let r = c.next
+    let roots = json.field(reply, "result")
+    if json.field(reply, "error") != null {
+        r.location_error = "Server could not prepare the call hierarchy"
+        return true
+    }
+    if roots == null || (roots.kind != json.NIL && roots.kind != json.ARRAY) {
+        r.location_error = "Invalid call hierarchy reply"
+        return true
+    }
+    if roots.first == null { r.location_error = "No function at cursor"; return true }
+    if roots.first.next != null { r.location_error = "Multiple call targets. Try a declaration."; return true }
+    let calls = mem.alloc_one(Calls, c.job.arena)
+    calls.checks = vec.new(Endpoint, c.job.arena)
+    calls.rows = vec.new(Choice, r.storage)
+    calls.keys = vec.new(SymbolKey, r.storage)
+    c.job.calls = calls
+    if !call_item(c, calls.checks, roots.first, &calls.focus) {
+        r.location_error = "Invalid call hierarchy item"
+        return true
+    }
+    // begin() resets the frame arena. Preserve the entire item, including
+    // server-owned data that must accompany the second request.
+    let encoded = json.encode(c.job.arena, roots.first)
+    let method = if incoming { "callHierarchy/incomingCalls" } else { "callHierarchy/outgoingCalls" }
+    let next = begin(c, method, true)
+    mem.append_string(next, `{"item":`)
+    append_text(next, encoded)
+    mem.append_string(next, `,"partialResultToken":`)
+    mem.append_int(next, c.sequence)
+    mem.push(next, 125)
+    let response = call(c, next, true)
+    if response == null { return false }
+    if json.field(response, "error") != null {
+        r.location_error = "Server could not list calls. Try fewer open files."
+    } else { call_part(c, json.field(response, "result"), false) }
+    true
+}

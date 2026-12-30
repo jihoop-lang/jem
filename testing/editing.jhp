@@ -1,0 +1,46 @@
+// Drive a safe-mode text editor without a Wayland connection.
+import gui as ui
+import "../src/buffer.jhp" as doc
+import "../src/editor.jhp" as ed
+import "../src/workspace.jhp" as ws
+import std.arena as mem
+import std.bytes { length, equal_bytes }
+import libjihoop.linux { os_millis }
+
+pub fn editor(a: *mem.Arena) -> *ed.Editor {
+    let e = mem.alloc_one(ed.Editor, a)
+    ed.init(e, a)
+    e.safe = true
+    e.window.width = 360
+    e.window.height = 180
+    ed.visit(e, null)
+    e
+}
+
+pub fn finish(e: *ed.Editor) {
+    ed.release_picker(e)
+    ws.close(&e.buffers)
+    mem.release(e.temp)
+    mem.release(e.buffers.arena)
+}
+
+pub fn text(e: *ed.Editor, s: *u8) { ed.event(e, ui.Commit(s, length(s))) }
+
+pub fn contents(d: *doc.Doc, s: *u8) -> bool {
+    d.size == length(s) && equal_bytes(d.data, s, d.gap) &&
+        equal_bytes(doc.at(d, d.gap), s + d.gap, d.size - d.gap)
+}
+
+// Simulate a pending read without a display. The display cases use Ctrl+V.
+pub fn pending_paste(e: *ed.Editor) {
+    let d = &e.buffers.active.d
+    e.paste_id = d.id
+    let p = &e.after_paste
+    p.deadline = os_millis() + 5000
+    p.prompt = e.prompt
+    p.version = d.version
+    p.point = d.point
+    p.mark = d.mark
+    p.count = 0
+    p.used = 0
+}

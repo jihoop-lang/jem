@@ -1,0 +1,114 @@
+import "../src/buffer.jhp" as doc
+import "../src/syntax.jhp" as syntax
+import std.task { Context }
+import std.testing { expect, expect_equal }
+import std.string { to_c }
+import std.text { repeat }
+import std.bytes { length }
+
+fn load(ctx: *Context, d: *doc.Doc, text: str) {
+    expect(doc.load(d, to_c(ctx.mem, text), text.len))
+}
+
+fn first(d: *doc.Doc, pos: i64) -> syntax.Role {
+    var line = doc.syntax_line(d, pos)
+    let len = doc.finish(d, pos) - pos
+    let data = doc.at(d, pos)
+    if data == null || len <= 0 || len > doc.LIMIT { return syntax.Plain }
+    syntax.at(&line, slice_from(data, len), 0)
+}
+
+// Block comments nest. Quotes inside a block and delimiters in strings have no effect.
+pub fn test_comment_spans() {
+    var line = zeroed(syntax.Line)
+    let code = "fn /* ' /* comment */ _ */ run() = \"/*\" // */"
+    for i in 0..code.len {
+        let role = syntax.at(&line, code, i)
+        if i >= 3 && i < length("fn /* ' /* comment */ _ */") { expect(role == syntax.Comment) }
+        if i == length("fn /* ' /* comment */ _ */ ") { expect(role == syntax.Declaration) }
+        if i == length("fn /* ' /* comment */ _ */ run() = \"") { expect(role == syntax.Literal) }
+        if i == code.len - 1 { expect(role == syntax.Comment) }
+    }
+}
+
+// Carry nested comments and raw literals through blank lines and return to code mid-line.
+pub fn test_multiline(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let intro = "/* 바깥\r\n/* 안 */\r\n\r\n"
+    let inner = "let x = 3 */ fn outer() = `/*\n"
+    let end = "fn raw() {} // */\r\n"
+    let tail = "` + 1\n"
+    let code = format(ctx.mem, f"{intro}{inner}{end}{tail}let next = 5")
+    load(ctx, &d, code)
+    // Querying a lower row first must not depend on how the viewport got there.
+    expect(first(&d, code.len - length("let next = 5")) == syntax.Keyword)
+    expect(first(&d, intro.len + inner.len) == syntax.Literal)
+    expect(first(&d, intro.len) == syntax.Comment)
+    expect(first(&d, intro.len + inner.len + end.len) == syntax.Literal)
+    var line = doc.syntax_line(&d, intro.len)
+    for i in 0..inner.len {
+        let role = syntax.at(&line, inner, i)
+        if i == length("let x = 3 */ ") { expect(role == syntax.Keyword) }
+        if i == length("let x = 3 */ fn ") { expect(role == syntax.Declaration) }
+    }
+}
+
+// A shebang, an unfinished ordinary string or a quote in a format hole must not hide the next line.
+pub fn test_quotes(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    for text in ["#!/bin/* `", "let msg = \"oops /*", "let c = '`", "let c = '\\'' // /*",
+                 "let x = f\"{{ {name(\"/* `\")} }}\"", "f\"A {f\"B {f\"C {\"`\"}\"}\"}\"",
+                 "f\"{\"//\"} {a /* { */ + b}\"", "let s = `/*\\` // `"] {
+        load(ctx, &d, format(ctx.mem, f"{text}\nfn tail() {{}}"))
+        expect(first(&d, text.len + 1) == syntax.Keyword)
+    }
+    load(ctx, &d, "#! jihoop /*\n#! again /*\nlet n = 1")
+    expect(first(&d, 0) == syntax.Comment)
+    expect(first(&d, length("#! jihoop /*\n")) == syntax.Punctuation)
+    expect(first(&d, d.size - length("let n = 1")) == syntax.Comment)
+}
+
+// Preserve a long prefix, invalidate changed rows on undo and redo, and forget state on reload.
+pub fn test_history(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let a = ctx.mem
+    let before = repeat(a, "let n = \"/*\"\r\n", 900)
+    let after = repeat(a, "let n = 4\n", 1600)
+    let end = "fn end() {}"
+    let code = format(a, f"{before}/*\n{after}{end}")
+    load(ctx, &d, code)
+    expect(first(&d, d.size - end.len) == syntax.Comment)
+    expect(first(&d, before.len) == syntax.Comment)
+    expect(first(&d, 0) == syntax.Keyword)
+    expect(doc.replace(&d, before.len, before.len + 2, "`", 1))
+    expect(first(&d, d.size - end.len) == syntax.Literal)
+    expect(doc.replace(&d, before.len, before.len + 1, "//", 2))
+    expect(first(&d, d.size - end.len) == syntax.Keyword)
+    doc.undo(&d)
+    expect(first(&d, d.size - end.len) == syntax.Literal)
+    doc.undo(&d)
+    expect(first(&d, d.size - end.len) == syntax.Comment)
+    doc.redo(&d)
+    expect(first(&d, d.size - end.len) == syntax.Literal)
+    load(ctx, &d, format(a, f"{before}//\n{after}{end}"))
+    expect(first(&d, d.size - end.len) == syntax.Keyword)
+}
+
+// Hidden delimiters on the far right still determine the color after a jump into a full buffer.
+pub fn test_long_line(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let tail = "/*\r\nlet x = 1\n*/\nlet y = 2"
+    let prefix = repeat(ctx.mem, " ", doc.LIMIT - tail.len)
+    load(ctx, &d, format(ctx.mem, f"{prefix}{tail}"))
+    expect_equal(d.size, doc.LIMIT)
+    expect(first(&d, prefix.len + 4) == syntax.Comment)
+    expect(first(&d, d.size - length("let y = 2")) == syntax.Keyword)
+    expect(doc.replace(&d, prefix.len, prefix.len + 2, "//", 2))
+    expect(first(&d, prefix.len + 4) == syntax.Keyword)
+    doc.undo(&d)
+    expect(first(&d, prefix.len + 4) == syntax.Comment)
+}

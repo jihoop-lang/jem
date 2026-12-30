@@ -68,12 +68,19 @@ Wayland 세션을 사용합니다. [project.jhp](project.jhp)에 지정한 Git �
 
 ## 버퍼
 
-`jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
+`jem [--buffer-title] [--git] [--lsp] [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
 이름이 하이픈으로 시작하는 파일 앞에는 `--`를 붙이세요. 파일을 지정하지
 않으면 `*scratch*`가 열립니다. 안전 모드에서는 확장이 꺼지고 기본 버퍼와
 터미널은 계속 쓸 수 있습니다. 텍스트 버퍼마다 편집 내용, 커서와 선택 영역,
 스크롤 위치, 실행 취소와 다시 실행 기록이 유지됩니다. 같은 경로를 다시 열면
 작업 중인 버퍼로 돌아갑니다.
+
+Jem의 Wayland 앱 ID는 `io.github.jihoop-lang.jem`이며 기본 창 제목은
+`Jem`입니다. `jem --buffer-title main.jhp`로 실행하면 창 전환 목록에
+`main.jhp — Jem`이 나타납니다. 탭을 바꾸면 창 제목에도 현재 버퍼 이름이
+표시됩니다. 직접 정한 이름이나 중복 이름을 구분하는 번호도 그대로 보입니다.
+저장하지 않은 편집이 있으면 제목 앞에 `* `가 붙고 저장하거나 저장한 상태까지
+실행 취소하면 사라집니다.
 
 탭에 포인터를 올리면 상태 줄에 파일 경로가 나타납니다. 오른쪽 버튼은
 순서대로 터미널, Git, 버퍼 목록, 명령 목록을 엽니다. 버튼 위에 포인터를
@@ -114,6 +121,20 @@ Wayland 세션을 사용합니다. [project.jhp](project.jhp)에 지정한 Git �
 반복하세요. 편집기를 종료할 때는 숨겨진 버퍼도 확인합니다. Escape로 경고를
 취소합니다. 마지막 버퍼를 닫으면 새 메모용 버퍼가 남습니다.
 
+### 열린 버퍼에서 본문 찾기
+
+한 창에서 `examples/square.jhp`와 `examples/math.jhp`를 여세요.
+`square.jhp`에서 **Alt+F**(`find-in-buffers`)를 누르고 `square`를 입력하면
+처음 두 곳은 가져오기 구문과 호출문입니다. **End**를 누르고 **Enter**를
+누르면 `math.jhp`의 함수 이름이 선택됩니다. **Alt+Left**로 원래 커서나
+선택 영역으로 돌아가고, **Alt+Right**로 검색 결과를 다시 볼 수 있습니다.
+
+![두 탭에서 한글을 검색한 모습. 준비물.md의 아직 저장하지 않은 줄도 표시됩니다.](examples/open-search.png)
+
+현재 탭부터 검색하며 저장하지 않은 메모도 포함합니다. 선택한 텍스트로 시작하거나
+**Ctrl+U**로 지운 뒤 다시 입력하세요. **Escape**로 취소할 수 있습니다.
+`1024+`가 보이면 검색어를 더 입력해 결과를 좁히세요.
+
 ## 이미지
 
 **Ctrl+O**로 그림을 열거나 실행할 때 텍스트 파일과 함께 지정하세요.
@@ -130,6 +151,10 @@ jem/out/jem gui/examples/hello.png gui/examples/hello.jhp gui/examples/light.png
 체크무늬로 표시합니다. 64 MiB 이하의 일반 파일을 가로와 세로 각각
 8,192픽셀까지 열 수 있습니다. 확장자가 이미지 형식이어도 새 경로나
 유효한 UTF-8 텍스트 파일은 편집할 수 있습니다.
+
+JPEG, PNG, 무손실 WebP 사진은 EXIF 방향을 반영해 표시합니다.
+상태 표시줄의 크기와 화면 맞춤, 100% 보기 모두 표시된 방향을 기준으로
+합니다. 사진을 열어도 파일 내용은 바뀌지 않습니다.
 
 | 조작 | 동작 |
 | --- | --- |
@@ -234,6 +259,9 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
   스크롤하고 Ctrl+Plus/Minus/0으로 확대, 축소, 초기화합니다. 프로그램이
   마우스를 쓰면 Shift를 누른 채 드래그해 선택하세요. 줄바꿈이 들어 있는
   내용을 붙여넣으면 셸에서 명령이 실행될 수 있습니다.
+* Ctrl+Shift+V나 Shift+Insert 직후에 Enter를 눌러도 붙여넣은 텍스트가
+  먼저 전달됩니다. 응답을 기다리는 중에 버퍼를 전환하거나 닫기 확인창을
+  열면 붙여넣기와 뒤에 대기 중인 입력이 함께 취소됩니다.
 * 터미널에서도 Alt+X, Alt+B, 버퍼 순환, 터미널 단축키, Ctrl+Shift+W,
   Ctrl+Q를 쓸 수 있습니다. 텍스트 편집용 바인딩은 편집기에서만 동작하므로
   Ctrl+C, Ctrl+D, Ctrl+W, Ctrl+P, Ctrl+G와 Escape는 프로그램에 전달됩니다.
@@ -242,27 +270,58 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 
 ## 편집
 
+**Ctrl+V** 직후에 **Ctrl+S**를 눌러도 붙여넣은 내용이 함께 저장됩니다.
+찾기나 다른 이름으로 저장할 때 **Enter**를 누르면 붙여넣은 검색어나
+경로가 도착한 뒤 처리합니다. 붙여넣을 수 없다는 안내가 나오면 **Ctrl+U**로
+입력란을 비우고 다시 시도하세요. 다른 버퍼로 옮기거나 포커스를 잃거나
+**Escape**를 누르면 대기 중인 붙여넣기와 뒤이은 편집이 함께 취소됩니다.
+클립보드 응답은 최대 5초 동안 기다립니다.
+
 | 키 | 동작 |
 | --- | --- |
 | Ctrl+S, Ctrl+Shift+S | 현재 파일 저장, 새 경로에 저장 |
 | Alt+X, Ctrl+P 또는 Commands 클릭 | 이름 앞부분으로 명령 찾기. 방향키, Tab, Enter 사용 |
 | Ctrl+F | 입력한 문자열 찾기. Enter로 다음 항목, Shift+Enter로 이전 항목 찾기 |
+| Alt+F | 열린 텍스트 버퍼와 저장하지 않은 메모에서 본문 찾기 |
 | F3, Shift+F3 | 현재 버퍼의 마지막 검색어로 다음 또는 이전 항목 찾기 |
 | Ctrl+H, Ctrl+Shift+H | 현재 텍스트 버퍼에서 한 곳만 바꾸거나 모두 바꾸기 |
 | 방향키, Home, End, Page Up/Down | 이동. Shift로 선택. Ctrl+Home/End는 문서 처음과 끝으로 이동 |
+| Ctrl+←/→, Ctrl+Shift+←/→ | 단어 단위로 이동하거나 선택 영역 늘리기 |
+| Ctrl+Backspace, Ctrl+Delete | 선택한 부분 또는 왼쪽이나 오른쪽 단어 지우기 |
 | Ctrl+A, Ctrl+C/X/V | 전체 선택, 복사, 잘라내기, 붙여넣기 |
+| Tab, Shift+Tab | 선택한 줄 들여쓰기, 선택한 줄이나 현재 줄 내어쓰기 |
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
 | Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
+| Enter, Shift+Enter | Jihoop 코드 들여쓰기와 함께 줄바꿈, 들여쓰기 없이 줄바꿈 |
 | F12, Ctrl+F12 | [심벌 정의로 이동, 타입 정의로 이동](#jihoop-언어-서버) |
 | Shift+F12 | [검사한 파일에서 참조 찾기](#jihoop-언어-서버) |
+| Alt+I / Alt+O | [호출하는 함수와 호출되는 함수 찾기](#jihoop-언어-서버) |
+| F2 | [열려 있는 파일에서 심벌 이름 변경 검토 및 적용](#jihoop-언어-서버) |
 | Ctrl+Shift+O | [현재 파일의 심벌로 이동](#jihoop-언어-서버) |
+| Ctrl+T | [열어 둔 Jihoop 파일에서 선언 찾기](#jihoop-언어-서버) |
 | Ctrl+E, Ctrl+Shift+E | [선택 영역 확대, 한 단계 축소](#jihoop-언어-서버) |
+| Ctrl+Shift+F | [선택한 줄이나 Jihoop 버퍼 전체의 서식 정리](#jihoop-언어-서버) |
+| `Ctrl+[`, `Ctrl+]` | [코드 영역 접기, 펼치기](#코드-접기) |
+| `Ctrl+Shift+[`, `Ctrl+Shift+]` | 모든 영역 접기, 펼치기 |
 | Alt+Left, Alt+Right | [코드 이동 기록에서 뒤로 가기, 앞으로 가기](#jihoop-언어-서버) |
 | F1, Ctrl+Space | [이름 설명 보기, 심벌 자동 완성](#jihoop-언어-서버) |
 | Ctrl+Shift+Space | [함수 호출에서 현재 매개변수 보기](#jihoop-언어-서버) |
 | Ctrl+. | [Jihoop 파일의 첫 오류에 대한 빠른 수정 미리 보기](#빠른-수정-체험하기) |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
+
+`let 이름_2 = 42`의 맨 앞에서 **Ctrl+→**를 두 번 누른 뒤 **Ctrl+Shift+←**를
+누르면 `이름_2`가 선택됩니다. 단어 단위로 이동하거나 지울 때는 바로 옆의
+공백을 건너뛰고 이름이나 연속된 문장 부호의 경계에서 멈춥니다. CRLF도
+줄바꿈 하나로 처리합니다. **Ctrl+Z**를 한 번 누르면 지운 단어가 복원됩니다.
+
+여러 줄을 선택하고 **Tab**을 누르면 각 줄 앞에 공백 네 칸이 붙습니다.
+탭으로 시작하는 줄에는 탭 하나를 더 붙입니다. 빈 줄과 선택이 끝나는
+지점이 줄 맨 앞인 마지막 줄은 그대로 둡니다. **Shift+Tab**은 첫 탭
+위치까지 최대 네 칸을 지웁니다. **Ctrl+Z**로 한 번에 되돌릴 수 있습니다.
+
+선택 영역이 없으면 **Tab**은 커서에 탭 문자를 넣습니다. 현재 줄 전체를
+옮기려면 **Alt+X**에서 `indent-lines` 또는 `unindent-lines`를 실행하세요.
 
 찾기나 바꾸기 입력란에 글자를 입력하는 동안 일치하는 부분이 강조됩니다.
 **Escape**를 누르면 미리 보기가 닫히고 원래 선택 영역으로 돌아갑니다.
@@ -273,6 +332,11 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 통째로 선택합니다. 예를 들어 `👩`를 검색하면 `👩‍⚕️`는 건너뜁니다. `👩‍⚕️` 뒤에서
 **Backspace**를 한 번 누르면 이모지 전체가 지워집니다.
 **Alt+X**에서 `find`, `find-next`, `find-previous`를 찾을 수 있습니다.
+
+한 음절을 이루는 자모는 함께 움직이고 지워집니다. 예를 들어 자모 세 개로
+쓴 `한`은 **Backspace** 한 번에 지워집니다. `Aᆨ`에서는 홀로 남은 종성만
+지워지고 `A`는 그대로 남습니다. 원래 바이트를 유지하므로 완성형 `한`을
+검색하면 자모 세 개로 쓴 음절은 건너뜁니다.
 
 한 곳만 바꾸려면 **Ctrl+H**(`replace`)를 누르고 `한글`을 입력한 뒤 **Enter**를
 누르세요. 이미 선택한 부분이 검색어와 같으면 그 위치에서 시작합니다.
@@ -297,19 +361,36 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 바꿉니다. **Alt+X**에서 `sort-lines`를 실행하면 각 줄의 LF와 CRLF는
 그 자리에 두고 내용만 정렬합니다.
 
-마우스 드래그로 선택하고 휠로 스크롤할 수 있습니다. 한글 조합 중인
-글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자, 이어진 이모지의
-경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
+단어를 더블 클릭하거나 줄을 세 번 클릭해 선택하세요. 줄을 선택하면
+줄바꿈도 포함됩니다. 마지막 클릭에서 버튼을 누른 채 드래그하면 단어나
+줄 단위로 선택 영역을 늘릴 수 있습니다. 휠로 스크롤하세요.
+
+한글 조합 중인 글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자,
+이어진 이모지의 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
 따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)에만
 적용합니다. 반복문의 `for`와 `in`, 증명에 쓰이는 `def`, `theorem`, `by`,
 계약을 나타내는 `requires`와 `ensures`도 강조합니다. 그 밖의 텍스트 파일은
 일반 텍스트로 엽니다.
+
+중첩 블록 주석과 백틱으로 감싼 여러 줄 문자열은 스크롤하거나 편집해도
+범위에 맞춰 강조합니다. [snippet.jhp](examples/snippet.jhp)에서 `total`을
+정의하는 줄은 6행입니다. [강조된 예시](examples/multiline.png)에서
+3행의 주석 처리한 초안과 9행의 문자열을 비교해 보세요.
+
+`.jhp` 파일에서 `fn demo() {}`의 중괄호 사이에 커서를 놓고 **Enter**를
+누르세요. 닫는 괄호가 다음 줄로 옮겨지고 들여쓴 가운데 줄에 커서가
+놓입니다. `()`와 `[]`에서도 쓸 수 있습니다. **Ctrl+Z**로 한 번에 되돌리거나
+**Shift+Enter**로 들여쓰기 없이 줄만 바꿀 수 있습니다.
 
 NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기거나 글자를
 선택하고 지울 때 CRLF를 줄바꿈 하나로 처리합니다. Enter는 현재 줄의 줄바꿈
 방식을 따르고 마지막 줄에서는 앞줄의 방식을 따릅니다. 줄바꿈을 모두 지워도
 원본 파일의 첫 줄바꿈 방식을 기억합니다. 새 파일은 LF로 시작합니다.
 붙여 넣은 내용은 바이트 그대로 유지합니다.
+
+경로는 최대 4,095바이트까지 쓸 수 있으며 파일 시스템의 제한도 적용됩니다.
+임시 파일에는 짧은 이름을 따로 씁니다. 파일명이 255바이트까지 허용되는
+파일 시스템에서는 한글 85자로 된 이름도 저장할 수 있습니다.
 
 파일 열기와 저장은 동기식입니다. 저장 전 디스크와 원본을 비교한 뒤
 같은 디렉터리의 임시 파일로 교체합니다. 기존 파일은 사용자가 소유하고
@@ -427,6 +508,27 @@ Jihoop은 참조 목록을 나누어 보냅니다. Jem은 참조를 최대 32,76
 60,000바이트까지입니다. 결과가 더 있으면 하단에 표시합니다. 필터는 목록에
 담긴 항목에서만 찾습니다.
 
+[checkout.jhp](examples/checkout.jhp)의 `checkout` 위에서 **Alt+O**(`find-callees`)를
+누르세요. `subtotal`을 두 번 부르므로 두 호출이 각각 표시됩니다. `dis`를 입력하고
+**Enter**로 `discount` 정의로 이동하세요. 여기서 **Alt+I**(`find-callers`)를 누르고
+**Shift+Enter**로 9행의 호출로 돌아갈 수 있습니다. [호출 목록](examples/call-hierarchy.png)은
+열어 둔 버퍼와 Jihoop이 검사한 의존 파일을 대상으로 합니다. 다른 파일에서 부르는
+곳도 찾으려면 그 파일을 여세요.
+
+`square.jhp`와 `math.jhp`를 함께 여세요. `square` 위에서 **F2**(`rename-symbol`)를
+누르고 `area`를 입력한 다음 **Enter**로 미리 보세요. ↑와 ↓ 또는 마우스 휠로
+선언, 가져오기 구문, 호출을 살펴볼 수 있습니다. 다시 **Enter**를 누르면 모두
+바뀌고 **Esc**로 취소할 수 있습니다. 파일은 자동으로 저장되지 않습니다.
+두 탭 모두에서 마지막 편집이 이름 변경이라면 어느 탭에서든 **Ctrl+Z**로 함께
+되돌리고 **Ctrl+Y**로 다시 적용합니다. 다른 탭에서 추가로 편집했거나 탭을
+닫았다면 현재 버퍼만 바뀌고 안내가 표시됩니다.
+
+이름을 바꿀 선언과 호출이 있는 파일을 먼저 여세요. 서버가 열린 파일을 기준으로
+새 이름을 검사합니다. 이름 충돌이나 컴파일 오류가 있거나 닫힌 파일까지 고쳐야
+하면 서버가 변경을 거절할 수 있습니다. 공개 API를 바꿀 때는 다른 프로젝트도
+별도로 확인하세요. 이 기능은 `prepareRename`과 버전이 지정된 편집을 지원하는
+언어 서버가 필요하며 안전 모드에서는 쓸 수 없습니다.
+
 `square(4)`에서 `4` 바로 앞에 커서를 놓고 **Ctrl+Shift+Space**(`show-signature`)를
 누르세요. 하단에 함수 시그니처가 나타나고 현재 매개변수인 `x: i64`가 강조됩니다.
 아직 호출을 다 입력하지 않았을 때도 쓸 수 있습니다. 제네릭 함수 호출에서
@@ -443,6 +545,17 @@ Jem은 백그라운드에서 한 번 요청해 최대 48단계를 기억합니�
 언어 서버가 `selectionRangeProvider`를 지원하지 않으면 안내 문구가 나타나고
 선택 영역은 그대로 유지됩니다.
 
+`.jhp` 파일에서 **Ctrl+Shift+F**(`format-source`)를 누르면 현재 버퍼의
+서식을 정리합니다. 파일은 저장하지 않습니다. 선택 영역이 있으면 그 영역에
+걸친 줄만 정리합니다. 다음 줄 맨 앞까지 선택했다면 그 줄은 제외합니다.
+**Ctrl+Z**를 한 번 누르면 원래 내용과 선택 영역이 함께 돌아옵니다.
+
+언어 서버가 `textDocument/rangeFormatting`을 지원하면 선택 영역의 서식을
+요청합니다. 파일 전체만 처리하는 서버라면 응답을 원래 줄과 대조한 뒤
+선택한 줄만 반영합니다. 정리한 줄의 줄바꿈은 LF로 바뀔 수 있습니다.
+응답을 기다리는 동안 커서를 옮기거나 버퍼를 바꾸거나 내용을 수정하면
+응답을 적용하지 않습니다.
+
 [outline.jhp](examples/outline.jhp)를 열고 **Ctrl+Shift+O**(`goto-symbol`)를
 누르세요. **Symbols** 목록에는 저장하지 않은 변경 사항까지 반영해 서버가
 검사한 현재 파일의 선언이 소스 순서대로 나타납니다. 이름(`거리`)이나
@@ -455,6 +568,18 @@ Enter를 누르거나 행을 클릭하면 해당 이름으로 이동합니다. *
 Jihoop은 한 파일에서 심벌을 최대 8,192개까지 보내며 응답 크기는
 약 8 MiB까지입니다. 받은 행 전체에서 검색할 수 있습니다. **Server limit**이
 표시되면 서버가 보내지 못한 선언이 더 있을 수 있습니다.
+
+열려 있는 모든 `.jhp` 파일에서 찾으려면 **Ctrl+T**(`goto-workspace-symbol`)를
+누르세요. `math.jhp`와 `square.jhp`를 열어 놓고 `math square`를 입력하면
+함수가 선언된 파일을 찾을 수 있습니다. 목록이 나타나기 전부터 입력해도 됩니다.
+각 단어는 이름, 종류, 경로, 위치 중 어느 곳과 일치해도 됩니다. 대소문자를
+구분하지 않고 유니코드 조합 방식이 다른 같은 글자도 찾습니다.
+**Enter**로 이동하고 **Alt+Left**로 돌아오세요. **Esc**로 취소합니다.
+
+전체 목록에도 같은 개수와 용량 제한이 적용됩니다. **Server limit**이 보이면
+이름의 일부를 입력하고 **Ctrl+Enter**로 서버에 직접 검색을 요청하세요.
+**Ctrl+U**로 처음 목록을 다시 봅니다. 안전 모드에서는 언어 서버를 사용할 수
+없습니다. 터미널에서는 Ctrl+T가 실행 중인 프로그램에 전달됩니다.
 
 [points.jhp](examples/points.jhp)를 열고 `println(point.x)`의 `point`에
 커서를 놓으세요. **F12**를 누르면 `let point`로 이동합니다. 같은 위치에서
@@ -502,6 +627,21 @@ F1으로 다시 시도하세요.
 내용만 보냅니다. 요청당 제한 시간은 20초입니다. 파일이 바뀌면 이전 결과를 버리고
 커서를 옮기거나 버퍼를 전환하면 대기 중인 정의 이동, 자동 완성, 빠른 수정을
 취소합니다.
+
+### 코드 접기
+
+Jem 디렉터리에서 `jem --lsp examples/folding.jhp`를 실행하세요. 3번 줄과
+8번 줄 옆의 화살표를 누르면 필드 목록과 보조 함수 본문이 접힙니다. 줄 번호는
+원본과 같습니다. **Ctrl+F**로 `peak`를 찾으면 필드 목록은 접어 둔 채
+보조 함수가 열리고 검색 결과로 이동합니다.
+
+![두 영역을 접고 기온을 출력하는 반복문을 확인하는 화면](examples/folding.png)
+
+블록 안에서 `Ctrl+[`(`fold-region`)를 누르면 해당 블록이 접힙니다. 한 번 더
+누르면 바깥 블록도 접힙니다. 접힌 줄에서 `Ctrl+]`(`unfold-region`)로
+다시 펼치세요. `Ctrl+Shift+[`(`fold-all`)와 `Ctrl+Shift+]`(`unfold-all`)는
+현재 버퍼의 모든 영역을 접거나 펼칩니다. 본문과 실행 취소 기록은 바뀌지
+않습니다. Jem은 Jihoop 언어 서버가 보내는 영역을 최대 8,192개까지 표시합니다.
 
 ### 빠른 수정 체험하기
 
@@ -591,10 +731,17 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 그사이에 도착한 진단, 오류 처리를 검사합니다.
 `jihoop test lsp/symbols lsp/symbol_changes lsp/symbol_replies lsp/large_symbols`로
 심벌 목록과 버퍼 변경, 잘못된 응답, 서버의 심벌 개수 제한을 확인합니다.
+`jihoop test workspace_symbols/navigation workspace_symbols/limit lsp_ui/workspace_symbols`로
+여러 파일의 선언 검색과 제한을 넘긴 이름 검색, 비공개 화면 동작을 검사합니다.
+`jihoop test folds lsp/folding lsp/folding_limit lsp/folding_changes lsp/folding_replies`로
+코드 접기를 확인하세요. `jihoop test lsp_ui/folding`은 전용 창에서 단축키와
+줄 번호 옆 화살표, 검색을 확인합니다.
 `jihoop test lsp/selection lsp/selection_changes lsp/selection_replies`로
 선택 방향과 유니코드 문자 경계를 확인하고 오래된 응답을 무시하는지 검사합니다.
+`jihoop test rename/workspace rename/shorthand rename/replies rename/stale`로
+여러 파일의 실행 취소, 필드 축약 구문, 잘못된 응답과 버퍼 변경을 확인합니다.
 jway와 Vulkan이 있다면 `jihoop test lsp_ui`로 비공개 화면에서 밑줄,
-F12, Ctrl+F12, Shift+F12, Ctrl+Shift+O 이동, 뒤로 가기와 앞으로 가기, 정의 선택 목록,
+F12, Ctrl+F12, Shift+F12, F2 이름 변경, Ctrl+Shift+O 이동, 뒤로 가기와 앞으로 가기, 정의 선택 목록,
 선택 영역 확장과 축소, 매개변수 안내, 자동 완성과 두 가지 빠른 수정 미리 보기를
 확인할 수 있습니다.
 
@@ -613,11 +760,18 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 형제 jway 및 jterm 저장소와 Vulkan이 필요합니다. 비공개 Wayland 화면에서
 확장 명령이 대기하고 알림이 들어오는 동안 저장한 바이트와 커서 위치를 확인합니다.
 
+`jihoop test buffers/word_motion buffers/word_delete`로 단어 선택과 실행 취소를
+확인하세요. `jihoop test display/words`는 안전 모드에서 복사와 저장을 검사합니다.
+
 `jihoop test editor/reverse_search editor/replace_all editor/replace_limit`로
 정확한 문자열 검색과 대용량 편집을 확인하세요.
 `jihoop test buffers/find buffers/replace buffers/replace_batch buffers/replace_cancel`은
 입력창과 취소 동작을 검사합니다. `jihoop test display/replace`는 비공개 화면에서
 한글 입력과 CRLF 유지, 실행 취소 후 저장까지 검사합니다.
+
+`jihoop test open_search`로 탭 간 검색과 긴 줄의 경계, 검색 취소를 확인합니다.
+`jihoop test display/open_search`는 한글을 조합해 저장하지 않은 줄을 찾고
+마우스로 선택한 뒤 편집·저장하고 파일 내용을 대조합니다.
 
 `jihoop test buffers/images buffers/viewport`로 읽기 전용 이미지 탭과 배율을
 검사합니다. `jihoop test workspace/images workspace/inline`으로 전용 화면에서
@@ -634,7 +788,9 @@ workspace 검사와 같은 비공개 jway 화면에서 키보드와 마우스, �
 `jihoop test workspace/files workspace/panel workspace/example workspace/program`으로,
 PTY 입력, 동시 출력, 종료와 셸 오류는
 `jihoop test workspace/terminal workspace/sessions workspace/limit workspace/unavailable`로
-확인하세요. `jihoop test workspace/scrollbar`로 포인터가 다른 영역으로 이동할 때
+확인하세요. `jihoop test workspace/paste_switch workspace/paste_cancel`은
+버퍼를 전환하거나 셸 닫기를 취소할 때 붙여넣기와 키 입력 순서를 검사합니다.
+`jihoop test workspace/scrollbar`로 포인터가 다른 영역으로 이동할 때
 스크롤바가 사라지는지 검사합니다. `jihoop test buffers/identity workspace/picker`로 문서 순서가 바뀌거나
 입력이 늦게 도착할 때와 작은 창의 동작을 확인합니다.
 

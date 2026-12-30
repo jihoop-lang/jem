@@ -41,6 +41,9 @@ and keeps processing output in the background.
 * Use Ctrl+Shift+C/V to copy and paste, Shift+PageUp/PageDown or the wheel
   to scroll, and Ctrl+Plus/Minus/0 to zoom or reset. Hold Shift to select
   text in a program that tracks the mouse. Pasting line breaks can run commands.
+* Press Enter immediately after Ctrl+Shift+V or Shift+Insert to send the
+  pasted text first. Switching buffers or opening a close confirmation
+  cancels a pending terminal paste and the keys queued behind it.
 * Alt+X, Alt+B, buffer cycling, the terminal shortcuts, Ctrl+Shift+W and
   Ctrl+Q work in a terminal. Text editing bindings stay in the editor, so
   Ctrl+C, Ctrl+D, Ctrl+W, Ctrl+P, Ctrl+G and Escape reach the program.

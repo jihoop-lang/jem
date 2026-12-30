@@ -1,0 +1,22 @@
+// Insert a clockwise EXIF quarter turn after IHDR. Keep all four
+// source pixels and the original PNG data stream unchanged.
+import compress
+import std.arena as mem
+import std.string { append, view }
+import std.task { Context, read }
+import std.testing { fail }
+
+pub fn rotated(ctx: *Context) -> str {
+    let bytes = read(ctx, format(ctx.mem, f"{ctx.root}/tests/data/rgba.png"))
+    if bytes.len < 33 { fail("missing PNG header"); return "" }
+    let b = mem.buffer(ctx.mem)
+    append(b, bytes[..33])
+    append(b, "\0\0\0\x1a")
+    let payload: str = "eXIfMM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0"
+    let at = b.len
+    append(b, payload)
+    let crc = compress.crc32(b.data + at, payload.len)
+    for i in 0..4 { mem.push(b, (crc >> (24 - 8 * i)) & 255) }
+    append(b, bytes[33..])
+    str(view(b))
+}

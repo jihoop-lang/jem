@@ -10,50 +10,67 @@ import std.process
 import tui
 import libjihoop.linux *
 import "buffer.jhp" as doc
+import "syntax.jhp" { identifier_byte }
+import "folds.jhp" as folding
 import "workspace.jhp" as ws
 import "stream.jhp" as stream
 import "quickfix.jhp" as fixes
+import "lsp_edits.jhp" as editwire
 pub import "quickfix.jhp" { Fix }
 import std.json
 import std.utf8
 import std.path
 import std.sort
 import std.vec
-import std.string { from_c }
-import std.text { contains }
+import std.string { from_c, append as append_text }
+import std.text { contains, casefold_nfc, unicode_words }
 
 pub const SYNC = 83 // S
 pub const DEFINITION = 68 // D
 pub const TYPE_DEFINITION = 84 // T
 pub const REFERENCES = 82 // R
+pub const CALLERS = 73 // I
+pub const CALLEES = 85 // U
 pub const SYMBOLS = 79 // O
+pub const WORKSPACE_SYMBOLS = 65 // A
 pub const EXPAND = 69 // E
+pub const FOLD = 91
+pub const FOLD_ALL = 123
 pub const HOVER = 72 // H
 pub const SIGNATURE = 80 // P
 pub const COMPLETE = 67 // C
 pub const FIX = 70 // F
+pub const FORMAT = 87 // W
+pub const PREPARE_RENAME = 78 // N
+pub const RENAME = 77 // M
 
 struct Diagnostic { row: i64, start: i64, last: i64, end: i64, text: *u8 }
 struct Revision {
-    id: i64, version: i64, saved: i64, name: *u8
+    id: i64, version: i64, saved: i64, name: *u8, point: i64, mark: i64
     uri: *u8, generation: i64, issue: Diagnostic
 }
 
 // The worker borrows only immutable snapshots and a separate scratch
-// arena for framing. Outlines and selection ranges check byte positions
-// against the active document, even when it hasn't changed.
-struct Change { text: *u8, saved: bool }
+// arena for framing. A rename needs all open Jihoop texts, even those
+// already synchronized with the child. Only changed documents go on the wire.
+struct Snapshot { text: *u8, size: i64 }
+struct Change { source: Snapshot, updated: bool, saved: bool }
 struct Job {
     arena: *mem.Arena, wire: *mem.Arena, frame_bytes: i64
-    active: i64, row: i64, col: i64, active_text: *u8, active_size: i64
-    location_bytes: i64, files: [128]Change
+    active: i64, row: i64, col: i64, source: Snapshot
+    location_bytes: i64, files: [128]Change, calls: *Calls
 }
 struct Action {
     kind: i64, serial: i64, visits: i64, id: i64, version: i64, point: i64, mark: i64
 }
 
-pub struct Location { path: *u8, line: i64, column: i64 }
-pub struct Choice { label: *u8, detail: *u8, target: *Location }
+pub struct Location { path: *u8, line: i64, column: i64, buffer: i64, offset: i64 }
+pub struct Choice { label: *u8, detail: *u8, target: *Location, call: *Location }
+pub struct RenameSite { id: i64, start: i64, path: *u8, line: i64, column: i64, text: *u8 }
+pub struct Rename {
+    before: *u8, after: *u8, start: i64, end: i64, error: *u8
+    changes: []RenameFile, sites: []RenameSite, width: i64
+}
 struct Filter { input: *mem.Buffer, rows: *vec.Vec(*Choice) }
 pub struct Result {
     storage: *mem.Arena, action: Action, files: [128]Revision, count: i64
@@ -61,12 +78,22 @@ pub struct Result {
     error: *u8, row: i64, start: i64, end: i64, hover: *u8
     choices: [var]Choice, offered: i64, locations: i64, location_error: *u8, fix: Fix
     filter: Filter, symbol_limit: bool
+    can_workspace_symbols: bool, symbol_query: *u8, symbol_keys: []SymbolKey
+    can_calls: bool
     selection: [var]SelectionStep, selection_error: *u8
+    can_format: bool, can_format_range: bool, formatting: FormatEdit
+    can_rename: bool, rename: Rename
+    regions: [var]folding.Region, ranges_ready: bool, fold_error: *u8
 }
 
 pub struct Client {
     enabled: bool, runtime: *u8, entries: **u8, sequence: i64
     can_fix: bool, can_type_definition: bool, can_references: bool, can_symbols: bool, can_expand: bool
+    can_format: bool, can_format_range: bool
+    can_rename: bool, new_name: [257]u8
+    can_workspace_symbols: bool, symbol_query: [257]u8
+    can_fold: bool
+    can_calls: bool
     busy: bool, task: thread.Thread, cancel: i64, deadline: i64
     child: process.Child, input: i64, output: i64, job: *Job
     pending: Action, serial: i64, next: *Result, last: *Result, signature_index: i64
@@ -114,6 +141,14 @@ pub fn request(c: *Client, w: *ws.Workspace, kind: i64) {
 pub fn dismiss(c: *Client) {
     c.serial += 1
     c.pending.kind = 0
+}
+
+pub fn search_workspace(c: *Client, w: *ws.Workspace, text: *u8, n: i64) -> bool {
+    if n < 0 || n >= c.symbol_query.len || !doc.valid(text, n) { return false }
+    copy_bytes(&c.symbol_query[0], text, n)
+    c.symbol_query[n] = 0
+    request(c, w, WORKSPACE_SYMBOLS)
+    true
 }
 
 fn revisions(r: *Result) -> [var]Revision {
@@ -164,7 +199,21 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
     let r = mem.alloc_one(Result, a)
     r.storage = a
     r.action = if c.pending.kind == 0 { action(c, w, SYNC) } else { c.pending }
-    if r.action.kind != SYMBOLS && r.action.kind != EXPAND {
+    let kind = r.action.kind
+    let renaming = kind == PREPARE_RENAME || kind == RENAME
+    let outline = kind == FOLD || kind == FOLD_ALL || (kind == SYNC && !w.active.d.folds.ready)
+    let needs_text = symbol_list(kind) || call_list(kind) || kind == EXPAND || kind == FORMAT || renaming || outline
+    if kind == WORKSPACE_SYMBOLS {
+        r.symbol_query = mem.substring(a, &c.symbol_query[0], length(&c.symbol_query[0]))
+    }
+    if kind == RENAME {
+        let old = &c.last.rename
+        r.rename.before = mem.substring(a, old.before, length(old.before))
+        r.rename.after = mem.substring(a, &c.new_name[0], length(&c.new_name[0]))
+        r.rename.start = old.start
+        r.rename.end = old.end
+    }
+    if !needs_text {
         r.choices = mem.alloc_slice(Choice, a, 128)
     }
     c.pending.kind = 0
@@ -186,7 +235,7 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         }
         if b == w.active {
             job.active = slot
-            if r.action.kind != EXPAND {
+            if !needs_text {
                 job.row = b.d.row
                 job.col = b.d.point - doc.start(&b.d, b.d.point)
             }
@@ -195,20 +244,20 @@ fn prepare(c: *Client, w: *ws.Workspace) -> bool {
         file.id = b.d.id
         file.version = b.d.version
         file.saved = b.d.saved
+        file.point = b.d.point
+        file.mark = b.d.mark
         file.name = mem.substring(a, b.file.path, n)
         let change = &job.files[slot]
         let old = previous(c.last, file.id, file.name)
         if old != null && c.last.ok { file.generation = old.generation }
         let updated = file.generation == 0 || old.version != file.version
-        let check_ranges = (r.action.kind == SYMBOLS || r.action.kind == EXPAND) && b == w.active
-        if updated || check_ranges {
+        let check_ranges = needs_text && b == w.active
+        if updated || check_ranges || kind == RENAME || kind == WORKSPACE_SYMBOLS || call_list(kind) {
             let text = mem.alloc(storage, b.d.size + 1)
             doc.copy(&b.d, 0, b.d.size, text)
-            if updated { change.text = text }
-            if check_ranges {
-                job.active_text = text
-                job.active_size = b.d.size
-            }
+            change.source = Snapshot { text, size: b.d.size }
+            change.updated = updated
+            if check_ranges { job.source = change.source }
         }
         if updated { file.generation += 1 }
         else {
@@ -271,7 +320,11 @@ fn transfer(c: *Client, data: *u8, size: i64, write: bool) -> bool {
 
 include "lsp_wire.jhp"
 include "lsp_symbols.jhp"
+include "lsp_calls.jhp"
 include "lsp_selection.jhp"
+include "lsp_format.jhp"
+include "lsp_rename.jhp"
+include "lsp_folds.jhp"
 
 fn worker(c: *Client) {
     let job = c.job
@@ -306,7 +359,13 @@ pub fn poll(c: *Client, w: *ws.Workspace) -> i64 {
     let r = c.last
     c.signature_index = -1
     c.selection_index = -1
-    if !r.ok || !current(r, w) || !same_cursor(c, w, &r.action) { return SYNC }
+    if !r.ok || !current(r, w) { return SYNC }
+    // A visible gutter does not depend on the caret. Moving it still
+    // cancels a pending collapse, just like other interactive requests.
+    if r.ranges_ready {
+        folding.install(&w.active.d.folds, w.active.storage, r.regions)
+    }
+    if !same_cursor(c, w, &r.action) { return SYNC }
     if r.action.kind == SIGNATURE && r.offered > 0 { c.signature_index = 0 }
     r.action.kind
 }
@@ -318,6 +377,8 @@ pub fn tick(c: *Client, w: *ws.Workspace, now: i64) -> i64 {
     if c.selection_index >= 0 && !selection_current(c, w) { c.selection_index = -1 }
     if c.busy { return 12 }
     if c.pending.kind != 0 && !same_cursor(c, w, &c.pending) { c.pending.kind = 0 }
+    if c.pending.kind == RENAME && (!current(c.last, w) || c.last.action.kind != PREPARE_RENAME ||
+        c.last.rename.before == null || c.new_name[0] == 0) { c.pending.kind = 0 }
     let active = supported(w.active)
     if !active && (c.child.pid <= 0 || same_files(c.last, w)) { c.due = 0; return -1 }
     if c.pending.kind == 0 && current(c.last, w) { c.issue = null; c.due = 0; return -1 }
@@ -369,6 +430,10 @@ fn filtered(r: *Result, text: *u8) -> []*Choice {
     mem.append_string(f.input, text)
     vec.clear(f.rows)
     let query = str(from_c(text))
+    if r.action.kind == WORKSPACE_SYMBOLS || call_list(r.action.kind) {
+        filter_workspace(f, choices, r.symbol_keys, query)
+        return vec.view(f.rows)
+    }
     for i in 0..choices.len {
         let item = &choices[i]
         if contains(str(from_c(item.label)), query) ||
@@ -417,6 +482,67 @@ pub fn signature(c: *Client, w: *ws.Workspace) -> *Choice {
     if index < choices.len { &choices[index] } else { null }
 }
 
+// A rename is reviewed twice, first at the name prompt and again after
+// the server has checked the complete edit. Revalidate every open buffer.
+pub fn rename_plan(c: *Client, w: *ws.Workspace, kind: i64) -> *Rename {
+    let r = report(c, w)
+    if r == null || !r.ok || r.action.kind != kind || !r.can_rename || r.rename.error != null ||
+        !same_cursor(c, w, &r.action) || r.rename.before == null { return null }
+    let files = revisions(r)
+    var n = 0
+    for i in 0..w.count {
+        let b = w.items[i]
+        if !supported(b) { continue }
+        if n >= files.len || b.d.point != files[n].point || b.d.mark != files[n].mark { return null }
+        n += 1
+    }
+    &r.rename
+}
+
+pub fn submit_rename(c: *Client, w: *ws.Workspace, text: *u8, size: i64) -> *u8 {
+    let plan = rename_plan(c, w, PREPARE_RENAME)
+    if plan == null || c.busy { return "Rename expired. Press F2 to retry" }
+    if size <= 0 || size >= c.new_name.len || !rename_name(text, size) {
+        return "Expected an identifier up to 256 bytes"
+    }
+    if equal(plan.before, text) { return "Name unchanged" }
+    copy_bytes(&c.new_name[0], text, size)
+    c.new_name[size] = 0
+    request(c, w, RENAME)
+    null
+}
+
+pub fn apply_rename(c: *Client, w: *ws.Workspace) -> *u8 {
+    let plan = rename_plan(c, w, RENAME)
+    if plan == null { return "Rename expired. Press F2 to retry" }
+    var edits = zeroed([128]doc.Edit)
+    let changes = plan.changes
+    let count = changes.len
+    if count <= 0 || count > edits.len { return "No edits to apply" }
+    for i, change in changes {
+        let b = ws.by_id(w, change.id)
+        if b == null { return "Rename expired. Press F2 to retry" }
+        edits[i] = change.edit
+        edits[i].target = &b.d
+    }
+    if !ws.edit_together(w, edits[..count]) { return "Could not apply rename" }
+    w.active.follow = true
+    if changes.len == 1 { "Renamed symbol. Ctrl+Z to undo" }
+    else { "Renamed across buffers. Ctrl+Z to undo all" }
+}
+
+pub fn apply_format(c: *Client, w: *ws.Workspace) -> *u8 {
+    let r = report(c, w)
+    if r == null || !r.ok || r.action.kind != FORMAT || !same_cursor(c, w, &r.action) { return null }
+    if !queries_document(r) { return "This server does not support formatting" }
+    let change = &r.formatting
+    if change.error != null { return change.error }
+    if change.text == null { return "Already formatted" }
+    if !doc.replace_with_selection(&w.active.d, change.start, change.end, change.text, change.size,
+            change.point, change.mark) { return "Could not apply formatting" }
+    if r.action.point == r.action.mark { "Formatted buffer" } else { "Formatted selection" }
+}
+
 fn selection_current(c: *Client, w: *ws.Workspace) -> bool {
     if c.selection_index < 0 { return false }
     let r = report(c, w)
@@ -438,6 +564,7 @@ fn select_step(c: *Client, w: *ws.Workspace, index: i64) -> *u8 {
     d.point = step.point
     d.mark = step.mark
     d.row = step.row
+    folding.reveal(&d.folds, d.row)
     d.goal = step.goal
     w.active.follow = true
     c.selection_index = index
@@ -482,7 +609,11 @@ pub fn step_selection(c: *Client, w: *ws.Workspace, expand: bool) -> *u8 {
     null
 }
 
-fn is_list(kind: i64) -> bool { kind == REFERENCES || kind == SYMBOLS }
+pub fn symbol_list(kind: i64) -> bool { kind == SYMBOLS || kind == WORKSPACE_SYMBOLS }
+
+pub fn call_list(kind: i64) -> bool { kind == CALLERS || kind == CALLEES }
+
+fn is_list(kind: i64) -> bool { kind == REFERENCES || symbol_list(kind) || call_list(kind) }
 
 pub fn is_location(kind: i64) -> bool {
     kind == DEFINITION || kind == TYPE_DEFINITION || is_list(kind)
@@ -517,22 +648,12 @@ fn line_start(d: *doc.Doc, line: i64) -> i64 {
     start
 }
 
-// LSP negotiated UTF-8 byte columns. Jumps can snap to the previous
-// display cluster, but edits must land on both boundaries exactly.
-fn boundary(d: *doc.Doc, start: i64, target: i64) -> i64 {
-    var pos = start
-    while pos < target {
-        let next = doc.next(d, pos)
-        if next > target { break }
-        pos = next
-    }
-    pos
-}
-
+// LSP negotiated UTF-8 byte columns. A jump inside a glyph lands at its start.
 pub fn jump(d: *doc.Doc, line: i64, column: i64) -> bool {
+    if line < 0 || column < 0 { return false }
     let start = line_start(d, line)
     if start < 0 || column > doc.finish(d, start) - start { return false }
-    doc.move(d, boundary(d, start, start + column), false)
+    doc.move(d, doc.boundary_at_or_before(d, start + column), false)
     true
 }
 
@@ -546,11 +667,6 @@ fn visible_token(s: *u8, n: i64) -> bool {
     n > 0
 }
 
-fn identifier(c: u8) -> bool {
-    let low = ascii_lower(c)
-    (low >= 'a' && low <= 'z') || ascii_digit(c) || c == '_' || c >= 128
-}
-
 // Only two checked replacements contain spaces. Match them against the
 // live token. Slice annotations keep the original parameter verbatim.
 fn visible_replacement(before: *u8, size: i64, after: *u8, n: i64) -> bool {
@@ -561,9 +677,9 @@ fn visible_replacement(before: *u8, size: i64, after: *u8, n: i64) -> bool {
     let start = size + length(marker)
     if n <= start || !equal_bytes(before, after, size) || !has_prefix(after + size, marker) ||
         ascii_digit(before[0]) || ascii_digit(after[start]) { return false }
-    for i in 0..size { if !identifier(before[i]) { return false } }
+    for i in 0..size { if !identifier_byte(before[i]) { return false } }
     // The compiler infers a primitive element type with an ASCII name.
-    for i in start..n { if after[i] >= 128 || !identifier(after[i]) { return false } }
+    for i in start..n { if after[i] >= 128 || !identifier_byte(after[i]) { return false } }
     true
 }
 
@@ -587,7 +703,9 @@ pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
     }
     if fix.end > doc.finish(d, row) - row { return null }
     let pos = row + fix.start
-    if boundary(d, row, pos) != pos || boundary(d, pos, row + fix.end) != row + fix.end { return null }
+    // A fix must preserve both endpoints exactly.
+    if doc.boundary_at_or_before(d, pos) != pos ||
+       doc.boundary_at_or_before(d, row + fix.end) != row + fix.end { return null }
     let before = doc.at(d, pos)
     if !visible_replacement(before, size, fix.after, n) { return null }
     fix.before = mem.substring(r.storage, before, size)
@@ -597,7 +715,7 @@ pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
 
 pub fn prefix(d: *doc.Doc) -> i64 {
     var pos = d.point
-    while pos > 0 && identifier(*doc.at(d, pos - 1)) { pos -= 1 }
+    while pos > 0 && identifier_byte(*doc.at(d, pos - 1)) { pos -= 1 }
     pos
 }
 
@@ -607,7 +725,7 @@ pub fn complete(c: *Client, w: *ws.Workspace, name: *u8) -> bool {
     let d = &w.active.d
     let start = prefix(d)
     var end = d.point
-    while end < d.size && identifier(*doc.at(d, end)) { end += 1 }
+    while end < d.size && identifier_byte(*doc.at(d, end)) { end += 1 }
     let n = length(name)
     if d.mark != d.point || n < d.point - start || !equal_bytes(doc.at(d, start), name, d.point - start) { return false }
     // Accepting the existing name still advances the cursor. It must not

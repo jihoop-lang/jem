@@ -61,7 +61,8 @@ fn read(c: *Client) -> *json.Value {
         let msg = json.parse(a, data, n)
         let kind = c.next.action.kind
         if msg == null && is_list(kind) {
-            c.next.location_error = if kind == SYMBOLS { "Invalid or oversized symbols reply. Press F1 to reconnect." }
+            c.next.location_error = if symbol_list(kind) { "Invalid or oversized symbols reply. Press F1 to reconnect." }
+                else if call_list(kind) { "Invalid or oversized call hierarchy. Press F1 to reconnect." }
                 else { "Invalid or oversized references reply. Press F1 to reconnect." }
         }
         return msg
@@ -127,7 +128,9 @@ fn call(c: *Client, b: *mem.Buffer, partial: bool) -> *json.Value {
             if !diagnostics(c.next, params) { return null }
         } else if partial && equal(method, "$/progress") &&
             json.integer(json.field(params, "token")) == c.sequence {
-            references(c, json.field(params, "value"), true)
+            let value = json.field(params, "value")
+            if c.job.calls != null { call_part(c, value, true) }
+            else { references(c, value, true) }
         }
     }
     null
@@ -142,7 +145,12 @@ fn initialize(c: *Client) -> bool {
     c.sequence = 0
     let init = begin(c, "initialize", true)
     mem.append_string(init, `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8"]},`)
-    mem.append_string(init, `"textDocument":{"selectionRange":{}}}}`)
+    mem.append_string(init, `"workspace":{"symbol":{},"workspaceEdit":{"documentChanges":true}},`)
+    mem.append_string(init, `"textDocument":{"callHierarchy":{},"rename":{"prepareSupport":true},`)
+    mem.append_string(init, `"selectionRange":{},"formatting":{},"rangeFormatting":{},`)
+    mem.append_string(init, `"foldingRange":{"lineFoldingOnly":true,"rangeLimit":`)
+    mem.append_int(init, MAX_FOLDS)
+    mem.append_string(init, "}}}}")
     let caps = json.field(json.field(call(c, init, false), "result"), "capabilities")
     let encoding = json.get(caps, "positionEncoding")
     if encoding == null || !equal(encoding, "utf-8") { return false }
@@ -150,7 +158,13 @@ fn initialize(c: *Client) -> bool {
     c.can_type_definition = provider(caps, "typeDefinitionProvider")
     c.can_references = provider(caps, "referencesProvider")
     c.can_symbols = provider(caps, "documentSymbolProvider")
+    c.can_workspace_symbols = provider(caps, "workspaceSymbolProvider")
+    c.can_calls = provider(caps, "callHierarchyProvider")
     c.can_expand = provider(caps, "selectionRangeProvider")
+    c.can_format = provider(caps, "documentFormattingProvider")
+    c.can_format_range = provider(caps, "documentRangeFormattingProvider")
+    c.can_rename = json.enabled(json.field(caps, "renameProvider"), "prepareProvider")
+    c.can_fold = provider(caps, "foldingRangeProvider")
     let ready = begin(c, "initialized", false)
     mem.append_string(ready, "{}")
     send(c, ready)
@@ -172,6 +186,16 @@ fn position(b: *mem.Buffer, row: i64, col: i64) {
 }
 
 fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
+    if call_list(kind) { return call_hierarchy(c, uri, kind == CALLERS) }
+    if kind == WORKSPACE_SYMBOLS {
+        let b = begin(c, "workspace/symbol", true)
+        mem.append_string(b, `{"query":`)
+        json.quote(b, c.next.symbol_query)
+        mem.push(b, 125)
+        return symbol_reply(c, call(c, b, false))
+    }
+    if kind == FORMAT { return format_source(c, uri) }
+    if kind == PREPARE_RENAME || kind == RENAME { return rename_request(c, uri) }
     let method = if kind == DEFINITION { "textDocument/definition" }
     else if kind == TYPE_DEFINITION { "textDocument/typeDefinition" }
     else if kind == REFERENCES { "textDocument/references" }
@@ -207,14 +231,7 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
         }
         return true
     }
-    if kind == SYMBOLS {
-        if json.field(reply, "error") != null {
-            discard_locations(c.next, "Server could not list symbols. Press Ctrl+Shift+O to retry.")
-        } else if !symbols(c, result) {
-            discard_locations(c.next, "Invalid symbols reply. Press Ctrl+Shift+O to retry.")
-        }
-        return true
-    }
+    if kind == SYMBOLS { return symbol_reply(c, reply) }
     if kind == REFERENCES {
         if json.field(reply, "error") != null {
             discard_locations(c.next, "Server could not list references. Try fewer open files.")
@@ -229,6 +246,10 @@ fn query(c: *Client, uri: *u8, kind: i64, row: i64, col: i64) -> bool {
 // needs them first. Skip queries the server did not advertise.
 fn queries_document(r: *Result) -> bool {
     let kind = r.action.kind
+    if kind == FORMAT { return r.can_format || (r.action.point != r.action.mark && r.can_format_range) }
+    if kind == PREPARE_RENAME || kind == RENAME { return r.can_rename }
+    if kind == WORKSPACE_SYMBOLS { return r.can_workspace_symbols }
+    if call_list(kind) { return r.can_calls }
     kind != FIX && (kind != TYPE_DEFINITION || r.can_type_definition) &&
         (kind != REFERENCES || r.can_references) && (kind != SYMBOLS || r.can_symbols) &&
         (kind != EXPAND || r.can_expand)
@@ -238,7 +259,7 @@ fn changed(c: *Client, i: i64) -> bool {
     if i < 0 || i >= c.next.files.len { return false }
     let file = &c.next.files[i]
     let change = &c.job.files[i]
-    if change.text == null && !change.saved { return true }
+    if !change.updated && !change.saved { return true }
     let opening = file.generation == 1
     let method = if change.saved { "textDocument/didSave" }
     else if opening { "textDocument/didOpen" } else { "textDocument/didChange" }
@@ -249,7 +270,7 @@ fn changed(c: *Client, i: i64) -> bool {
         mem.append_int(b, file.generation)
         if opening { mem.append_string(b, `,"languageId":"jihoop","text":`) }
         else { mem.append_string(b, `},"contentChanges":[{"text":`) }
-        json.quote(b, change.text)
+        json.quote(b, change.source.text)
         mem.append_string(b, if opening { "}}" } else { "}]}" })
     }
     if !send(c, b) { return false }
@@ -271,7 +292,7 @@ fn quick_fix(c: *Client, file: *Revision) -> bool {
     mem.append_string(b, `},"context":{"diagnostics":[],"only":["quickfix"]}}`)
     let actions = json.field(call(c, b, false), "result")
     if actions == null { return false }
-    let fix = fixes.replacement(c.next.storage, file.uri, actions)
+    let fix = fixes.replacement(c.next.storage, file.uri, file.generation, actions)
     if fix != null { c.next.fix = *fix }
     true
 }
@@ -321,8 +342,8 @@ fn keep_location(c: *Client, name: *u8, line: i64, col: i64) {
     if c.job.location_bytes > MAX_CHOICES_BYTES { return }
     let target = mem.alloc_one(Location, r.storage)
     let detail = mem.substring(r.storage, name, n)
-    *target = Location { path: detail, line, column: col }
-    choices[index] = Choice { label: mem.substring(r.storage, label.data, label.len), detail, target }
+    *target = Location { path: detail, line, column: col, buffer: 0, offset: -1 }
+    choices[index] = Choice { label: mem.substring(r.storage, label.data, label.len), detail, target, call: null }
     r.offered = index + 1
 }
 
@@ -396,7 +417,7 @@ fn signatures(r: *Result, result: *json.Value) -> bool {
             let detail = parameter(r.storage, item, active)
             let index = r.offered
             if index < 0 || index >= choices.len { return false }
-            let entry = Choice { label, detail, target: null }
+            let entry = Choice { label, detail, target: null, call: null }
             if i == selected && index > 0 {
                 choices[index] = choices[0]
                 choices[0] = entry
@@ -430,7 +451,7 @@ fn answer(c: *Client, result: *json.Value) -> bool {
                 let detail = clean(r.storage, json.field(item, "detail"), 120)
                 total += length(label) + length(detail) + 2
                 if total > MAX_CHOICES_BYTES { break }
-                choices[n] = Choice { label: mem.substring(r.storage, label, length(label)), detail, target: null }
+                choices[n] = Choice { label: mem.substring(r.storage, label, length(label)), detail, target: null, call: null }
                 n += 1
             }
             item = item.next
@@ -447,7 +468,12 @@ fn synchronize(c: *Client) -> bool {
     r.can_type_definition = c.can_type_definition
     r.can_references = c.can_references
     r.can_symbols = c.can_symbols
+    r.can_workspace_symbols = c.can_workspace_symbols
+    r.can_calls = c.can_calls
     r.can_expand = c.can_expand
+    r.can_format = c.can_format
+    r.can_format_range = c.can_format_range
+    r.can_rename = c.can_rename
     let cwd = path.cwd(job.arena)
     if cwd == null { return false }
     let files = revisions(r)
@@ -476,6 +502,9 @@ fn synchronize(c: *Client) -> bool {
     let file = &files[active]
     if r.action.kind == FIX {
         if !quick_fix(c, file) { return false }
+    } else if r.action.kind == FOLD || r.action.kind == FOLD_ALL ||
+              (r.action.kind == SYNC && job.source.text != null && c.can_fold) {
+        if !request_folds(c, file.uri) { return false }
     } else if queries_document(r) && !query(c, file.uri, r.action.kind, job.row, job.col) { return false }
     let err = &file.issue
     r.error = err.text

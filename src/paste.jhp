@@ -1,0 +1,152 @@
+// Included by editor.jhp. The picker and terminal handle their own input.
+// Hold only local edits and saves. Switching targets, cancelling a prompt
+// or starting another workspace command must stay responsive.
+type PendingInput = HeldKey(i64, i64) | HeldText(i64, i64)
+
+struct PendingPaste {
+    deadline: i64, prompt: i64, version: i64, point: i64, mark: i64
+    keymap: *mem.Arena, count: i64, used: i64
+    events: [256]PendingInput, text: [16384]u8
+}
+
+fn begin_paste(e: *Editor) {
+    let d = &e.buffers.active.d
+    let p = &e.after_paste
+    p.deadline = os_millis() + 5000
+    p.prompt = e.prompt
+    p.version = d.version
+    p.point = d.point
+    p.mark = d.mark
+    p.keymap = e.host.active.storage
+    p.count = 0
+    p.used = 0
+}
+
+fn paste_wait(e: *Editor, timeout: i64) -> i64 {
+    if e.paste_id == 0 || e.after_paste.deadline == 0 { return timeout }
+    let left = e.after_paste.deadline - os_millis()
+    if left <= 0 { return 0 }
+    if timeout < 0 || timeout > left { left } else { timeout }
+}
+
+fn cancel_paste(e: *Editor, notice: *u8) {
+    e.paste_id = 0
+    e.after_paste.deadline = 0
+    e.notice = notice
+    if notice != null && e.prompt != 0 { e.prompt_error = "Paste cancelled. Ctrl+U Clear   Esc Cancel" }
+    e.dirty = true
+}
+
+type PasteAction = HoldInput | RepeatPaste | ChangeTarget
+
+fn paste_action(e: *Editor, code: i64, mods: i64) -> PasteAction {
+    let c = if code < 128 { ascii_lower(code as u8) } else { 0 as u8 }
+    if code == 27 || (mods == ui.CTRL && c == 'g') { return ChangeTarget }
+    if e.prompt != 0 {
+        if mods == ui.CTRL && c == 'u' { return ChangeTarget }
+        if mods == ui.CTRL && c == 'v' { return RepeatPaste }
+        return HoldInput
+    }
+    if commands.palette(false, c, mods) { return ChangeTarget }
+    let name = commands.shortcut(&e.host.active, false, code, c, mods)
+    if name != null {
+        if equal(name, "paste") { return RepeatPaste }
+        if equal(name, "save-buffer") || equal(name, "save-as") || equal(name, "select-all") ||
+           equal(name, "undo") || equal(name, "redo") || equal(name, "copy") || equal(name, "cut") {
+            return HoldInput
+        }
+        return ChangeTarget
+    }
+    if (mods & (ui.ALT | ui.SUPER)) != 0 || (code == 13 && mods == ui.CTRL) { return ChangeTarget }
+    if code <= 0x10ffff || (code >= ui.LEFT && code <= ui.PAGE_DOWN) { HoldInput } else { ChangeTarget }
+}
+
+fn hold_key(p: *PendingPaste, code: i64, mods: i64) -> bool {
+    if p.count < 0 || p.count >= p.events.len { return false }
+    p.events[p.count] = HeldKey(code, mods)
+    p.count += 1
+    true
+}
+
+// Canvas lends the committed text only until the next poll.
+fn hold_commit(p: *PendingPaste, data: *u8, n: i64) -> bool {
+    if n <= 0 { return true }
+    let index = p.count
+    let start = p.used
+    if index < 0 || index >= p.events.len || start < 0 || start >= p.text.len ||
+       n > p.text.len - start { return false }
+    copy_bytes(&p.text[start], data, n)
+    p.events[index] = HeldText(start, n)
+    p.count += 1
+    p.used += n
+    true
+}
+
+fn defer_paste_input(e: *Editor, ev: ui.Event) -> bool {
+    let p = &e.after_paste
+    if e.paste_id == 0 || p.deadline == 0 { return false }
+    let d = &e.buffers.active.d
+    if os_millis() >= p.deadline { cancel_paste(e, "Paste timed out"); return false }
+    // A reload may change the meaning of queued shortcuts.
+    if p.count == 0 && p.prompt == 0 { p.keymap = e.host.active.storage }
+    if d.id != e.paste_id || d.version != p.version || d.point != p.point || d.mark != p.mark ||
+       e.prompt != p.prompt || p.keymap != e.host.active.storage {
+        cancel_paste(e, "Paste target changed")
+        return false
+    }
+    match ev {
+        ui.Focus(focused) => { if !focused { cancel_paste(e, null) }; return false }
+        ui.Click(_, _) => { cancel_paste(e, null); return false }
+        ui.Quit => { cancel_paste(e, null); return false }
+        ui.Stroke(code, mods) => {
+            if e.prompt != 0 && e.pending.len != 0 && code == 13 { return true }
+            match paste_action(e, code, mods) {
+                RepeatPaste => { return true }
+                ChangeTarget => { cancel_paste(e, null); return false }
+                HoldInput => {}
+            }
+            e.hovering = false
+            e.press = zeroed(tabs.Hit)
+            if hold_key(p, code, mods) { return true }
+        }
+        ui.Commit(data, n) => {
+            e.hovering = false
+            e.press = zeroed(tabs.Hit)
+            e.pending.len = 0
+            e.dirty = true
+            if hold_commit(p, data, n) { return true }
+        }
+        _ => { return false }
+    }
+    cancel_paste(e, "Too much input while pasting")
+    true
+}
+
+fn finish_paste(e: *Editor, data: *u8, n: i64) {
+    let p = &e.after_paste
+    let count = if p.deadline != 0 { p.count } else { 0 }
+    p.deadline = 0
+    // An empty or rejected paste must not submit a partial path, run
+    // the first suggested command or turn a replacement into a deletion.
+    if data == null || !insert(e, data, n) {
+        if e.prompt != 0 && e.prompt_error == null {
+            e.prompt_error = "Cannot paste this text. Ctrl+U Clear   Esc Cancel"
+        } else if e.notice == null { e.notice = "Clipboard unavailable" }
+        e.dirty = true
+        // An empty offer in a text buffer leaves the selection as it was.
+        // Continue with the user's own typing at that same location.
+        if e.prompt != 0 || n != 0 { return }
+    }
+    let b = e.buffers.active
+    let mode = e.prompt
+    for i in 0..count {
+        if i >= p.events.len || e.buffers.active != b || e.prompt != mode || e.paste_id != 0 || e.quit { break }
+        match p.events[i] {
+            HeldKey(code, mods) => { key(e, code, mods) }
+            HeldText(start, bytes) => {
+                if start < 0 || start >= p.text.len || bytes > p.text.len - start ||
+                   !insert(e, &p.text[start], bytes) { break }
+            }
+        }
+    }
+}

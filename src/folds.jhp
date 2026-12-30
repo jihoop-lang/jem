@@ -1,0 +1,171 @@
+// Source rows and byte offsets always refer to the underlying file.
+// A closed region keeps its first row, hiding first + 1 through last.
+// Regions may nest. Only the outermost closed ones affect the viewport.
+import std.arena as mem
+import std.vec
+import std.sort
+
+pub struct Region { first: i64, last: i64, header: i64, after: i64, closed: bool }
+struct Block { region: *Region, screen: i64 }
+
+pub struct State {
+    ready: bool
+    private regions: *vec.Vec(Region)
+    private blocks: *vec.Vec(Block)
+}
+
+pub fn clear(s: *State) {
+    s.ready = false
+    if s.regions != null { s.regions.len = 0; s.blocks.len = 0 }
+}
+
+pub fn active(s: *State) -> bool { s.blocks != null && s.blocks.len != 0 }
+
+fn rebuild(s: *State) {
+    s.blocks.len = 0
+    var previous = -1
+    var hidden = 0
+    let items = vec.view(s.regions)
+    for i in 0..items.len {
+        let r = &items[i]
+        if !r.closed || r.first <= previous { continue }
+        vec.push(s.blocks, Block { region: r, screen: r.first - hidden })
+        hidden += r.last - r.first
+        previous = r.last
+    }
+}
+
+// Take an owned copy before the next server reply can retire its arena.
+// Preserve closed regions that still match after edits elsewhere.
+pub fn install(s: *State, a: *mem.Arena, regions: [var]Region) {
+    if s.regions == null {
+        s.regions = vec.new(Region, a)
+        s.blocks = vec.new(Block, a)
+    }
+    let old = vec.view(s.regions)
+    var j = 0
+    for i in 0..regions.len {
+        let r = &regions[i]
+        while j < old.len && old[j].first < r.first { j += 1 }
+        r.closed = false
+        if j >= 0 && j < old.len {
+            let prior = old[j]
+            r.closed = prior.first == r.first && prior.last == r.last && prior.closed
+        }
+    }
+    s.regions.len = 0
+    vec.append(s.regions, regions)
+    s.ready = true
+    rebuild(s)
+}
+
+// Discard touched ranges immediately. Keep unaffected closed regions
+// while the worker computes a new outline, including across undo and redo.
+pub fn edit(s: *State, start: i64, end: i64, bytes: i64, rows: i64) {
+    if !active(s) { clear(s); return }
+    let items = vec.view(s.regions)
+    // At most one retained entry per source slot, so the old slice
+    // stays valid and no append can overtake the read cursor.
+    s.regions.len = 0
+    for i in 0..items.len {
+        var r = items[i]
+        if !r.closed { continue }
+        if end < r.header {
+            r.first += rows
+            r.last += rows
+            r.header += bytes
+            if r.after >= 0 { r.after += bytes }
+        } else if r.after < 0 || start < r.after { continue }
+        vec.push(s.regions, r)
+    }
+    s.ready = false
+    rebuild(s)
+}
+
+pub fn earlier(a: Region, b: Region) -> bool { a.first < b.first }
+
+pub fn header(s: *State, row: i64) -> *Region {
+    if s.regions == null { return null }
+    let items = vec.view(s.regions)
+    var key = zeroed(Region)
+    key.first = row
+    let lo = sort.lower_bound(items, key, earlier)
+    if lo >= 0 && lo < items.len && items[lo].first == row { &items[lo] } else { null }
+}
+
+fn by_source(a: Block, b: Block) -> bool { a.region.first < b.region.first }
+fn by_screen(a: Block, b: Block) -> bool { a.screen < b.screen }
+
+// Screen rows count from the start of the document, before scrolling.
+// Both projections are logarithmic even for a large file folded all at once.
+fn prior(s: *State, row: i64, screen: bool) -> *Block {
+    if !active(s) { return null }
+    let blocks = vec.view(s.blocks)
+    var r = zeroed(Region)
+    r.first = row + 1
+    let key = Block { region: &r, screen: row + 1 }
+    let lo = if screen { sort.lower_bound(blocks, key, by_screen) }
+    else { sort.lower_bound(blocks, key, by_source) }
+    if lo > 0 && lo <= blocks.len { &blocks[lo - 1] } else { null }
+}
+
+pub fn source(s: *State, screen: i64) -> i64 {
+    let b = prior(s, screen, true)
+    if b == null { return screen }
+    if screen == b.screen { b.region.first } else { b.region.last + screen - b.screen }
+}
+
+pub fn screen(s: *State, row: i64) -> i64 {
+    let b = prior(s, row, false)
+    if b == null { return row }
+    if row <= b.region.last { b.screen } else { b.screen + row - b.region.last }
+}
+
+pub fn hiding(s: *State, row: i64) -> *Region {
+    let b = prior(s, row, false)
+    if b != null && row > b.region.first && row <= b.region.last { b.region } else { null }
+}
+
+pub fn collapse(s: *State, row: i64, all: bool) -> bool {
+    if s.regions == null { return false }
+    var chosen: *Region = null
+    let items = vec.view(s.regions)
+    for i in 0..items.len {
+        let r = &items[i]
+        if all { r.closed = true }
+        else if r.first > row { break }
+        else if r.last >= row && !r.closed { chosen = r }
+    }
+    if all && items.len == 0 { return false }
+    if !all && chosen == null { return false }
+    if chosen != null { chosen.closed = true }
+    rebuild(s)
+    true
+}
+
+pub fn expand(s: *State, row: i64, all: bool) -> bool {
+    if !active(s) { return false }
+    if all {
+        let items = vec.view(s.regions)
+        for i in 0..items.len { items[i].closed = false }
+    } else {
+        let r = header(s, row)
+        if r == null || !r.closed { return false }
+        r.closed = false
+    }
+    rebuild(s)
+    true
+}
+
+// Searches and navigation can target any source row. Uncover just its
+// ancestors, leaving folded siblings and children alone.
+pub fn reveal(s: *State, row: i64) {
+    if hiding(s, row) == null { return }
+    let items = vec.view(s.regions)
+    for i in 0..items.len {
+        let r = &items[i]
+        if r.first >= row { break }
+        if row <= r.last { r.closed = false }
+    }
+    rebuild(s)
+}

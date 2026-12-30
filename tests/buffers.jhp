@@ -1,5 +1,7 @@
-import std.task { Context }
+import std.task { Context, read, write }
+import "../testing/photo.jhp" as photo
 import std.string { to_c }
+import std.text { ends_with, repeat }
 import gui as ui
 import gui.widgets as widgets
 import std.testing { expect, expect_equal }
@@ -9,32 +11,149 @@ import "../src/workspace.jhp" as ws
 import "../src/tabs.jhp" as tabs
 import "../src/commands.jhp" as commands
 import "../src/picture.jhp" as picture
+import "../testing/editing.jhp" { editor, finish, text, contents, pending_paste }
 import std.arena as mem
 import std.bytes *
 import libjihoop.linux *
 
-fn editor(a: *mem.Arena) -> *ed.Editor {
-    let e = mem.alloc_one(ed.Editor, a)
-    ed.init(e, a)
-    e.safe = true
-    e.window.width = 360
-    e.window.height = 180
-    ed.visit(e, null)
-    e
+// Indent a backward selection across the gap without including the row at its far edge.
+pub fn test_indent() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let before = "한글\r\n\t🌳\n\r\n  \n끝"
+    let after = "    한글\r\n\t\t🌳\n\r\n  \n끝"
+    expect(doc.load(d, before, length(before)))
+    expect(doc.replace(d, 0, 3, "한", 3))
+    expect(d.gap == 8)
+    doc.move(d, d.size - 3, false)
+    doc.move(d, 3, true)
+    ed.key(e, 9, 0)
+    expect(contents(d, after))
+    expect(d.point == 7 && d.mark == d.size - 3 && d.row == 0 && d.index == 2)
+    ed.run(e, "undo")
+    expect(contents(d, before) && d.point == 3 && d.mark == d.size - 3 && d.index == 1)
+    ed.run(e, "redo")
+    expect(contents(d, after) && d.point == 7 && d.mark == d.size - 3)
+    ed.key(e, 9, ui.SHIFT)
+    expect(contents(d, before) && d.point == 3 && d.mark == d.size - 3 && d.index == 3)
+    ed.run(e, "select-all")
+    ed.key(e, 9, 0)
+    expect(contents(d, "    한글\r\n\t\t🌳\n\r\n  \n    끝"))
+    expect(d.mark == 0 && d.point == d.size && d.row == 4)
+    ed.key(e, 9, ui.SHIFT)
+    expect(contents(d, before) && d.mark == 0 && d.point == d.size)
+    finish(e)
 }
 
-fn finish(e: *ed.Editor) {
-    ed.release_picker(e)
-    ws.close(&e.buffers)
-    mem.release(e.temp)
-    mem.release(e.buffers.arena)
+// A tab stop may span both spaces and a tab. Keep endpoints inside a removed prefix on that row.
+pub fn test_unindent() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let before = "  \t가\n      b\n c\r\n\tz"
+    expect(doc.load(d, before, length(before)))
+    doc.move(d, 1, false)
+    doc.move(d, d.size - 1, true)
+    ed.key(e, 9, ui.SHIFT)
+    expect(contents(d, "가\n  b\nc\r\nz"))
+    expect(d.mark == 0 && d.point == d.size - 1 && d.row == 3)
+    ed.run(e, "undo")
+    expect(contents(d, before) && d.mark == 1 && d.point == d.size - 1)
+    doc.move(d, 2, false)
+    ed.key(e, 9, ui.SHIFT)
+    expect(d.mark == 0 && d.point == 0 && contents(d, "가\n      b\n c\r\n\tz"))
+    ed.run(e, "undo")
+    expect(d.mark == 2 && d.point == 2 && contents(d, before))
+    ed.key(e, 9, 0)
+    expect(contents(d, "  \t\t가\n      b\n c\r\n\tz") && d.point == 3 && d.mark == 3)
+    finish(e)
 }
 
-fn text(e: *ed.Editor, s: *u8) { ed.event(e, ui.Commit(s, length(s))) }
+// Blank selections, composition and no-op outdents leave text, redo and prompt completion alone.
+pub fn test_indent_commands() {
+    let e = editor(mem.arena())
+    let m = &e.host.active
+    let d = &e.buffers.active.d
+    let before = "abc\n  \r\n"
+    expect(doc.load(d, before, length(before)))
+    doc.move(d, 1, false)
+    ed.run(e, "indent-lines")
+    expect(contents(d, "    abc\n  \r\n") && d.point == 5 && d.mark == 5)
+    ed.run(e, "undo")
+    let version = d.version
+    ed.key(e, 9, ui.SHIFT)
+    doc.move(d, 4, false)
+    doc.move(d, d.size, true)
+    ed.key(e, 9, 0)
+    ed.run(e, "unindent-lines")
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    ed.run(e, "select-all")
+    ed.key(e, 9, 0)
+    ed.key(e, 9, ui.SHIFT)
+    ed.run(e, "indent-lines")
+    expect(d.version == version && d.index == 0 && d.count == 1 && contents(d, before))
+    expect(d.point == d.size && d.mark == 0 && e.pending.len == 3)
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    ed.run(e, "redo")
+    expect(d.point == 5 && d.mark == 5)
+    ed.key(e, 'x', ui.ALT)
+    text(e, "unind")
+    ed.key(e, 9, 0)
+    expect_equal(mem.as_c_string(e.input), "unindent-lines")
+    ed.key(e, 13, 0)
+    expect(contents(d, before) && d.mark == 1 && d.point == 1)
+    expect_equal(commands.binding(e.temp, m, false, "unindent-lines"), "Shift+Tab")
+    expect_equal(commands.binding(e.temp, m, true, "unindent-lines"), "")
+    expect(commands.suggestion(m, true, "indent-", 0) == null)
+    expect(commands.shortcut(m, true, 9, 9, ui.SHIFT) == null)
+    expect_equal(commands.shortcut(m, false, 9, 9, ui.CTRL | ui.SHIFT), "previous-buffer")
+    finish(e)
+}
 
-fn contents(d: *doc.Doc, s: *u8) -> bool {
-    d.size == length(s) && equal_bytes(d.data, s, d.gap) &&
-        equal_bytes(doc.at(d, d.gap), s + d.gap, d.size - d.gap)
+// Exercise every pair of cluster boundaries in both directions with mixed line endings.
+pub fn test_indent_roundtrip() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let before = "\t가\r\n  é\n\n  \r\n👩‍⚕️x"
+    expect(doc.load(d, before, length(before)))
+    var mark = 0
+    while mark <= d.size {
+        var point = 0
+        while point <= d.size {
+            doc.move(d, mark, false)
+            doc.move(d, point, true)
+            let row = d.row
+            ed.run(e, "indent-lines")
+            ed.run(e, "unindent-lines")
+            expect(contents(d, before) && d.point == point && d.mark == mark && d.row == row)
+            if point == d.size { break }
+            point = doc.next(d, point)
+        }
+        if mark == d.size { break }
+        mark = doc.next(d, mark)
+    }
+    finish(e)
+}
+
+// The entire selection must fit, even when adding the first prefix would succeed.
+pub fn test_indent_limit(ctx: *Context) {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let s = mem.alloc(ctx.mem, doc.LIMIT)
+    for i in 0..doc.LIMIT { s[i] = 'x' }
+    s[1] = 10
+    s[3] = 10
+    expect(doc.load(d, s, doc.LIMIT - 4))
+    let version = d.version
+    doc.move(d, 4, true)
+    ed.key(e, 9, 0)
+    expect(e.notice != null && d.size == doc.LIMIT - 4 && d.version == version && d.index == 0)
+    expect(d.mark == 0 && d.point == 4 && equal_bytes(d.data, s, d.size))
+    doc.move(d, 2, true)
+    ed.key(e, 9, 0)
+    expect(e.notice == null && d.size == doc.LIMIT && d.mark == 0 && d.point == 6)
+    ed.run(e, "undo")
+    expect(d.size == doc.LIMIT - 4 && d.point == 2 && d.mark == 0)
+    finish(e)
 }
 
 // Even at the minimum width, overflow keeps the active document and every action reachable.
@@ -142,10 +261,29 @@ pub fn test_shortcuts() {
     expect(equal(commands.binding(a, m, false, "open-file"), ""))
     m.keys[1] = "M-o"
     expect(equal(commands.binding(a, m, false, "open-file"), "Alt+O"))
+    expect_equal(commands.binding(a, m, false, "find-callees"), "")
+    expect_equal(commands.binding(a, m, false, "find-callers"), "Alt+I")
+    expect_equal(commands.binding(a, m, true, "find-callers"), "")
+    expect_equal(commands.suggestion(m, false, "find-call", 1), "find-callees")
+    expect(commands.suggestion(m, true, "find-call", 0) == null)
     expect(equal(commands.binding(a, m, false, "reload-config"), "F5"))
     expect(equal(commands.binding(a, m, true, "reload-config"), ""))
     expect_equal(commands.binding(a, m, false, "expand-selection"), "Ctrl+E")
     expect_equal(commands.binding(a, m, false, "shrink-selection"), "Ctrl+Shift+E")
+    expect_equal(commands.binding(a, m, false, "format-source"), "Ctrl+Shift+F")
+    expect_equal(commands.binding(a, m, false, "rename-symbol"), "F2")
+    expect_equal(commands.binding(a, m, false, "goto-workspace-symbol"), "Ctrl+T")
+    expect_equal(commands.binding(a, m, true, "goto-workspace-symbol"), "")
+    expect_equal(commands.suggestion(m, false, "goto-w", 0), "goto-workspace-symbol")
+    expect(commands.shortcut(m, true, 't', 't', ui.CTRL) == null)
+    expect_equal(commands.binding(a, m, true, "rename-symbol"), "")
+    expect_equal(commands.suggestion(m, false, "rename-s", 0), "rename-symbol")
+    expect(commands.suggestion(m, true, "rename-s", 0) == null)
+    expect_equal(commands.binding(a, m, true, "format-source"), "")
+    expect_equal(commands.suggestion(m, false, "format-", 0), "format-source")
+    expect(commands.suggestion(m, true, "format-", 0) == null)
+    m.keys[2] = "C-S-f"
+    expect_equal(commands.binding(a, m, false, "format-source"), "")
     expect(commands.shortcut(m, true, 'e', 'e', ui.CTRL) == null)
     expect(commands.shortcut(m, true, 'E', 'e', ui.CTRL | ui.SHIFT) == null)
     expect(commands.suggestion(m, true, "expand-", 0) == null)
@@ -196,6 +334,284 @@ pub fn test_crlf() {
     ed.key(e, 13, 0)
     expect(e.buffers.active.d.size == 1 && e.buffers.active.d.data[0] == '\n')
     finish(e)
+}
+
+// Jump and extend by whole names, operators and emoji, stopping at each line break.
+pub fn test_word_motion() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "foo_2+=값\t　é👩‍💻끝  \r\n  변수\n"
+    doc.load(d, source, length(source))
+    let version = d.version
+    for end in [5, 7, 10, 17, 28, 31, 33, 35, 43, 44, 44] {
+        ed.key(e, ui.RIGHT, ui.CTRL)
+        expect_equal(d.point, end)
+        expect_equal(d.mark, end)
+    }
+    for start in [43, 37, 35, 33, 28, 17, 14, 7, 5, 0, 0] {
+        ed.key(e, ui.LEFT, ui.CTRL | ui.SHIFT)
+        expect_equal(d.point, start)
+        expect_equal(d.mark, d.size)
+    }
+    expect(d.row == 0 && d.index == 0 && d.version == version)
+    ed.key(e, ui.RIGHT, ui.CTRL | ui.SHIFT)
+    expect(d.point == 5 && d.mark == d.size)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size && d.row == 2)
+    ed.run(e, "find")
+    text(e, "foo")
+    ed.key(e, ui.LEFT, ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size)
+    expect_equal(e.input.len, 3)
+    finish(e)
+}
+
+// Keep decomposed Hangul and flag pairs intact beside Unicode spaces and punctuation.
+pub fn test_word_clusters() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "한_1 🇰🇷。A"
+    doc.load(d, source, length(source))
+    ed.key(e, ui.END, 0)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "한_1 🇰🇷。"))
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "한_1 "))
+    ed.key(e, 8, ui.CTRL)
+    expect(d.size == 0 && d.index == 3)
+    for i in 0..3 { ed.key(e, 'z', ui.CTRL) }
+    expect(contents(d, source) && d.point == d.size && d.state == d.saved)
+    finish(e)
+}
+
+// Erase one word or the existing selection as one undoable edit, including across the gap.
+pub fn test_word_delete() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "one  두글\r\nbar_1"
+    doc.load(d, source, length(source))
+    ed.key(e, 8, ui.CTRL)
+    expect(d.index == 0 && d.state == d.saved)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(contents(d, "one\r\nbar_1") && d.point == 3 && d.gap == 5)
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, source) && d.point == 3 && d.mark == 3)
+    ed.key(e, 'y', ui.CTRL)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    expect(d.point == 5 && d.row == 1 && d.point == d.gap)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "onebar_1") && d.point == 3 && d.row == 0)
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == 5 && d.mark == 5 && d.row == 1)
+    ed.key(e, ui.RIGHT, ui.CTRL)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(d.point == d.size && d.index == 1 && d.count == 2)
+    ed.key(e, 8, ui.CTRL)
+    expect(contents(d, "one\r\n") && d.index == 2)
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == d.size && d.mark == d.size)
+    ed.key(e, ui.LEFT, ui.SHIFT)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(contents(d, "one\r\nbar_"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(d.point == d.size - 1 && d.mark == d.size)
+    finish(e)
+}
+
+fn click_text(e: *ed.Editor, col: i64, row: i64) {
+    let x = ed.LEFT + col * ed.CW + 2
+    let y = ed.TOP + row * ed.CH + 3
+    ed.event(e, ui.Click(x, y))
+    ed.event(e, ui.Release(x, y))
+}
+
+// Double-click a name, reverse a word drag, then select two complete lines with three clicks.
+pub fn test_text_clicks() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    let source = "one 두글_2!\r\nred blue\nlast"
+    doc.load(d, source, length(source))
+    let end = length("one 두글_2")
+    let second = length("one 두글_2!\r\n")
+    let third = second + length("red blue\n")
+    click_text(e, 5, 0)
+    expect(d.point == 4 && d.mark == 4)
+    ed.event(e, ui.Click(ed.LEFT + 5 * ed.CW, ed.TOP + 2))
+    expect(d.point == end && d.mark == 4)
+    ed.event(e, ui.Motion(ed.LEFT + 6 * ed.CW, ed.TOP + ed.CH + 2))
+    expect(d.point == third - 1 && d.mark == 4)
+    ed.event(e, ui.Motion(ed.LEFT, ed.TOP))
+    expect(d.point == 0 && d.mark == end)
+    ed.event(e, ui.Release(ed.LEFT + 8 * ed.CW, ed.TOP + 2))
+    expect(d.point == end && d.mark == 4 && !e.dragging)
+    click_text(e, 1, 1)
+    click_text(e, 1, 1)
+    expect(d.mark == second && d.point == second + 3)
+    ed.event(e, ui.Click(ed.LEFT + ed.CW, ed.TOP + ed.CH + 2))
+    expect(d.mark == second && d.point == third && d.row == 2)
+    ed.event(e, ui.Release(ed.LEFT, ed.TOP))
+    expect(d.mark == third && d.point == 0 && d.row == 0)
+    expect(d.index == 0 && !ws.modified(e.buffers.active))
+    ed.key(e, ui.DELETE, 0)
+    expect(contents(d, "last"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, source) && d.mark == third && d.point == 0)
+    finish(e)
+}
+
+// A stationary release after scrolling keeps just the line that was triple-clicked.
+pub fn test_click_viewport() {
+    let e = editor(mem.arena())
+    e.window.height = ed.TOP + ed.BOTTOM + 2 * ed.CH
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "a\nb\nc\nd\n"
+    doc.load(d, source, length(source))
+    click_text(e, 0, 1)
+    click_text(e, 0, 1)
+    let x = ed.LEFT + 2
+    let y = ed.TOP + ed.CH + 3
+    ed.event(e, ui.Click(x, y))
+    ed.reveal(e, b)
+    expect(b.line == 1 && d.row == 2)
+    ed.event(e, ui.Release(x, y))
+    expect(d.mark == 2 && d.point == 4 && !e.dragging)
+    finish(e)
+}
+
+// Keep a late mouse release from extending a selection after input, focus loss or a tab change.
+pub fn test_click_reset() {
+    let e = editor(mem.arena())
+    let b = e.buffers.active
+    let d = &b.d
+    doc.load(d, "red blue", 8)
+    click_text(e, 1, 0)
+    ed.event(e, ui.Focus(false))
+    ed.event(e, ui.Focus(true))
+    click_text(e, 1, 0)
+    expect(d.point == 1 && d.mark == 1)
+    ed.event(e, ui.Click(ed.LEFT + ed.CW, ed.TOP))
+    expect(d.point == 3 && d.mark == 0)
+    text(e, "X")
+    ed.event(e, ui.Release(ed.LEFT + 8 * ed.CW, ed.TOP))
+    expect(contents(d, "X blue") && d.point == 1 && d.mark == 1)
+    click_text(e, 1, 0)
+    ed.key(e, ui.END, 0)
+    click_text(e, 1, 0)
+    expect(d.point == 1 && d.mark == 1)
+    ed.run(e, "new-buffer")
+    ed.select_buffer(e, b)
+    click_text(e, 1, 0)
+    expect(d.point == 1 && d.mark == 1)
+    finish(e)
+}
+
+fn newline_case(e: *ed.Editor, before: *u8, caret: *u8, after: *u8, destination: *u8) {
+    let d = &e.buffers.active.d
+    expect(doc.load(d, before, length(before)))
+    let pos = length(caret)
+    doc.move(d, pos, false)
+    ed.key(e, 13, 0)
+    expect(contents(d, after))
+    expect_equal(d.point, length(destination))
+    expect_equal(d.mark, d.point)
+    expect_equal(d.index, 1)
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, before) && d.point == pos && d.mark == pos)
+    ed.key(e, 'y', ui.CTRL)
+    expect(contents(d, after) && d.point == length(destination) && d.mark == d.point)
+}
+
+// Put the caret inside matching delimiters and keep a tab prefix and the local line ending.
+pub fn test_newline_pairs() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, "examples/hello.jhp"))
+    newline_case(e, "fn 함() {}\n", "fn 함() {", "fn 함() {\n    \n}\n", "fn 함() {\n    ")
+    newline_case(e, "first\n\tcall(  \t )\r\n", "first\n\tcall(  ", "first\n\tcall(\r\n\t\t\r\n\t)\r\n", "first\n\tcall(\r\n\t\t")
+    newline_case(e, "first\r\n    let a = []", "first\r\n    let a = [", "first\r\n    let a = [\r\n        \r\n    ]", "first\r\n    let a = [\r\n        ")
+    newline_case(e, "  f(한글)", "  f(", "  f(\n      한글)", "  f(\n      ")
+    newline_case(e, "  if x {", "  if x {", "  if x {\n      ", "  if x {\n      ")
+    newline_case(e, "  [}", "  [", "  [\n      }", "  [\n      ")
+}
+
+// Follow existing indentation without duplicating a split prefix or changing text in a string.
+pub fn test_newline_syntax() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, "examples/hello.jhp"))
+    newline_case(e, "  글", "  글", "  글\n  ", "  글\n  ")
+    newline_case(e, "\t  글", "\t ", "\n\t  글", "\n\t ")
+    newline_case(e, "    ", "    ", "\n    ", "\n    ")
+    newline_case(e, " \t \t", " \t", "\n \t \t", "\n \t")
+    // A space with an acute accent is a single display cluster.
+    newline_case(e, " ́x", " ́x", " ́x\n", " ́x\n")
+    newline_case(e, "{ ́}", "{", "{\n     ́}", "{\n    ")
+    newline_case(e, "{}́", "{", "{\n    }́", "{\n    ")
+    newline_case(e, "  // {}", "  // {", "  // {\n  }", "  // {\n  ")
+    newline_case(e, "if x { // why", "if x { // why", "if x { // why\n    ", "if x { // why\n    ")
+    newline_case(e, "    f( /* */", "    f( /* */", "    f( /* */\n        ", "    f( /* */\n        ")
+    newline_case(e, "  f(\"{\"", "  f(\"{\"", "  f(\"{\"\n  ", "  f(\"{\"\n  ")
+    newline_case(e, "/* 가\n  /* [] */\n*/", "/* 가\n  /* [", "/* 가\n  /* [\n  ] */\n*/", "/* 가\n  /* [\n  ")
+    newline_case(e, "  \"{}\"", "  \"{", "  \"{\n}\"", "  \"{\n")
+    newline_case(e, "  f\"{{}}\"", "  f\"{{", "  f\"{{\n}}\"", "  f\"{{\n")
+    newline_case(e, "`raw\n   []`", "`raw\n   [", "`raw\n   [\n]`", "`raw\n   [\n")
+    newline_case(e, "`raw\n  ` + []", "`raw\n  ` + [", "`raw\n  ` + [\n      \n  ]", "`raw\n  ` + [\n      ")
+}
+
+// A reversed selection is replaced in one undo step, even across a CRLF.
+pub fn test_newline_selection() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, "examples/hello.jhp"))
+    let d = &e.buffers.active.d
+    let code = "  bar(한글\r\n  other) // 🐧"
+    let start = length("  bar(")
+    let end = length("  bar(한글\r\n  other")
+    expect(doc.load(d, code, length(code)))
+    doc.move(d, end, false)
+    doc.move(d, start, true)
+    ed.key(e, 13, 0)
+    expect(contents(d, "  bar(\r\n      \r\n  ) // 🐧"))
+    expect(d.point == start + 8 && d.mark == d.point && d.row == 1)
+    ed.run(e, "undo")
+    expect(contents(d, code) && d.point == start && d.mark == end)
+    ed.run(e, "redo")
+    expect(d.row == 1 && doc.column(d) == 6 && d.mark == d.point)
+}
+
+// Keep ordinary text and committed input literal. Shift+Enter is the plain line break in Jihoop.
+pub fn test_plain_newline() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    newline_case(e, "  {}", "  {", "  {\n}", "  {\n")
+    expect(ed.visit(e, "examples/hello.jhp"))
+    let d = &e.buffers.active.d
+    expect(doc.load(d, "  {}\r\n", 6))
+    doc.move(d, 3, false)
+    ed.key(e, 13, ui.SHIFT)
+    expect(contents(d, "  {\r\n}\r\n"))
+    ed.run(e, "undo")
+    text(e, "\n")
+    expect(contents(d, "  {\n}\r\n"))
+}
+
+// Reject a paired edit atomically if the whole replacement cannot fit.
+pub fn test_newline_limit(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, "examples/hello.jhp"))
+    let d = &e.buffers.active.d
+    let fill = repeat(ctx.mem, "x", doc.LIMIT - 5)
+    let code = to_c(ctx.mem, format(ctx.mem, f"{{}}\n{fill}"))
+    expect(doc.load(d, code, length(code)))
+    doc.move(d, 1, false)
+    ed.key(e, 13, 0)
+    expect(contents(d, code) && d.point == 1 && d.index == 0 && d.state == d.saved)
+    expect_equal(e.notice, "Indentation would exceed 8 MiB")
+    ed.key(e, 13, ui.SHIFT)
+    expect(d.size == doc.LIMIT - 1 && d.row == 1 && d.point == 2)
 }
 
 // Repeat exact text in either direction and keep each buffer's last search.
@@ -280,6 +696,120 @@ pub fn test_replace() {
     expect(contents(d, "한 글\r\n한!") && d.point == 7 && d.mark == 7)
     ed.key(e, ui.F1 + 2, 0)
     expect(d.mark == 9 && d.point == 12)
+    finish(e)
+}
+
+// Keep borrowed IME text and ordinary edits in order, with separate undo steps.
+pub fn test_paste_input() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    text(e, "XY")
+    doc.move(d, 1, false)
+    pending_paste(e)
+    ed.event(e, ui.Preedit("하", 3, 0, 3))
+    var syllable = zeroed([3]u8)
+    copy_bytes(&syllable[0], "한", 3)
+    ed.event(e, ui.Commit(&syllable[0], 3))
+    copy_bytes(&syllable[0], "다", 3)
+    ed.event(e, ui.Stroke(13, 0))
+    ed.event(e, ui.Stroke('!', 0))
+    expect(contents(d, "XY") && e.pending.len == 0)
+    ed.event(e, ui.Clipboard("글", 3))
+    expect(contents(d, "X글한\n!Y"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(d, "X글한\nY"))
+    pending_paste(e)
+    text(e, "다음")
+    ed.event(e, ui.Clipboard(null, 0))
+    expect(contents(d, "X글한\n다음Y"))
+    finish(e)
+}
+
+// A failed or oversized offer cannot submit a partial command. Clear the error and retry.
+pub fn test_paste_prompt() {
+    let e = editor(mem.arena())
+    ed.key(e, 'x', ui.ALT)
+    text(e, "new-buffer")
+    ed.event(e, ui.Stroke('v', ui.CTRL))
+    ed.event(e, ui.Stroke(13, 0))
+    expect(e.prompt == ed.COMMAND && e.prompt_error != null && e.buffers.count == 1)
+    for bytes in [0, 4096] {
+        ed.event(e, ui.Stroke('u', ui.CTRL))
+        expect(e.prompt_error == null && e.input.len == 0)
+        text(e, "new-buffer")
+        pending_paste(e)
+        ed.event(e, ui.Stroke(13, 0))
+        ed.event(e, ui.Clipboard(mem.alloc(e.temp, bytes + 1), bytes))
+        ed.event(e, ui.Stroke(13, 0))
+        expect(e.prompt == ed.COMMAND && e.prompt_error != null && e.buffers.count == 1)
+    }
+    ed.event(e, ui.Stroke('u', ui.CTRL))
+    pending_paste(e)
+    ed.event(e, ui.Stroke(13, 0))
+    text(e, "late")
+    ed.event(e, ui.Clipboard("new-buffer", 10))
+    expect(e.prompt == 0 && e.buffers.count == 2 && e.buffers.active.d.size == 0)
+    finish(e)
+}
+
+// Enter during composition cannot submit a partially pasted command.
+pub fn test_paste_composition() {
+    let e = editor(mem.arena())
+    ed.key(e, 'x', ui.ALT)
+    text(e, "new-")
+    pending_paste(e)
+    ed.event(e, ui.Preedit("e", 1, 0, 1))
+    ed.event(e, ui.Stroke(13, 0))
+    text(e, "er")
+    ed.event(e, ui.Clipboard("buff", 4))
+    expect(e.prompt == ed.COMMAND && e.buffers.count == 1 && e.pending.len == 0)
+    expect_equal(mem.as_c_string(e.input), "new-buffer")
+    ed.event(e, ui.Stroke(13, 0))
+    expect(e.buffers.count == 2 && e.prompt == 0)
+    finish(e)
+}
+
+// Drop a late clipboard reply if focus, the selection or the document changed.
+pub fn test_paste_target() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    text(e, "one")
+    pending_paste(e)
+    ed.event(e, ui.Stroke(8, 0))
+    ed.event(e, ui.Focus(false))
+    ed.event(e, ui.Focus(true))
+    ed.event(e, ui.Clipboard("old", 3))
+    expect(contents(d, "one"))
+    pending_paste(e)
+    doc.move(d, 0, false)
+    ed.event(e, ui.Clipboard("old", 3))
+    expect(contents(d, "one"))
+    pending_paste(e)
+    doc.insert(d, "two ", 4)
+    doc.move(d, 0, false)
+    ed.event(e, ui.Clipboard("old", 3))
+    expect(contents(d, "two one"))
+    finish(e)
+}
+
+// Bound the time, number of keys and copied IME bytes a stalled paste can retain.
+pub fn test_paste_limits() {
+    let e = editor(mem.arena())
+    let d = &e.buffers.active.d
+    pending_paste(e)
+    e.after_paste.deadline = os_millis()
+    ed.event(e, ui.Timeout)
+    expect(e.paste_id == 0 && e.notice != null)
+    ed.event(e, ui.Clipboard("late", 4))
+    pending_paste(e)
+    for i in 0..e.after_paste.events.len + 1 { ed.event(e, ui.Stroke('a', 0)) }
+    expect(e.paste_id == 0 && d.size == 0)
+    pending_paste(e)
+    let n = e.after_paste.text.len + 1
+    ed.event(e, ui.Commit(mem.alloc(e.temp, n), n))
+    ed.event(e, ui.Clipboard("late", 4))
+    text(e, "new")
+    expect(e.paste_id == 0 && contents(d, "new"))
     finish(e)
 }
 
@@ -478,6 +1008,74 @@ pub fn test_viewport() {
     ed.key(e, '-', 0)
     expect(p.zoom != 0 && !p.paused && !ws.modified(b))
     finish(e)
+}
+
+// Check all targets first. Undo and redo the group from either tab while histories agree.
+pub fn test_group_history() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let w = &e.buffers
+    let first = w.active
+    text(e, "one")
+    ed.key(e, 'n', ui.CTRL)
+    let second = w.active
+    text(e, "二")
+    var edits = [
+        doc.Edit { target: &first.d, start: 0, end: 3, text: "하나", size: 6, point: 0, mark: 6 },
+        doc.Edit { target: &second.d, start: 0, end: 4, text: "둘", size: 3, point: 3, mark: 3 }
+    ]
+    expect(!ws.edit_together(w, edits[..]))
+    expect(contents(&first.d, "one") && first.d.index == 1 && first.d.version == first.d.saved + 1)
+    edits[1].end = 1
+    expect(!ws.edit_together(w, edits[..]))
+    expect(contents(&first.d, "one") && contents(&second.d, "二"))
+    edits[1].end = 3
+    edits[1].target = &first.d
+    expect(!ws.edit_together(w, edits[..]))
+    edits[1].target = &second.d
+    expect(ws.edit_together(w, edits[..]))
+    expect(contents(&first.d, "하나") && contents(&second.d, "둘"))
+    ed.key(e, 'z', ui.CTRL)
+    expect(contents(&first.d, "one") && contents(&second.d, "二") && w.active == second)
+    ed.select_buffer(e, first)
+    ed.key(e, 'y', ui.CTRL)
+    expect(contents(&first.d, "하나") && contents(&second.d, "둘"))
+    expect(first.d.point == 0 && first.d.mark == 6 && w.active == first)
+    // A later edit in another tab must not be undone behind the user's back.
+    expect(doc.insert(&second.d, "!", 1))
+    ed.run(e, "undo")
+    expect(contents(&first.d, "one") && contents(&second.d, "둘!"))
+    expect_equal(e.notice, "Other buffers changed. Undid this buffer only")
+    ws.remove(w, second)
+    ed.run(e, "redo")
+    expect(contents(&first.d, "하나") && first.d.mark == 6 && w.count == 1)
+    ed.run(e, "undo")
+    text(e, "!")
+    ed.run(e, "undo")
+    expect(e.notice == null && contents(&first.d, "one"))
+}
+
+// Use the active tab name without leaking controls or splitting a long joined emoji.
+pub fn test_window_title() {
+    let a = mem.arena()
+    let e = editor(a)
+    defer finish(e)
+    let w = &e.buffers
+    let b = w.active
+    expect_equal(ws.window_title(a, b), "*scratch* — Jem")
+    expect(ws.rename(w, "한글 노트") == null)
+    text(e, "글")
+    expect_equal(ws.window_title(a, b), "* 한글 노트 — Jem")
+    ed.run(e, "undo")
+    expect_equal(ws.window_title(a, b), "한글 노트 — Jem")
+    b.title.len = 0
+    mem.append_string(b.title, "a\nb\xffc")
+    expect_equal(ws.window_title(a, b), "a�b�c — Jem")
+    let names = repeat(a, "👩‍💻", 500)
+    expect(ws.rename(w, to_c(a, names)) == null)
+    let clipped = ws.window_title(a, b)
+    expect(clipped.len <= 4000 && clipped.len > 3980 && ends_with(clipped, "👩‍💻… — Jem"))
+    expect(equal(ws.name(b), to_c(a, names)))
 }
 
 // Keep cursor, selection, viewport and undo history on the right buffer.
@@ -712,4 +1310,23 @@ pub fn test_identity() {
     ed.event(e, ui.Commit("한", 3))
     expect(!e.picker.query.paste && w.active == third && third.d.size == 0)
     finish(e)
+}
+
+// Apply display orientation to a file without an extension and keep the source bytes read-only.
+pub fn test_orientation(ctx: *Context) {
+    let filename = format(ctx.mem, f"{ctx.tmp}/사진")
+    let bytes = photo.rotated(ctx)
+    write(ctx, filename, bytes)
+    let e = editor(mem.arena())
+    defer finish(e)
+    expect(ed.visit(e, to_c(ctx.mem, filename)))
+    let b = e.buffers.active
+    expect(!ws.editable(b) && b.image != null && !b.image.animated)
+    let current = b.image.player.sequence.current
+    expect_equal(current.width, 2)
+    expect_equal(current.height, 2)
+    expect(equal_bytes(current.pixels, "\0\0\xff\0\xff\0\0\xff", 8))
+    ed.key(e, 's', ui.CTRL)
+    expect(!ws.modified(b))
+    expect_equal(read(ctx, filename), bytes)
 }

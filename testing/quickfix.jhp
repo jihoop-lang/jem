@@ -11,7 +11,7 @@ const OFFER: str = `[{"kind":"quickfix","edit":{"changes":{"file:///tmp/one%20fi
 fn check(ctx: *Context, body: str) -> *Fix {
     let actions = decode(ctx.mem, body)
     expect(actions != null)
-    replacement(ctx.mem, URI, actions)
+    replacement(ctx.mem, URI, 7, actions)
 }
 
 fn altered(ctx: *Context, old: str, fresh: str) -> str {
@@ -62,6 +62,15 @@ pub fn safety(ctx: *Context) {
     expect_equal(fix.start, 9)
     expect_equal(fix.end, 10)
     expect_equal(str(from_c(fix.text)), "==")
+    let versioned = replace(ctx.mem, altered(ctx, `"changes":{"file:///tmp/one%20file.jhp":`,
+        `"documentChanges":[{"textDocument":{"uri":"file:///tmp/one%20file.jhp","version":7},"edits":`),
+        `}]}}}]`, `}]}]}}]`)
+    expect(check(ctx, versioned) != null)
+    for invalid in [`"version":6`, `"version":null`, `"version":"7"`, `"version":7,"kind":"create"`] {
+        expect(check(ctx, replace(ctx.mem, versioned, `"version":7`, invalid)) == null)
+    }
+    expect(check(ctx, replace(ctx.mem, versioned, URI, "file:///tmp/other.jhp")) == null)
+    expect(check(ctx, replace(ctx.mem, versioned, `"edits":`, `"command":{},"edits":`)) == null)
     imports(ctx)
     for body in ["null", "[]", "[null]", `[{"command":"run"}]`] { expect(check(ctx, body) == null) }
     let action = OFFER[1..OFFER.len - 1]
@@ -69,7 +78,7 @@ pub fn safety(ctx: *Context) {
     expect(check(ctx, altered(ctx, URI, "file:///tmp/another.jhp")) == null)
     for file in ["file:///tmp/main.txt", "https://example.org/one.jhp"] {
         let actions = decode(ctx.mem, altered(ctx, URI, file))
-        expect(replacement(ctx.mem, to_c(ctx.mem, file), actions) == null)
+        expect(replacement(ctx.mem, to_c(ctx.mem, file), 7, actions) == null)
     }
     for extra in [`"command":{},"edit"`, `"disabled":{},"edit"`] {
         expect(check(ctx, altered(ctx, `"edit"`, extra)) == null)

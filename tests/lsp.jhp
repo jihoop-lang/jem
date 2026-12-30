@@ -3,22 +3,14 @@ import "../src/editor.jhp" as ed
 import "../src/buffer.jhp" as doc
 import "../src/workspace.jhp" as ws
 import "../src/lsp.jhp" as lsp
+import "../src/folds.jhp" as folds
 import std.arena as mem
-import std.task { Context, environment, jihoop }
+import std.task { Context, jihoop }
 import std.testing { expect, expect_equal }
 import std.thread
-import std.string { to_c }
+import "../testing/language.jhp" { exercise, settle, matches }
 import std.bytes *
 import libjihoop.linux *
-
-fn settle(e: *ed.Editor) -> bool {
-    let deadline = os_millis() + 6000
-    while os_millis() < deadline {
-        if ed.poll_language(e, os_millis()) < 0 { return true }
-        os_poll(null, 0, 3)
-    }
-    false
-}
 
 fn bridge(e: *ed.Editor, root: *u8) -> i64 {
     let w = &e.buffers
@@ -121,6 +113,126 @@ fn unchanged_completion(e: *ed.Editor, root: *u8) -> i64 {
     if !matches(d, changed) { return 7 }
     doc.undo(d)
     if !matches(d, "let 점수 = 43\r\nprintln(점심)\r\n") { return 8 }
+    0
+}
+
+fn folding(e: *ed.Editor, root: *u8) -> i64 {
+    let b = e.buffers.active
+    let d = &b.d
+    let source = "// 접기\r\n// 🌱\r\nfn main() {\r\n    if true {\r\n        println(42)\r\n    }\r\n}\r\n"
+    expect(doc.insert(d, source, length(source)))
+    let version = d.version
+    doc.move(d, length("// 접기\r\n// 🌱\r\nfn main() {\r\n    if true {\r\n"), false)
+    ed.key(e, '[', ui.CTRL)
+    expect(settle(e) && e.language.last != null && e.language.last.ok)
+    if !e.language.can_fold {
+        expect_equal(e.notice, "Server does not support code folding")
+        expect(d.row == 4 && !folds.active(&d.folds))
+        return 0
+    }
+    let f = &d.folds
+    expect(f.ready && d.row == 3 && folds.header(f, 3).last == 4 && folds.header(f, 3).closed)
+    expect(!folds.header(f, 2).closed && folds.header(f, 2).last == 5)
+    expect(folds.header(f, 0).last == 1 && folds.header(f, 0).after == length("// 접기\r\n// 🌱\r\n"))
+    let seq = e.language.sequence
+    ed.key(e, '[', ui.CTRL)
+    expect(folds.header(f, 2).closed && d.row == 2)
+    ed.key(e, ui.DOWN, 0)
+    expect(d.row == 6)
+    ed.key(e, ui.UP, 0)
+    ed.key(e, ']', ui.CTRL)
+    expect(!folds.header(f, 2).closed && folds.header(f, 3).closed)
+    ed.key(e, '{', ui.CTRL | ui.SHIFT)
+    expect(folds.header(f, 0).closed && folds.header(f, 2).closed)
+    ed.key(e, ']', ui.CTRL | ui.SHIFT)
+    expect(!folds.active(f) && e.language.sequence == seq)
+    ed.run(e, "fold-all")
+    ed.run(e, "new-buffer")
+    expect(!folds.active(&e.buffers.active.d.folds))
+    ed.select_buffer(e, b)
+    expect(folds.active(f) && d.index == 1 && d.version == version && matches(d, source))
+    doc.move(d, 0, false)
+    expect(doc.insert(d, "\r\n", 2))
+    expect(folds.header(f, 3).closed && folds.header(f, 3).header == length("\r\n// 접기\r\n// 🌱\r\n"))
+    expect(settle(e) && f.ready && folds.header(f, 3).closed)
+    expect(ws.save(&e.buffers, b, mem.join(e.buffers.arena, root, "/copy.txt"), e.temp) == null)
+    expect(!f.ready && !folds.active(f))
+    0
+}
+
+fn folding_limit(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = mem.buffer(e.temp)
+    for i in 0..8192 { mem.append_string(source, "// 한\n// 🌱\n\n") }
+    expect(doc.insert(d, source.data, source.len))
+    doc.move(d, 0, false)
+    ed.run(e, "fold-all")
+    expect(settle(e) && e.language.last != null && e.language.last.ok)
+    if !e.language.can_fold { return 0 }
+    expect_equal(e.language.last.regions.len, 8192)
+    expect(folds.header(&d.folds, 24573).closed)
+    doc.visible_vertical(d, 16384, true)
+    expect(d.point == d.size && d.mark == 0 && d.row == 24576)
+    doc.visible_vertical(d, -16384, false)
+    expect(d.point == 0 && d.row == 0 && d.index == 1)
+    0
+}
+
+fn folding_changes(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "fn main() {\n    println(1)\n}\n"
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, 0, false)
+    ed.run(e, "fold-all")
+    expect(ed.poll_language(e, os_millis()) > 0)
+    doc.move(d, 2, false)
+    expect(settle(e) && !folds.active(&d.folds) && d.point == 2)
+    if !e.language.can_fold { return 0 }
+    expect(d.folds.ready)
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    ed.run(e, "fold-region")
+    expect(!folds.active(&d.folds))
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    for i in 0..4 {
+        folds.clear(&d.folds)
+        ed.key(e, '[', ui.CTRL)
+        expect(ed.poll_language(e, os_millis()) > 0)
+        if i == 0 { ed.key(e, 27, 0) }
+        else if i == 1 { ed.run(e, "unfold-all") }
+        else if i == 2 { ed.event(e, ui.Preedit("가", 3, 3, 3)) }
+        else { expect(doc.insert(d, " ", 1)) }
+        expect(settle(e) && !folds.active(&d.folds))
+        ed.event(e, ui.Preedit("", 0, 0, 0))
+    }
+    expect(d.point == 3 && d.index == 2)
+    0
+}
+
+fn folding_replies(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "한\r\né\n👩‍💻\n3\n4"
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, 0, false)
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for i in 0..12 {
+        folds.clear(&d.folds)
+        ed.run(e, "fold-all")
+        expect(settle(e) && e.language.last != null && e.language.last.ok)
+        if i == 0 { pid = e.language.child.pid }
+        expect(pid > 0 && e.language.child.pid == pid)
+        if i < 11 {
+            let message = if i == 10 { "No folding ranges in this file" }
+                else if i == 9 { "Server could not list folding ranges" } else { "Invalid folding ranges" }
+            expect_equal(e.notice, message)
+            expect(!folds.active(&d.folds) && folds.header(&d.folds, 0) == null)
+        } else {
+            expect(folds.header(&d.folds, 0).closed && folds.header(&d.folds, 1).closed)
+            expect(folds.header(&d.folds, 0).after == length("한\r\né\n👩‍💻\n"))
+            expect(folds.header(&d.folds, 3).after == -1)
+        }
+    }
+    expect(d.index == 1 && d.point == 0 && matches(d, source))
     0
 }
 
@@ -287,7 +399,128 @@ fn selection_replies(e: *ed.Editor, root: *u8) -> i64 {
         }
         ed.key(e, 27, 0)
     }
+    // This peer supports only selectionRange. No rename query should be sent.
+    ed.run(e, "rename-symbol")
+    expect(settle(e) && e.prompt == 0 && e.language.last.ok && e.language.child.pid == pid)
+    expect_equal(e.notice, "This server does not support checked renames")
+    ed.key(e, 't', ui.CTRL)
+    expect(settle(e) && e.prompt == 0 && e.language.last.ok && e.language.child.pid == pid)
+    expect_equal(e.notice, "This server does not support workspace symbols")
     expect(matches(d, source))
+    0
+}
+
+fn format_source(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let   first=1\r\nlet   이름=first+2\r\nprintln(  이름 )\r\n"
+    let selected = "let   first=1\r\nlet 이름 = first + 2\nprintln(  이름 )\r\n"
+    let formatted = "let first = 1\nlet 이름 = first + 2\nprintln(이름)\n"
+    expect(doc.insert(d, source, length(source)))
+    let start = length("let   first=1\r\nlet   ")
+    let end = length("let   first=1\r\nlet   이름=first+2\r\n")
+    doc.move(d, end, false)
+    doc.move(d, start, true)
+    ed.key(e, 'f', ui.CTRL | ui.SHIFT)
+    expect(settle(e) && matches(d, selected))
+    let point = length("let   first=1\r\nlet ")
+    let mark = length("let   first=1\r\nlet 이름 = first + 2\n")
+    expect(d.point == point && d.mark == mark && d.row == 1 && d.index == 2)
+    doc.undo(d)
+    expect(matches(d, source) && d.point == start && d.mark == end && d.index == 1)
+    doc.redo(d)
+    expect(matches(d, selected) && d.point == point && d.mark == mark && d.index == 2)
+    let pid = e.language.child.pid
+    ed.run(e, "format-source")
+    expect(settle(e) && d.index == 2 && d.point == point && d.mark == mark)
+    expect_equal(e.notice, "Already formatted")
+    doc.move(d, point, false)
+    ed.run(e, "format-source")
+    expect(settle(e) && matches(d, formatted))
+    expect(d.point == length("let first = 1\nlet ") && d.mark == d.point && d.row == 1)
+    expect(d.index == 3 && pid > 0 && e.language.child.pid == pid)
+    expect(os_file_info(e.buffers.active.file.path, false).status == -2)
+    expect(doc.insert(d, "x", 1))
+    doc.undo(d)
+    ed.run(e, "format-source")
+    expect(settle(e) && matches(d, formatted) && d.index == 3 && d.count == 4)
+    expect_equal(e.notice, "Already formatted")
+    doc.redo(d)
+    expect(d.index == 4 && d.size == length(formatted) + 1)
+    doc.undo(d)
+    doc.undo(d)
+    expect(matches(d, selected) && d.point == point && d.mark == point)
+    0
+}
+
+fn format_changes(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let  n=42\n"
+    expect(doc.insert(d, source, length(source)))
+    e.safe = true
+    ed.key(e, 'f', ui.CTRL | ui.SHIFT)
+    expect_equal(e.notice, "Language server disabled in safe mode")
+    expect(!e.language.enabled && !e.language.busy)
+    e.safe = false
+    let original = e.buffers.active
+    expect(ed.visit(e, mem.join(e.buffers.arena, root, "/other.jhp")))
+    let other = e.buffers.active
+    ed.select_buffer(e, original)
+    for i in 0..7 {
+        doc.move(d, 0, false)
+        ed.run(e, "format-source")
+        expect(ed.poll_language(e, os_millis()) > 0 && e.language.busy)
+        if i == 0 { doc.move(d, 1, false) }
+        if i == 1 { doc.move(d, 1, true) }
+        if i == 2 { expect(doc.insert(d, "//", 2)); doc.undo(d) }
+        if i == 3 { ed.event(e, ui.Preedit("한", 3, 0, 3)) }
+        if i == 4 { ed.select_buffer(e, other); ed.select_buffer(e, original) }
+        if i == 5 { expect(doc.insert(&other.d, " ", 1)) }
+        if i == 6 { ed.key(e, 'p', ui.CTRL) }
+        expect(settle(e) && matches(d, source))
+        if i == 3 {
+            ed.run(e, "format-source")
+            expect(e.pending.len == 3 && e.language.pending.kind == 0)
+            ed.event(e, ui.Preedit("", 0, 0, 0))
+        }
+        if i == 6 { expect(e.prompt == ed.COMMAND); ed.key(e, 27, 0) }
+    }
+    doc.move(d, 0, false)
+    ed.run(e, "format-source")
+    expect(settle(e) && matches(d, "let n = 42\n"))
+    expect(d.index == 2 && d.point == 0 && d.mark == 0)
+    0
+}
+
+fn format_replies(e: *ed.Editor, root: *u8) -> i64 {
+    let d = &e.buffers.active.d
+    let source = "let   한é=1\r\nprintln(한é)\r\n"
+    let end = length("let   한é=1\r\n")
+    expect(doc.insert(d, source, length(source)))
+    doc.move(d, end, false)
+    doc.move(d, 6, true)
+    e.language.runtime = mem.join(e.buffers.arena, root, "/server")
+    var pid = 0
+    for step in 0..13 {
+        ed.run(e, "format-source")
+        expect(ed.poll_language(e, os_millis()) > 0)
+        let deadline = os_millis() + 6000
+        while e.language.busy && os_millis() < deadline {
+            os_poll(null, 0, 2)
+            ed.poll_language(e, os_millis());
+        }
+        expect(!e.language.busy && e.language.last != null && e.language.last.ok)
+        if step == 0 { pid = e.language.child.pid }
+        expect(pid > 0 && e.language.child.pid == pid)
+        if step == 12 { break }
+        let message = if step == 9 { "Already formatted" }
+            else if step == 10 { "Server could not format this source" } else { "Invalid formatting edits" }
+        expect_equal(e.notice, message)
+        expect(matches(d, source) && d.index == 1 && d.point == 6 && d.mark == end)
+    }
+    expect(matches(d, "let 한é = 1\r\nprintln(한é)\r\n"))
+    expect(d.point == 4 && d.mark == end && d.index == 2)
+    doc.undo(d)
+    expect(matches(d, source) && d.point == 6 && d.mark == end)
     0
 }
 
@@ -339,6 +572,22 @@ fn generic_signatures(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
+// Round a UTF-8 byte column back to the start of a displayed glyph on either side of the gap.
+pub fn test_glyph_columns(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let code = "A한B\r\nC👩‍⚕️D\r\n"
+    expect(doc.load(&d, code, length(code)))
+    expect(doc.replace(&d, 0, 1, "a", 1))
+    expect_equal(d.gap, 13)
+    for i in 1..10 { expect(lsp.jump(&d, 0, i) && d.point == 1 && d.mark == 1) }
+    expect(lsp.jump(&d, 0, 10) && d.point == 10)
+    for i in 1..14 { expect(lsp.jump(&d, 1, i) && d.point == 14 && d.row == 1) }
+    expect(lsp.jump(&d, 1, 14) && d.point == 27)
+    expect(!lsp.jump(&d, -1, 0) && !lsp.jump(&d, 0, -1) && !lsp.jump(&d, 0, 12))
+    expect_equal(d.point, 27)
+}
+
 fn crlf(e: *ed.Editor, root: *u8) -> i64 {
     let d = &e.buffers.active.d
     let code = "let 색 = 42\r\n\r\nprintln(색)\r\n"
@@ -351,14 +600,6 @@ fn crlf(e: *ed.Editor, root: *u8) -> i64 {
     if !settle(e) || e.language.last.error[0] != 0 || d.point != 4 || d.row != 0 { return 4 }
     if !lsp.jump(d, 3, 0) || d.point != d.size || lsp.jump(d, 4, 0) { return 5 }
     0
-}
-
-fn matches(d: *doc.Doc, text: *u8) -> bool {
-    if d.size != length(text) { return false }
-    for i in 0..d.size {
-        if *doc.at(d, i) != text[i] { return false }
-    }
-    true
 }
 
 fn definitions(e: *ed.Editor, root: *u8) -> i64 {
@@ -1257,22 +1498,6 @@ fn unavailable(e: *ed.Editor, root: *u8) -> i64 {
     0
 }
 
-fn exercise(ctx: *Context, input: *u8, comptime run: fn(*ed.Editor, *u8) -> i64) -> i64 {
-    let a = ctx.mem
-    let e = mem.alloc_one(ed.Editor, a)
-    ed.init(e, a)
-    e.entries = environment(ctx)
-    e.window.width = 980
-    e.window.height = 660
-    lsp.init(&e.language, e.entries, null)
-    let root = to_c(a, ctx.tmp)
-    let status = if ed.visit(e, mem.join(a, root, input)) { run(e, root) } else { 101 }
-    lsp.close(&e.language)
-    ws.close(&e.buffers)
-    mem.release(e.temp)
-    status
-}
-
 // Follow an unsaved native function and refresh import errors across edits and close.
 pub fn test_bridge(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", bridge) }
 
@@ -1342,10 +1567,37 @@ pub fn test_selection(ctx: *Context) -> i64 { exercise(ctx, "/선택 #%.jhp", se
 // Drop pending and cached ranges on edits, tab switches, cancellation, prompts and preedit.
 pub fn test_selection_changes(ctx: *Context) -> i64 { exercise(ctx, "/draft.jhp", selection_changes) }
 
+// Fold unsaved source and comments, preserving nested regions across tabs, saves and edits.
+pub fn test_folding(ctx: *Context) -> i64 { exercise(ctx, "/접기 #%.jhp", folding) }
+
+// Walk both directions across the server's full 8,192-region outline.
+pub fn test_folding_limit(ctx: *Context) -> i64 { exercise(ctx, "/many.jhp", folding_limit) }
+
+// Cancellation, edits, composing text and moving the caret supersede a pending fold.
+pub fn test_folding_changes(ctx: *Context) -> i64 { exercise(ctx, "/fold.jhp", folding_changes) }
+
+// Refuse invalid and crossing ranges as a whole, then accept an unordered valid response.
+pub fn test_folding_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/fold_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/reply.jhp", folding_replies)
+}
+
 // Reject broken parent chains and cluster splits, then reuse the session up to 48 ranges.
 pub fn test_selection_replies(ctx: *Context) -> i64 {
     jihoop(ctx, ["build", "--offline", "testing/selection_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
     exercise(ctx, "/reply.jhp", selection_replies)
+}
+
+// Format a reversed selection, undo and redo it, then format the unsaved file in one edit.
+pub fn test_format_source(ctx: *Context) -> i64 { exercise(ctx, "/서식 #%.jhp", format_source) }
+
+// Ignore stale edits across tabs, versions, prompts, selections and IME composition.
+pub fn test_format_changes(ctx: *Context) -> i64 { exercise(ctx, "/draft.jhp", format_changes) }
+
+// Reject overlapping, off-selection or malformed edits, then accept sorted or unsorted replies.
+pub fn test_format_replies(ctx: *Context) -> i64 {
+    jihoop(ctx, ["build", "--offline", "testing/format_server.jhp", "-o", format(ctx.mem, f"{ctx.tmp}/server")])
+    exercise(ctx, "/reply.jhp", format_replies)
 }
 
 // Show the active parameter after a pipe and in an unfinished call without editing.

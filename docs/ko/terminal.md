@@ -43,6 +43,9 @@ jihoop run -e 'fn square(n) = n * n; println([for n in 1..=4 => square(n)])'
   스크롤하고 Ctrl+Plus/Minus/0으로 확대, 축소, 초기화합니다. 프로그램이
   마우스를 쓰면 Shift를 누른 채 드래그해 선택하세요. 줄바꿈이 들어 있는
   내용을 붙여넣으면 셸에서 명령이 실행될 수 있습니다.
+* Ctrl+Shift+V나 Shift+Insert 직후에 Enter를 눌러도 붙여넣은 텍스트가
+  먼저 전달됩니다. 응답을 기다리는 중에 버퍼를 전환하거나 닫기 확인창을
+  열면 붙여넣기와 뒤에 대기 중인 입력이 함께 취소됩니다.
 * 터미널에서도 Alt+X, Alt+B, 버퍼 순환, 터미널 단축키, Ctrl+Shift+W,
   Ctrl+Q를 쓸 수 있습니다. 텍스트 편집용 바인딩은 편집기에서만 동작하므로
   Ctrl+C, Ctrl+D, Ctrl+W, Ctrl+P, Ctrl+G와 Escape는 프로그램에 전달됩니다.

@@ -2,6 +2,10 @@ import gui as ui
 import tui
 import jterm
 import "buffer.jhp" as doc
+import "words.jhp" as words
+import "indent.jhp" as indent
+import "folds.jhp" as folds
+import "newline.jhp" as newline
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
@@ -41,6 +45,11 @@ pub const REPLACE = 12
 pub const REPLACE_ALL = 13
 pub const WITH = 14
 pub const LOCATIONS = 15
+pub const NEW_NAME = 16
+pub const REVIEW_RENAME = 17
+pub const SEARCH_SYMBOLS = 18
+pub const OPEN_SEARCH = 19
+pub const SEARCH_STEP = 65536
 pub const DIVIDER = 28
 const MIN_SPLIT = 330
 const CLOSE_BUFFER = 1
@@ -49,7 +58,7 @@ const QUIT_EDITOR = 2
 pub struct Editor {
     window: ui.Window, fonts: jterm.Fonts, small: ui.CellFont, strong: ui.CellFont
     regular: *ui.Face, bold: *ui.Face
-    press: tabs.Hit, hovering: bool
+    press: tabs.Hit, hovering: bool, clicks: words.Clicks
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
@@ -59,7 +68,10 @@ pub struct Editor {
     focused: bool, dragging: bool, quit: bool, confirm: i64, dirty: bool
     picker: Picker, prompt: i64, input: *mem.Buffer, pending: *mem.Buffer, caret: i64, anchor: i64
     replacement: Replacement, prompt_error: *u8
+    open_symbol: bool, open_site: bool, call_kind: i64
+    matches: OpenSearch
     notice: *u8, clip: *u8, paste_id: i64, menu: i64
+    after_paste: PendingPaste
 }
 
 pub fn init(e: *Editor, a: *mem.Arena) {
@@ -86,26 +98,18 @@ pub fn rows(e: *Editor) -> i64 {
 // Keep four digits of gutter space. A larger line number grows the
 // gutter for the entire viewport, using the same origin for mouse input.
 pub fn text_left(e: *Editor, b: *ws.Buffer) -> i64 {
-    var last = b.line + rows(e)
+    let f = &b.d.folds
+    var last = folds.source(f, folds.screen(f, b.line) + rows(e) - 1) + 1
     var left = LEFT
     while last > 9999 { left += tabs.CELL; last = last / 10 }
     left
 }
 
 pub fn scroll(e: *Editor, b: *ws.Buffer, delta: i64) {
-    var n = delta
-    while n > 0 {
-        let last = doc.finish(&b.d, b.top)
-        if last == b.d.size { break }
-        b.top = doc.next(&b.d, last)
-        b.line += 1
-        n -= 1
-    }
-    while n < 0 && b.top > 0 {
-        b.top = doc.start(&b.d, b.top - 1)
-        b.line -= 1
-        n += 1
-    }
+    var line = doc.Line { offset: b.top, row: b.line }
+    doc.walk(&b.d, &line, delta)
+    b.top = line.offset
+    b.line = line.row
     b.follow = false
     e.dirty = true
 }
@@ -116,12 +120,14 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     if !b.follow || !ws.editable(b) { return }
     let d = &b.d
     let height = rows(e)
-    var top = b.line
-    if d.row < top { top = d.row }
-    if d.row >= top + height { top = d.row - height + 1 }
+    folds.reveal(&d.folds, d.row)
+    let row = folds.screen(&d.folds, d.row)
+    var top = folds.screen(&d.folds, b.line)
+    if row < top { top = row }
+    if row >= top + height { top = row - height + 1 }
     b.top = doc.start(d, d.point)
     b.line = d.row
-    scroll(e, b, top - d.row)
+    scroll(e, b, top - row)
     let width = (e.window.width - text_left(e, b) - 16) / CW
     let col = doc.column(d)
     // The renderer clips whole clusters. Reserve all cells of the one
@@ -133,7 +139,37 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     else if edge > b.left + width { b.left = edge - width }
 }
 
-fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
+fn set_fold(e: *Editor, row: i64, close: bool, all: bool, follow: bool) {
+    let b = e.buffers.active
+    let d = &b.d
+    if close {
+        if !folds.collapse(&d.folds, row, all) {
+            e.notice = if all { "No folding ranges in this file" } else { "No open region here" }
+            return
+        }
+        let hidden = folds.hiding(&d.folds, d.row)
+        if hidden != null {
+            doc.move(d, doc.locate(d, hidden.header, doc.column(d)), false)
+        }
+        let top = folds.hiding(&d.folds, b.line)
+        if top != null { b.top = top.header; b.line = top.first }
+    } else if !folds.expand(&d.folds, row, all) {
+        e.notice = if all { "No folded regions" } else { "No folded region here" }
+        return
+    }
+    if follow { b.follow = true }
+    e.dirty = true
+}
+
+fn cancel_drag(e: *Editor) {
+    e.dragging = false
+    e.clicks = zeroed(words.Clicks)
+}
+
+fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
+    // Selecting a whole line can reveal the next row. A stationary
+    // release must not reinterpret the click in the new viewport.
+    if !press && x == e.pointer_x && y == e.pointer_y { return }
     let b = e.buffers.active
     if b.image != null {
         picture.pan(b.image, image_area(e), x - e.pointer_x, y - e.pointer_y)
@@ -142,16 +178,28 @@ fn mouse(e: *Editor, x: i64, y: i64, extend: bool) {
     }
     reveal(e, b)
     let d = &b.d
-    var line = b.top
+    var line = doc.Line { offset: b.top, row: b.line }
     var n = (y - TOP) / CH
     if n >= rows(e) { n = rows(e) - 1 }
-    while n > 0 {
-        let end = doc.finish(d, line)
-        if end == d.size { break }
-        line = doc.next(d, end)
-        n -= 1
+    if n > 0 { doc.walk(d, &line, n) }
+    let left = text_left(e, b)
+    let extend = (ui.modifiers(&e.window) & ui.SHIFT) != 0
+    if press && !extend && b.left == 0 && x >= left - 18 && x < left && y >= TOP &&
+       y < TOP + rows(e) * CH && folds.screen(&d.folds, line.row) - folds.screen(&d.folds, b.line) == n {
+        let r = folds.header(&d.folds, line.row)
+        if r != null {
+            cancel_drag(e)
+            if e.pending.len == 0 {
+                lsp.dismiss(&e.language)
+                set_fold(e, line.row, !r.closed, false, false)
+            }
+            return
+        }
     }
-    doc.move(d, doc.locate(d, line, (x - text_left(e, b)) / CW + b.left), extend)
+    let pos = doc.locate(d, line.offset, (x - left) / CW + b.left)
+    if press {
+        words.press(&e.clicks, d, pos, extend, os_millis())
+    } else { words.drag(&e.clicks, d, pos) }
     b.follow = true
     e.dirty = true
 }
@@ -160,7 +208,9 @@ include "buffer_picker.jhp"
 include "sessions.jhp"
 include "git_panel.jhp"
 include "search.jhp"
+include "open_search.jhp"
 include "navigation.jhp"
+include "paste.jhp"
 
 pub fn release_picker(e: *Editor) {
     let p = &e.picker
@@ -227,15 +277,20 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 }
 
 fn reset_input(e: *Editor, mode: i64) {
+    if e.prompt == SEARCH_SYMBOLS { lsp.dismiss(&e.language) }
+    e.open_symbol = false
+    e.open_site = false
+    e.call_kind = 0
     if e.prompt == WITH && preview_current(e) { restore_selection(e) }
+    // A close confirmation can drop the destination without moving focus.
+    // Release the terminal's wait before forgetting its clipboard reply.
+    let b = e.buffers.active
+    if b != null && b.terminal != null { jterm.cancel_paste(b.terminal) }
     release_picker(e)
     e.prompt = mode
-    e.prompt_error = null
-    e.input.len = 0
-    e.menu = 0
-    e.pending.len = 0
+    clear_input(e)
     e.paste_id = 0
-    e.dragging = false
+    cancel_drag(e)
     e.resizing = false
     e.terminal_drag = false
     e.press = zeroed(tabs.Hit)
@@ -365,17 +420,32 @@ fn copy(e: *Editor, cut: bool) {
 }
 
 fn paste(e: *Editor) {
-    if ui.request_paste(&e.window) { e.paste_id = e.buffers.active.d.id }
+    let b = e.buffers.active
+    let started = if e.prompt == 0 && b.terminal != null { jterm.request_paste(b.terminal) }
+                  else { ui.request_paste(&e.window) }
+    if started { e.paste_id = b.d.id }
     else { e.notice = "Clipboard unavailable" }
+    if e.paste_id != 0 && e.after_paste.deadline == 0 &&
+       (e.prompt != 0 || e.buffers.active.terminal == null) { begin_paste(e) }
 }
 
 pub fn lists_choices(mode: i64) -> bool {
-    mode == COMMAND || mode == COMPLETE || mode == DEFINITIONS || mode == LOCATIONS
+    mode == COMMAND || mode == COMPLETE || mode == DEFINITIONS || mode == LOCATIONS || mode == OPEN_SEARCH
 }
 
 pub fn symbol_picker(e: *Editor) -> bool {
     let r = e.language.last
-    r != null && r.action.kind == lsp.SYMBOLS
+    r != null && lsp.symbol_list(r.action.kind)
+}
+
+pub fn workspace_picker(e: *Editor) -> bool {
+    let r = e.language.last
+    (e.prompt == SEARCH_SYMBOLS && e.call_kind == 0) ||
+        (e.prompt == LOCATIONS && r != null && r.action.kind == lsp.WORKSPACE_SYMBOLS)
+}
+
+pub fn call_picker(e: *Editor) -> bool {
+    (e.prompt == SEARCH_SYMBOLS || e.prompt == LOCATIONS) && e.call_kind != 0
 }
 
 // The list grows upward from the footer. Page movement and hit testing
@@ -393,7 +463,22 @@ pub fn search_prompt(mode: i64) -> bool {
     mode == FIND || mode == REPLACE || mode == REPLACE_ALL || mode == WITH
 }
 
+pub fn open_hit(e: *Editor, index: i64) -> *OpenHit {
+    if e.prompt != OPEN_SEARCH || !current_search(e) { return null }
+    let hits = e.matches.hits
+    if index < 0 || index >= e.matches.count || index >= hits.len { return null }
+    let hit = &hits[index]
+    if hit.slot < 0 || hit.slot >= e.buffers.count { return null }
+    let b = e.buffers.items[hit.slot]
+    if !ws.editable(b) || b.d.id != hit.id || b.d.version != hit.version { return null }
+    hit
+}
+
 pub fn suggestion(e: *Editor, index: i64) -> *u8 {
+    if e.prompt == OPEN_SEARCH {
+        let hit = open_hit(e, index)
+        return if hit == null { null } else { ws.name(e.buffers.items[hit.slot]) }
+    }
     let prefix = mem.as_c_string(e.input)
     if e.prompt == COMPLETE || e.prompt == DEFINITIONS || e.prompt == LOCATIONS {
         let item = lsp.choice(&e.language, prefix, index)
@@ -437,20 +522,51 @@ pub fn run(e: *Editor, name: *u8) {
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
     if equal(name, "go-back") { navigate(e, false); return }
     if equal(name, "go-forward") { navigate(e, true); return }
+    let fold = equal(name, "fold-region") || equal(name, "fold-all")
+    if fold || equal(name, "unfold-region") || equal(name, "unfold-all") {
+        if e.pending.len != 0 { return }
+        if e.safe { e.notice = "Language server disabled in safe mode"; return }
+        if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
+        let all = has_suffix(name, "-all")
+        if fold && !d.folds.ready {
+            lsp.request(&e.language, w, if all { lsp.FOLD_ALL } else { lsp.FOLD })
+        } else {
+            lsp.dismiss(&e.language)
+            set_fold(e, d.row, fold, all, true)
+        }
+        return
+    }
+    if equal(name, "find-in-buffers") { find_in_buffers(e); return }
     let shrink = equal(name, "shrink-selection")
     let action = if equal(name, "quick-fix") { lsp.FIX }
+        else if equal(name, "format-source") { lsp.FORMAT }
+        else if equal(name, "rename-symbol") { lsp.PREPARE_RENAME }
         else if shrink || equal(name, "expand-selection") { lsp.EXPAND }
         else if equal(name, "show-signature") { lsp.SIGNATURE }
         else if equal(name, "goto-definition") { lsp.DEFINITION }
         else if equal(name, "goto-type-definition") { lsp.TYPE_DEFINITION }
         else if equal(name, "find-references") { lsp.REFERENCES }
+        else if equal(name, "find-callers") { lsp.CALLERS }
+        else if equal(name, "find-callees") { lsp.CALLEES }
         else if equal(name, "goto-symbol") { lsp.SYMBOLS }
+        else if equal(name, "goto-workspace-symbol") { lsp.WORKSPACE_SYMBOLS }
         else if equal(name, "show-hover") { lsp.HOVER }
         else if equal(name, "complete-symbol") { lsp.COMPLETE } else { 0 }
     if action != 0 {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
         if action == lsp.FIX && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
         if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
+        if action == lsp.WORKSPACE_SYMBOLS || lsp.call_list(action) {
+            if e.pending.len != 0 { return }
+            prompt(e, SEARCH_SYMBOLS)
+            if action == lsp.WORKSPACE_SYMBOLS { workspace_search(e, false) }
+            else {
+                e.call_kind = action
+                lsp.request(&e.language, w, action)
+            }
+            return
+        }
+        if (action == lsp.FORMAT || action == lsp.PREPARE_RENAME) && e.pending.len != 0 { return }
         if action == lsp.EXPAND {
             if e.pending.len == 0 { e.notice = lsp.step_selection(&e.language, w, !shrink) }
             return
@@ -479,9 +595,15 @@ pub fn run(e: *Editor, name: *u8) {
     else if equal(name, "paste") { paste(e) }
     else {
         b.follow = true
-        if equal(name, "undo") { doc.undo(d) }
-        else if equal(name, "redo") { doc.redo(d) }
+        if equal(name, "undo") { e.notice = ws.history(w, false) }
+        else if equal(name, "redo") { e.notice = ws.history(w, true) }
         else if equal(name, "select-all") { doc.move(d, 0, false); doc.move(d, d.size, true) }
+        else if equal(name, "indent-lines") || equal(name, "unindent-lines") {
+            if e.pending.len != 0 { return }
+            let outdent = equal(name, "unindent-lines")
+            mem.reset_arena(e.temp)
+            if !indent.shift(e.temp, d, outdent) { e.notice = "Indentation would exceed 8 MiB" }
+        }
         else if equal(name, "cut") { copy(e, true) }
         else { e.notice = "Unknown command" }
     }
@@ -511,12 +633,49 @@ fn apply_fix(e: *Editor) {
     else { e.notice = "Cannot apply quick fix" }
 }
 
+pub fn rename_fits(e: *Editor, plan: *lsp.Rename) -> bool {
+    e.window.height >= 195 && e.window.width >= 448 && plan.width <= (e.window.width - 116) / tabs.CELL
+}
+
+fn review_key(e: *Editor, code: i64, mods: i64) {
+    let plan = lsp.rename_plan(&e.language, &e.buffers, lsp.RENAME)
+    if e.safe || plan == null {
+        prompt(e, 0)
+        e.notice = "Rename expired. Press F2 to retry"
+        return
+    }
+    if mods != 0 { return }
+    if code == 13 {
+        if !rename_fits(e, plan) || e.pending.len != 0 { return }
+        let message = lsp.apply_rename(&e.language, &e.buffers)
+        prompt(e, 0)
+        e.notice = message
+        return
+    }
+    let last = plan.sites.len - 1
+    if code == ui.UP || code == ui.LEFT { e.menu -= 1 }
+    if code == ui.DOWN || code == ui.RIGHT { e.menu += 1 }
+    if code == ui.PAGE_UP { e.menu -= 10 }
+    if code == ui.PAGE_DOWN { e.menu += 10 }
+    if code == ui.HOME || e.menu < 0 { e.menu = 0 }
+    if code == ui.END || e.menu > last { e.menu = last }
+}
+
 fn accept(e: *Editor) {
+    if e.prompt_error != null || e.paste_id != 0 || e.pending.len != 0 { return }
     let mode = e.prompt
     let text = mem.as_c_string(e.input)
     let n = e.input.len
+    if mode == NEW_NAME {
+        let message = if e.safe { "Language server disabled in safe mode" }
+            else { lsp.submit_rename(&e.language, &e.buffers, text, n) }
+        prompt(e, 0)
+        e.notice = message
+        return
+    }
     if mode == MESSAGE { accept_message(e, text, n); return }
-    if mode == DEFINITIONS || mode == LOCATIONS { follow_location(e, text, e.menu); return }
+    if mode == OPEN_SEARCH { accept_match(e); return }
+    if mode == DEFINITIONS || mode == LOCATIONS { follow_location(e, text, e.menu, false); return }
     if mode == COMPLETE {
         let name = suggestion(e, e.menu)
         let ok = name != null && lsp.complete(&e.language, &e.buffers, name)
@@ -533,55 +692,84 @@ fn accept(e: *Editor) {
     else if mode == OPEN { visit(e, text); }
 }
 
-fn insert(e: *Editor, s: *u8, n: i64) {
-    if n <= 0 || e.prompt == GIT { return }
-    if e.prompt == FIX { prompt(e, 0) }
-    if e.prompt == 0 && !ws.editable(e.buffers.active) { return }
+fn insert(e: *Editor, s: *u8, n: i64) -> bool {
+    if n <= 0 || e.prompt == GIT { return false }
+    if e.prompt == FIX || e.prompt == REVIEW_RENAME { prompt(e, 0) }
+    if e.prompt == 0 && !ws.editable(e.buffers.active) { return false }
     e.dirty = true
     e.notice = null
     e.confirm = 0
     if e.prompt != 0 {
-        if e.prompt_error != null { return }
+        e.open_symbol = false
+        if e.prompt_error != null { return false }
+        if e.prompt == NEW_NAME && (n > 256 - e.input.len || !doc.valid(s, n)) {
+            e.prompt_error = "Name must fit in 256 UTF-8 bytes. Ctrl+U Clear   Esc Cancel"
+            return false
+        }
         if e.prompt == MESSAGE {
             var i = 0
             while i < n {
-                if s[i] < 32 || s[i] == 127 { return }
+                if s[i] < 32 || s[i] == 127 { return false }
                 i += 1
             }
         }
         if n + e.input.len <= 4095 && doc.valid(s, n) {
             mem.append(e.input, s, n)
             e.menu = 0
-        } else if search_prompt(e.prompt) {
+            if e.prompt == OPEN_SEARCH { reset_matches(e) }
+            return true
+        } else {
             e.prompt_error = "Expected UTF-8 up to 4095 bytes. Ctrl+U Clear   Esc Cancel"
         }
     } else {
         let b = e.buffers.active
         b.follow = true
-        if !doc.insert(&b.d, s, n) { e.notice = "Expected UTF-8 text up to 8 MiB" }
+        if doc.insert(&b.d, s, n) { return true }
+        e.notice = "Expected UTF-8 text up to 8 MiB"
     }
+    false
+}
+
+fn clear_input(e: *Editor) {
+    e.prompt_error = null
+    e.input.len = 0
+    e.menu = 0
+    e.pending.len = 0
+    e.after_paste.deadline = 0
+    if e.prompt == OPEN_SEARCH { reset_matches(e) }
 }
 
 fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
+    if (workspace_picker(e) || call_picker(e)) && picker_key(e, code, mods, c) { return }
+    if mods == ui.CTRL && c == 'u' { clear_input(e); e.paste_id = 0; return }
+    if e.prompt_error != null { return }
     if search_prompt(e.prompt) && search_key(e, code, mods, c) { return }
-    if e.prompt == LOCATIONS && location_key(e, code, mods, c) { return }
+    if (e.prompt == LOCATIONS || e.prompt == OPEN_SEARCH) && location_key(e, code, mods) { return }
     if code == 13 { accept(e); return }
     if code == 8 {
-        e.input.len = tui.previous(e.input.data, e.input.len)
+        if (search_prompt(e.prompt) || e.prompt == OPEN_SEARCH) && e.input.len >= 2 && e.input.data[e.input.len - 2] == '\r' &&
+           e.input.data[e.input.len - 1] == '\n' { e.input.len -= 2 }
+        else { e.input.len = tui.previous(e.input.data, e.input.len) }
+        if e.prompt == OPEN_SEARCH { reset_matches(e) }
         e.menu = 0
         return
     }
     if mods == ui.CTRL && c == 'v' {
         paste(e)
-        if search_prompt(e.prompt) && e.paste_id == 0 {
+        if e.paste_id == 0 {
             e.prompt_error = "Clipboard unavailable. Ctrl+U Clear   Esc Cancel"
         }
         return
     }
     if lists_choices(e.prompt) {
+        if e.prompt == OPEN_SEARCH && (code == ui.UP || code == ui.DOWN) {
+            e.matches.enter = false
+            e.matches.follow_end = false
+            if code == ui.UP && e.menu + 1 >= e.matches.count { scan_open_buffers(e); }
+        }
         if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
         if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
-        if code == 9 {
+        if code == 9 && e.prompt != OPEN_SEARCH {
             let name = suggestion(e, e.menu)
             if name != null { e.input.len = 0; mem.append_string(e.input, name); e.menu = 0 }
         }
@@ -603,6 +791,7 @@ fn image_key(e: *Editor, p: *picture.Picture, code: i64, c: u8) {
 }
 
 pub fn key(e: *Editor, code: i64, mods: i64) {
+    cancel_drag(e)
     e.dirty = true
     e.notice = null
     let b = e.buffers.active
@@ -619,7 +808,6 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     if e.prompt == GIT { git_key(e, code, c, mods); return }
     if e.prompt == MESSAGE {
         if code == 27 || (mods == ui.CTRL && c == 'g') { prompt(e, GIT); return }
-        if mods == ui.CTRL && c == 'u' { e.input.len = 0; return }
     }
     if code == 27 && e.confirm != 0 { e.confirm = 0; return }
     if e.prompt == 0 {
@@ -652,6 +840,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         return
     }
     if e.prompt == BUFFERS { picker_event(e, ui.Stroke(code, mods)); return }
+    if e.prompt == REVIEW_RENAME { review_key(e, code, mods); return }
     if e.prompt != 0 {
         prompt_key(e, code, mods, c)
         if code == 13 || code == 8 || code == 9 { return }
@@ -672,6 +861,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             return
         }
         if code == ui.F12 && mods == ui.SHIFT { run(e, "find-references"); return }
+        if code == ui.F1 + 1 && mods == 0 { run(e, "rename-symbol"); return }
         if code == ui.F1 && mods == 0 { run(e, "show-hover"); return }
         if e.host.busy && e.host.reload && (mods & (ui.CTRL | ui.ALT)) != 0 && c >= 'a' && c <= 'z' {
             e.notice = "Loading commands. Try the shortcut again."
@@ -680,17 +870,18 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         b.follow = true
         let extend = (mods & ui.SHIFT) != 0
         let ctrl = (mods & ui.CTRL) != 0
-        if code == ui.LEFT {
-            doc.move(d, if !extend && d.mark != d.point { doc.first(d) } else { doc.previous(d, d.point) }, extend)
+        if code == ui.LEFT || code == ui.RIGHT {
+            let back = code == ui.LEFT
+            let target = if !extend && d.mark != d.point {
+                if back { doc.first(d) } else { doc.last(d) }
+            } else if ctrl { words.edge(d, back) }
+            else if back { doc.previous(d, d.point) } else { doc.next(d, d.point) }
+            doc.move(d, target, extend)
             return
         }
-        if code == ui.RIGHT {
-            doc.move(d, if !extend && d.mark != d.point { doc.last(d) } else { doc.next(d, d.point) }, extend)
-            return
-        }
-        if code == ui.UP || code == ui.DOWN { doc.vertical(d, if code == ui.UP { -1 } else { 1 }, extend); return }
+        if code == ui.UP || code == ui.DOWN { doc.visible_vertical(d, if code == ui.UP { -1 } else { 1 }, extend); return }
         if code == ui.PAGE_UP || code == ui.PAGE_DOWN {
-            doc.vertical(d, if code == ui.PAGE_UP { -rows(e) } else { rows(e) }, extend)
+            doc.visible_vertical(d, if code == ui.PAGE_UP { -rows(e) } else { rows(e) }, extend)
             return
         }
         if code == ui.HOME {
@@ -700,13 +891,28 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             return
         }
         if code == ui.END { doc.move(d, if ctrl { d.size } else { doc.finish(d, d.point) }, extend); return }
-        if code == 8 || code == ui.DELETE { doc.erase(d, code == 8); return }
+        if code == 8 || code == ui.DELETE {
+            if mods == ui.CTRL { words.erase(d, code == 8) }
+            else { doc.erase(d, code == 8) }
+            return
+        }
         if code == 13 {
+            if mods == 0 && has_suffix(b.file.path, ".jhp") {
+                mem.reset_arena(e.temp)
+                if !newline.split(e.temp, d) { e.notice = "Indentation would exceed 8 MiB" }
+                return
+            }
             if doc.use_crlf(d) { insert(e, "\r\n", 2) }
             else { insert(e, "\n", 1) }
             return
         }
-        if code == 9 { insert(e, "\t", 1); return }
+        if code == 9 {
+            if e.pending.len != 0 { return }
+            if mods == ui.SHIFT { run(e, "unindent-lines") }
+            else if mods == 0 && d.point != d.mark { run(e, "indent-lines") }
+            else if mods == 0 { insert(e, "\t", 1) }
+            return
+        }
     }
     if (mods & (ui.CTRL | ui.ALT | ui.SUPER)) == 0 && code <= 0x10ffff && tui.printable(code) {
         var bytes = zeroed([4]u8)
@@ -750,6 +956,7 @@ fn header_release(e: *Editor, x: i64, y: i64) {
 fn click(e: *Editor, x: i64, y: i64) {
     e.pointer_x = x
     e.pointer_y = y
+    if y < tabs.HEIGHT || y >= e.window.height - tabs.FOOTER { cancel_drag(e) }
     if y < tabs.HEIGHT && (e.prompt == 0 || e.prompt == GIT) {
         let target = header_hit(e, x, y)
         if target.action == tabs.Move { ui.begin_move(&e.window); }
@@ -764,6 +971,7 @@ fn click(e: *Editor, x: i64, y: i64) {
            row >= 0 && row < menu_rows(e) &&
            suggestion(e, e.menu + row) != null {
             e.menu += row
+            if e.prompt == OPEN_SEARCH { e.matches.follow_end = false }
             accept(e)
         } else { prompt(e, 0) }
         return
@@ -801,12 +1009,17 @@ fn click(e: *Editor, x: i64, y: i64) {
         terminal_event(e, ui.Click(x, y))
     } else {
         e.dragging = true
-        mouse(e, x, y, (ui.modifiers(&e.window) & ui.SHIFT) != 0)
+        mouse(e, x, y, true)
     }
 }
 
 fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
     if e.prompt == GIT { git_wheel(e, dy); return }
+    if e.prompt == REVIEW_RENAME && dy != 0 {
+        review_key(e, if dy > 0 { ui.DOWN } else { ui.UP }, 0)
+        e.dirty = true
+        return
+    }
     if e.prompt != 0 { return }
     let b = if split(e) { visible(e, e.pointer_y >= divider(e)) } else { e.buffers.active }
     if b.terminal != null {
@@ -830,6 +1043,7 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
             e.dirty = true
             return
         }
+        reveal(e, b)
         scroll(e, b, if lines > 20 { 20 } else if lines < -20 { -20 } else { lines })
     }
 }
@@ -846,6 +1060,7 @@ fn interactive(e: *Editor, y: i64) -> bool {
 
 pub fn event(e: *Editor, ev: ui.Event) {
     if intercept_picker(e, ev) { return }
+    if defer_paste_input(e, ev) { return }
     let b = e.buffers.active
     let term = b.terminal != null && e.prompt == 0
     match ev {
@@ -860,7 +1075,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
                 e.hovering = false
                 e.press = zeroed(tabs.Hit)
                 e.resizing = false
-                e.dragging = false
+                cancel_drag(e)
                 e.terminal_drag = false
                 e.pending.len = 0
             }
@@ -870,11 +1085,11 @@ pub fn event(e: *Editor, ev: ui.Event) {
             e.press = zeroed(tabs.Hit)
             e.pending.len = 0
             if term { e.confirm = 0; e.notice = null; terminal_event(e, ev) }
-            else { insert(e, data, n) }
+            else { insert(e, data, n); }
         }
         ui.Preedit(data, n, begin, end) => {
             if e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
-            if e.prompt == FIX && n > 0 { prompt(e, 0) }
+            if (e.prompt == FIX || e.prompt == REVIEW_RENAME) && n > 0 { prompt(e, 0) }
             if term { terminal_event(e, ev); return }
             e.pending.len = 0
             mem.append(e.pending, data, n)
@@ -887,13 +1102,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if e.paste_id != b.d.id { return }
             e.paste_id = 0
             if term { terminal_event(e, ev) }
-            // An unavailable or oversized offer may arrive with zero bytes.
-            // Never mistake a failed paste for a request to delete matches.
-            else if search_prompt(e.prompt) && n == 0 {
-                e.prompt_error = "Empty or unavailable clipboard. Ctrl+U Clear   Esc Cancel"
-                e.dirty = true
-            }
-            else { insert(e, data, n) }
+            else { finish_paste(e, data, n) }
         }
         ui.Click(x, y) => { e.hovering = true; click(e, x, y) }
         ui.MouseButton(_, down, _, y) => {
@@ -928,7 +1137,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
                 if e.terminal_drag || ui.contains(area, x, y) { terminal_event(e, ev) }
                 else if ui.contains(area, e.pointer_x, e.pointer_y) { terminal_event(e, ui.Leave) }
             }
-            else if e.dragging { mouse(e, x, y, true) }
+            else if e.dragging { mouse(e, x, y, false) }
             e.pointer_x = x
             e.pointer_y = y
         }
@@ -936,7 +1145,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if e.press.action != tabs.None { header_release(e, x, y) }
             else if e.resizing { e.resizing = false }
             else if term && e.terminal_drag { terminal_event(e, ev); e.terminal_drag = false }
-            else if e.dragging { mouse(e, x, y, true); e.dragging = false }
+            else if e.dragging { mouse(e, x, y, false); e.dragging = false }
             e.pointer_x = x
             e.pointer_y = y
         }
@@ -945,20 +1154,59 @@ pub fn event(e: *Editor, ev: ui.Event) {
     }
 }
 
+// If Enter arrived immediately after a paste, take the first result as
+// soon as one exists. A changed query or cancelled prompt drops the request.
+pub fn scan_open_buffers(e: *Editor) -> bool {
+    if e.prompt != OPEN_SEARCH || e.prompt_error != null { return false }
+    let s = &e.matches
+    if !current_search(e) {
+        e.prompt_error = "Text changed. Ctrl+U Clear   Esc Cancel"
+        e.dirty = true
+        return false
+    }
+    if !s.scanning { return false }
+    let count = s.count
+    scan_tabs(e)
+    if count != s.count || !s.scanning { e.dirty = true }
+    if s.follow_end && s.count > 0 { e.menu = s.count - 1 }
+    if s.enter && ((!s.follow_end && s.count != 0) || !s.scanning) { visit_match(e) }
+    e.prompt == OPEN_SEARCH && s.scanning
+}
+
 pub fn poll_language(e: *Editor, now: i64) -> i64 {
     let c = &e.language
     let action = lsp.poll(c, &e.buffers)
     if e.prompt == LOCATIONS && e.pending.len == 0 && !lsp.locations_current(c, &e.buffers, true) {
         expired_locations(e)
     }
+    if e.prompt == NEW_NAME || e.prompt == REVIEW_RENAME {
+        let kind = if e.prompt == NEW_NAME { lsp.PREPARE_RENAME } else { lsp.RENAME }
+        if lsp.rename_plan(c, &e.buffers, kind) == null {
+            prompt(e, 0)
+            e.notice = "Rename expired. Press F2 to retry"
+        }
+    }
     if action != 0 {
         e.dirty = true
         let r = c.last
-        if e.prompt == 0 && e.confirm == 0 {
+        if action == lsp.WORKSPACE_SYMBOLS || lsp.call_list(action) {
+            if e.prompt == SEARCH_SYMBOLS && (action == e.call_kind ||
+                (action == lsp.WORKSPACE_SYMBOLS && workspace_picker(e))) { show_search(e) }
+        } else if e.prompt == 0 && e.confirm == 0 {
             if lsp.is_location(action) && e.pending.len == 0 {
                 show_locations(e, action)
+            } else if (action == lsp.FOLD || action == lsp.FOLD_ALL) && e.pending.len == 0 {
+                if r.fold_error != null { e.notice = r.fold_error }
+                else { set_fold(e, e.buffers.active.d.row, true, action == lsp.FOLD_ALL, true) }
             } else if action == lsp.EXPAND && e.pending.len == 0 {
                 e.notice = lsp.begin_selection(c, &e.buffers)
+            } else if action == lsp.FORMAT && e.pending.len == 0 {
+                e.notice = lsp.apply_format(c, &e.buffers)
+            } else if (action == lsp.PREPARE_RENAME || action == lsp.RENAME) && e.pending.len == 0 && !e.safe {
+                if !r.can_rename { e.notice = "This server does not support checked renames" }
+                else if r.rename.error != null { e.notice = r.rename.error }
+                else if lsp.rename_plan(c, &e.buffers, action) == null { e.notice = "Rename expired. Press F2 to retry" }
+                else { prompt(e, if action == lsp.PREPARE_RENAME { NEW_NAME } else { REVIEW_RENAME }) }
             } else if action == lsp.HOVER {
                 if r.hover == null || length(r.hover) > 2048 { e.notice = "No information at cursor" }
                 else {
@@ -982,7 +1230,12 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
             }
         }
     }
-    lsp.tick(c, &e.buffers, now)
+    let wait = lsp.tick(c, &e.buffers, now)
+    if e.prompt == SEARCH_SYMBOLS && wait < 0 {
+        if c.issue == null && c.last != null && c.last.ok { expired_locations(e) }
+        else { prompt(e, 0) }
+    }
+    wait
 }
 
 pub fn poll_extension(e: *Editor) -> *u8 {
@@ -1022,7 +1275,7 @@ pub fn poll(e: *Editor, timeout: i64) -> ui.Event {
     var fds = zeroed([WATCH_LIMIT]PollFd)
     var watched = zeroed([SESSION_LIMIT]*ws.Buffer)
     var count = 0
-    var wait = timeout
+    var wait = paste_wait(e, timeout)
     let w = &e.buffers
     let total = w.count
     for i in 0..total {

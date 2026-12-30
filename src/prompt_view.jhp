@@ -1,7 +1,8 @@
 // Prompts occupy the status line. Lists grow up from it, with the row
 // Enter would choose nearest the input. Clicks use the same menu_top.
 fn prompt_value(e: *Editor) -> *u8 {
-    if search_prompt(e.prompt) || e.prompt == LOCATIONS {
+    if search_prompt(e.prompt) || e.prompt == LOCATIONS || e.prompt == SEARCH_SYMBOLS ||
+       e.prompt == OPEN_SEARCH || e.prompt == NEW_NAME {
         for i in 0..e.input.len {
             if e.input.data[i] < 32 {
                 let quoted = mem.buffer(e.temp)
@@ -15,6 +16,10 @@ fn prompt_value(e: *Editor) -> *u8 {
 
 fn prompt_title(e: *Editor) -> *u8 {
     if e.prompt == COMMAND { "Command" }
+    else if workspace_picker(e) { "Workspace" }
+    else if call_picker(e) { if e.call_kind == lsp.CALLERS { "Callers" } else { "Callees" } }
+    else if e.prompt == NEW_NAME { "New name" }
+    else if e.prompt == OPEN_SEARCH { "In buffers" }
     else if e.prompt == MESSAGE { "Message" } else if e.prompt == COMPLETE { "Complete" }
     else if e.prompt == DEFINITIONS { "Go to" } else if e.prompt == RENAME { "Rename" }
     else if e.prompt == LOCATIONS { if symbol_picker(e) { "Symbols" } else { "References" } }
@@ -39,7 +44,13 @@ fn location_hint(e: *Editor, room: i64) -> *u8 {
         mem.append_string(b, " of ")
         mem.append_int(b, r.locations)
     } else if r != null && r.symbol_limit { mem.append_string(b, "   Server limit") }
-    let help = if count == 0 { "   Ctrl+U  Clear" }
+    let workspace = workspace_picker(e)
+    let help = if call_picker(e) && count > 0 { "   Enter  Definition    Shift+Enter  Call site" }
+        else if workspace && r != null && r.symbol_limit { "   Ctrl+Enter  Search by name" }
+        else if workspace && r != null && r.symbol_query != null && r.symbol_query[0] != 0 {
+            "   Name search   Ctrl+U  Reset"
+        } else if workspace && e.input.len == 0 { "   Filter by name, kind or file    Enter  Open" }
+        else if count == 0 { "   Ctrl+U  Clear" }
         else if e.input.len == 0 { "    Type to filter    Enter  Open" }
         else { "    Ctrl+U  Clear    Enter  Open" }
     if b.len + length(help) <= room { mem.append_string(b, help) }
@@ -47,6 +58,12 @@ fn location_hint(e: *Editor, room: i64) -> *u8 {
 }
 
 fn prompt_hint(e: *Editor, room: i64) -> *u8 {
+    if e.prompt == SEARCH_SYMBOLS {
+        return if e.open_symbol { "Opening first match..." }
+            else if call_picker(e) { "Checking direct calls..." } else { "Searching open files..." }
+    }
+    if e.prompt == NEW_NAME { return if room >= 34 { "Ctrl+U  Clear    Enter  Preview" } else { "Enter  Preview" } }
+    if e.prompt == OPEN_SEARCH { return open_hint(e, room) }
     if e.prompt == LOCATIONS { return location_hint(e, room) }
     if e.prompt == COMMAND { return if suggestion(e, e.menu) == null { "No matches" } else { "Tab  Complete    Enter  Run" } }
     if e.prompt == FIND { return if room >= 49 { "Enter  Next    Shift+Enter  Previous    F3  Repeat" } else { "Enter  Next" } }
@@ -66,6 +83,17 @@ fn prompt_hint(e: *Editor, room: i64) -> *u8 {
     mem.join(e.temp, action, navigation)
 }
 
+fn choice_hint(e: *Editor, item: *lsp.Choice) -> *u8 {
+    if (!workspace_picker(e) && !call_picker(e)) || item.target == null { return item.detail }
+    let b = mem.buffer(e.temp)
+    var split = 0
+    while item.detail[split] != 0 && item.detail[split] != ':' { split += 1 }
+    mem.append(b, item.detail, split)
+    quote_bytes(b, item.target.path, length(item.target.path))
+    mem.append_string(b, item.detail + split)
+    mem.as_c_string(b)
+}
+
 fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
     let w = &e.window
     let top = menu_top(e, row)
@@ -78,9 +106,10 @@ fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
     let index = e.menu + row
     let number = mem.int_string(e.temp, index + 1)
     if !label(e, 54 - length(number) * CELL, y, number, if active { TEXT } else { QUIET }) { return false }
-    let path = e.prompt == LOCATIONS && !symbol_picker(e)
+    if e.prompt == OPEN_SEARCH { return open_row(e, index, y, name, color) }
+    let path = e.prompt == LOCATIONS && !symbol_picker(e) && !call_picker(e)
     let detail = if e.prompt == COMMAND { binding(e, name) } else if path { "" }
-        else { lsp.choice(&e.language, mem.as_c_string(e.input), index).detail }
+        else { choice_hint(e, lsp.choice(&e.language, mem.as_c_string(e.input), index)) }
     let hint = tabs.shorten(e.temp, detail, (w.width / 2 - 18) / CELL, true)
     let right = w.width - 14 - tui.width(hint, length(hint)) * CELL
     let title = tabs.shorten(e.temp, name, (right - 84) / CELL, path || e.prompt == DEFINITIONS)
@@ -90,11 +119,22 @@ fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
 
 fn menu(e: *Editor, y: i64) -> bool {
     let w = &e.window
+    if e.prompt == REVIEW_RENAME { return rename_preview(e, y) }
+    if e.prompt == NEW_NAME {
+        let plan = lsp.rename_plan(&e.language, &e.buffers, lsp.PREPARE_RENAME)
+        let row = menu_top(e, 0)
+        if plan == null { return label(e, 14, y, "Rename expired. Esc  Close", YELLOW) }
+        if !ui.fill(w, ui.rect(0, row - 1, w.width, 1), RULE) ||
+            !ui.fill(w, ui.rect(0, row, w.width, MENU_ROW), PANEL) ||
+            !label(e, 14, row + 2, "Rename", BLUE) ||
+            !clipped(e, 96, row + 2, w.width - 112, plan.before, TEXT) { return false }
+    }
     if e.prompt_error != null { return clipped(e, 14, y, w.width - 28, e.prompt_error, YELLOW) }
     let title = prompt_title(e)
     let text = prompt_value(e)
     let cols = tui.width(text, length(text))
-    let left = if e.prompt == REPLACE_ALL || e.prompt == LOCATIONS { 120 } else { 96 }
+    let left = if e.prompt == REPLACE_ALL || e.prompt == LOCATIONS ||
+        e.prompt == SEARCH_SYMBOLS || e.prompt == OPEN_SEARCH { 120 } else { 96 }
     let full = (cols + tui.width(e.pending.data, e.pending.len)) * CELL
     let offset = if left + 18 + full > w.width { w.width - 18 - full } else { left }
     if !cells(e, 14, y, title, TEXT, e.strong) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
@@ -114,6 +154,91 @@ fn menu(e: *Editor, y: i64) -> bool {
         i += 1
     }
     i == 0 || ui.fill(w, ui.rect(0, menu_top(e, i - 1) - 1, w.width, 1), RULE)
+}
+
+// Draw only the selected occurrence's line. A reviewed plan has already
+// checked every document version, so the original bytes are still available.
+fn rename_source(e: *Editor, y: i64, site: lsp.RenameSite, name: *u8) -> bool {
+    let buffer = ws.by_id(&e.buffers, site.id)
+    if buffer == null { return false }
+    let d = &buffer.d
+    let end = site.start + length(name)
+    let right = e.window.width - 16
+    let space = (right - 96) / CELL - tui.width(name, length(name))
+    var start = site.start
+    var before = 0
+    let line = start - site.column
+    while start > line && before < space / 2 {
+        let p = doc.previous(d, start)
+        let width = doc.glyph(d, p, 0).cells
+        if before + width > space / 2 { break }
+        before += width
+        start = p
+    }
+    var x = 96
+    if start > line && before < space {
+        if !label(e, x, y, "…", QUIET) { return false }
+        x += CELL
+    }
+    var p = start
+    while p < d.size && *doc.at(d, p) != '\n' && *doc.at(d, p) != '\r' {
+        let g = doc.glyph(d, p, 0)
+        let width = g.cells * CELL
+        if p >= end && x + width + CELL > right { return x + CELL > right || label(e, x, y, "…", QUIET) }
+        let box = ui.rect(x, y, width, CH)
+        if p >= site.start && p < end {
+            if !ui.fill(&e.window, box, SELECTION) ||
+                !ui.cell_text(&e.window, e.strong, box, doc.at(d, p), g.bytes, TEXT) { return false }
+        } else if g.safe && !ui.cell_text(&e.window, e.small, box, doc.at(d, p), g.bytes, SECONDARY) {
+            return false
+        }
+        p += g.bytes
+        x += width
+    }
+    true
+}
+
+fn rename_preview(e: *Editor, y: i64) -> bool {
+    let w = &e.window
+    let plan = lsp.rename_plan(&e.language, &e.buffers, lsp.RENAME)
+    if plan == null { return label(e, 14, y, "Rename expired. Esc  Close", YELLOW) }
+    if !rename_fits(e, plan) { return label(e, 14, y, "Enlarge window to review. Esc  Cancel", YELLOW) }
+    let sites = plan.sites
+    let index = e.menu
+    if index < 0 || index >= sites.len { return false }
+    let site = sites[index]
+    let where = mem.buffer(e.temp)
+    quote_bytes(where, site.path, length(site.path))
+    mem.push(where, ':')
+    mem.append_int(where, site.line + 1)
+    mem.push(where, ':')
+    mem.append_int(where, site.column + 1)
+    let name = tabs.shorten(e.temp, mem.as_c_string(where), (w.width - 112) / CELL, true)
+    let counter = mem.buffer(e.temp)
+    mem.append_int(counter, index + 1)
+    mem.push(counter, '/')
+    mem.append_int(counter, sites.len)
+    mem.append_string(counter, " in ")
+    mem.append_int(counter, plan.changes.len)
+    mem.append_string(counter, if plan.changes.len == 1 { " file" } else { " files" })
+    let room = (w.width - 48) / CELL - counter.len
+    let help = if room >= 50 { "Up/Down  Review    Enter  Apply all    Esc  Cancel" }
+        else if room >= 30 { "Enter  Apply all   Esc  Cancel" } else { "Enter Apply   Esc Cancel" }
+    let top = menu_top(e, 3)
+    let source = menu_top(e, 2)
+    let before = menu_top(e, 1)
+    let after = menu_top(e, 0)
+    ui.fill(w, ui.rect(0, top - 1, w.width, 1), RULE) &&
+        ui.fill(w, ui.rect(0, top, w.width, MENU_ROW), PANEL) &&
+        ui.fill(w, ui.rect(0, source, w.width, MENU_ROW), CANVAS) &&
+        ui.fill(w, ui.rect(0, before, w.width, MENU_ROW), REMOVED) &&
+        ui.fill(w, ui.rect(0, after, w.width, MENU_ROW), ADDED) &&
+        label(e, 14, top + 2, "Location", BLUE) && label(e, 96, top + 2, name, TEXT) &&
+        label(e, 14, source + 2, "Source", SECONDARY) && rename_source(e, source + 2, site, plan.before) &&
+        label(e, 14, before + 2, "Before", RED) && label(e, 96, before + 2, plan.before, TEXT) &&
+        label(e, 14, after + 2, "After", GREEN) && label(e, 96, after + 2, site.text, TEXT) &&
+        cells(e, 14, y, mem.as_c_string(counter), TEXT, e.strong) &&
+        label(e, w.width - 14 - length(help) * CELL, y, help, SECONDARY)
 }
 
 fn fix_preview(e: *Editor, y: i64) -> bool {

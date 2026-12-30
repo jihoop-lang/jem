@@ -1,0 +1,116 @@
+// Included by editor.jhp. Inspect the live gap buffers on the UI thread.
+// Hold offsets and versions only. Tabs still own their text and history.
+struct OpenHit {
+    slot: i64, id: i64, version: i64, pos: doc.SearchPosition
+}
+
+struct OpenSearch {
+    hits: [var]OpenHit, count: i64, truncated: bool, scanning: bool, enter: bool
+    origin: i64, version: i64, tabs: i64, sequence: i64, follow_end: bool
+    index: i64, cursor: doc.SearchPosition
+}
+
+fn reset_matches(e: *Editor) {
+    let s = &e.matches
+    s.count = 0
+    s.truncated = false
+    s.scanning = e.input.len != 0
+    s.enter = false
+    s.follow_end = false
+    s.origin = ws.index(&e.buffers, e.buffers.active)
+    s.version = e.buffers.active.d.version
+    s.tabs = e.buffers.count
+    s.sequence = e.buffers.sequence
+    s.index = 0
+    s.cursor = zeroed(doc.SearchPosition)
+    e.menu = 0
+}
+
+// A command sent before the prompt opened may finish while scanning.
+fn current_search(e: *Editor) -> bool {
+    let s = &e.matches
+    let w = &e.buffers
+    s.tabs == w.count && s.sequence == w.sequence && s.origin >= 0 && s.origin < w.count &&
+        w.items[s.origin] == w.active && s.version == w.active.d.version
+}
+
+fn find_in_buffers(e: *Editor) {
+    if e.pending.len != 0 { return }
+    let d = &e.buffers.active.d
+    prompt(e, OPEN_SEARCH)
+    let n = doc.last(d) - doc.first(d)
+    if n > 0 && n <= 4095 {
+        mem.reserve(e.input, n)
+        doc.copy(d, doc.first(d), doc.last(d), e.input.data)
+        e.input.len = n
+        reset_matches(e)
+    }
+}
+
+// Search the active buffer first, then the other tabs in tab order.
+// Bound the work between input and PTY polls, even for an absent query.
+fn scan_tabs(e: *Editor) {
+    let w = &e.buffers
+    let s = &e.matches
+    if s.hits.len == 0 { s.hits = mem.alloc_slice(OpenHit, w.arena, 1024) }
+    let hits = s.hits
+    mem.reset_arena(e.temp)
+    var q = doc.pattern(e.input.data, e.input.len, e.temp)
+    var budget = SEARCH_STEP
+    let stop = s.index + 32
+    while s.index < w.count && s.index < stop && budget > 0 {
+        let slot = if s.index == 0 { s.origin } else if s.index <= s.origin { s.index - 1 } else { s.index }
+        let b = w.items[slot]
+        let d = &b.d
+        if ws.editable(b) {
+            let before = s.cursor.offset
+            let limit = before + budget
+            while s.cursor.offset < d.size && s.cursor.offset < limit {
+                let pos = doc.next_match(d, &q, &s.cursor, limit)
+                if pos.offset < 0 { break }
+                let i = s.count
+                if i < 0 || i >= hits.len {
+                    s.truncated = true
+                    s.scanning = false
+                    return
+                }
+                hits[i] = OpenHit { slot, id: d.id, version: d.version, pos }
+                s.count += 1
+            }
+            budget -= s.cursor.offset - before
+            if s.cursor.offset < d.size { return }
+        }
+        s.cursor = zeroed(doc.SearchPosition)
+        s.index += 1
+    }
+    s.scanning = s.index < w.count
+}
+
+fn visit_match(e: *Editor) {
+    let s = &e.matches
+    s.enter = false
+    if s.count == 0 || e.pending.len != 0 || e.paste_id != 0 || e.prompt_error != null { return }
+    let hit = open_hit(e, e.menu)
+    if hit == null {
+        e.prompt_error = "Text changed. Ctrl+U Clear   Esc Cancel"
+        return
+    }
+    let b = e.buffers.items[hit.slot]
+    let source = doc.bookmark(&e.buffers.active.d)
+    remember(b.query, e.input)
+    doc.move(&b.d, hit.pos.offset, false)
+    doc.move(&b.d, hit.pos.offset + e.input.len, true)
+    if source.id != b.d.id || source.point != b.d.point || source.mark != b.d.mark {
+        remember_jump(&e.navigation, source, &b.d)
+    }
+    lsp.dismiss(&e.language)
+    select_buffer(e, b)
+    b.follow = true
+}
+
+fn accept_match(e: *Editor) {
+    if (e.matches.count == 0 || e.matches.follow_end) && e.matches.scanning {
+        e.matches.enter = true
+        scan_open_buffers(e);
+    } else { visit_match(e) }
+}

@@ -1,5 +1,11 @@
 // Live language server, including unsaved imports, completions and quick fixes.
 pub import "lsp.jhp" as lsp
+// Checked symbol renaming across unsaved Jihoop buffers.
+pub import "rename.jhp" as rename
+// Live workspace symbol search across open files.
+pub import "workspace_symbols.jhp" as workspace_symbols
+// Direct call hierarchy, including unsaved sources and unopened imports.
+pub import "calls.jhp" as calls
 // Native Linux executables.
 pub import "compile.jhp" as compile
 // Wayland interaction on a private jway display.

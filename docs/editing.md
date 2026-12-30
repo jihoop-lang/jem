@@ -4,11 +4,17 @@ Open `examples/hello.jhp` with Ctrl+O. Create a note with Ctrl+N and paste a lin
 
 ## Choose and close a buffer
 
-`jem [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
+`jem [--buffer-title] [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
 `*scratch*`. Safe mode disables extensions and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
 position and undo/redo history. Reopening a path returns to that buffer.
+
+Jem uses the Wayland application ID `io.github.jihoop-lang.jem`. By default
+the window title stays `Jem`. Run `jem --buffer-title main.jhp` to show
+`main.jhp — Jem` in the window switcher. The title follows the active tab,
+including custom names and duplicate suffixes. Unsaved edits add a leading
+`* ` until you save or undo back to the saved version.
 
 Hover over a tab to see its path in the status line. The four controls at
 the right open a terminal, Git, the buffer list and the command list.
@@ -49,43 +55,142 @@ Closing a modified buffer or a live session requires a second close.
 Quitting checks all buffers, including hidden ones. Escape cancels a warning.
 Closing the final buffer leaves a fresh scratch buffer.
 
+### Find text in open buffers
+
+Open `examples/square.jhp` and `examples/math.jhp` in the same Jem window.
+In `square.jhp`, press **Alt+F** (`find-in-buffers`) and type `square`.
+The first two matches are the import and the call. Press **End**, then
+**Enter** to select the definition in `math.jhp`. **Alt+Left** returns
+to the original cursor or selection. **Alt+Right** revisits the match.
+
+![Searching two tabs for 한글, including a line still unsaved in 준비물.md](@/open-search.png)
+
+Jem searches the active text first, then other text tabs in order. This
+includes scratch buffers and unsaved edits, even in safe mode. It skips
+images and terminals and leaves closed files alone. Searches are exact,
+case-sensitive and match whole display characters.
+
+- Select text before **Alt+F** to start with that query, up to 4,095 UTF-8
+  bytes. **Ctrl+U** clears it. **Ctrl+V** can paste several lines.
+- Each row shows the buffer name, line and UTF-8 byte column, starting at
+  1. Use ↑/↓, Page Up/Down, Home or End. Click a row or press **Enter**.
+  **Escape** cancels without moving. **F3** repeats the search in the
+  chosen buffer.
+- `...` after the count means Jem is still searching. `1024+` means the
+  list holds the first 1,024 non-overlapping results. Type more to narrow
+  the search across all open text.
+
 ## Editing shortcuts and safe saves
 
 Use **Alt+X** to look up a command and its current shortcut.
 Find and Replace highlight matching text as you type. Press **Escape**
 to leave the preview and keep your original selection.
 
+Press **Ctrl+V** and then **Ctrl+S** to save the pasted text right away.
+In Find or Save As, **Enter** waits for the pasted query or path. If
+the prompt cannot accept the text, press **Ctrl+U** to clear it and retry.
+Switching buffers, losing focus or pressing **Escape** cancels a pending
+paste and the edits queued behind it. The wait ends after five seconds.
+
 | Keys | Action |
 | --- | --- |
 | Ctrl+S, Ctrl+Shift+S | Save the current file, save to a new path |
 | Alt+X, Ctrl+P or click Commands | Find a command by prefix. Use arrows, Tab and Enter |
 | Ctrl+F | Find exact text. Enter searches forward and Shift+Enter searches backward |
+| Alt+F | Find text across open files and unsaved notes |
 | F3, Shift+F3 | Repeat the last search in this buffer, forward or backward |
 | Ctrl+H, Ctrl+Shift+H | Replace one match or preview and replace all matches |
 | Arrows, Home, End, Page Up/Down | Move. Hold Shift to select. Ctrl+Home/End moves to either end |
+| Ctrl+Left/Right, Ctrl+Shift+Left/Right | Move or extend the selection by a word |
+| Ctrl+Backspace, Ctrl+Delete | Delete the selection or one word to the left or right |
 | Ctrl+A, Ctrl+C/X/V | Select all, copy, cut, paste |
+| Tab, Shift+Tab | Indent selected lines, unindent the selection or current line |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
 | Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
+| Enter, Shift+Enter | Indent a new Jihoop line, insert a plain line break |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
+
+In `let 이름_2 = 42`, start at the left and press **Ctrl+Right** twice.
+**Ctrl+Shift+Left** selects `이름_2`. Word commands skip adjacent spaces
+and stop at the edge of a name or punctuation run. A line break takes
+one step, even with CRLF. **Ctrl+Z** restores a deleted word in one step.
+
+Select several lines and press **Tab**. Jem adds four spaces to each
+line, or one tab to a line that already starts with a tab. It skips blank
+lines and a final line selected only up to its first column.
+**Shift+Tab** removes up to one four-column tab stop. **Ctrl+Z** undoes
+the whole edit.
+
+With no selection, **Tab** inserts a literal tab at the caret. To shift the
+current line, use **Alt+X** and run `indent-lines` or `unindent-lines`.
 
 Press **Ctrl+Shift+H**, type the text to find and press **Enter**. Check
 the match count, type the replacement in **All with** and press **Enter**.
 **Ctrl+Z** undoes the whole batch. Save separately with **Ctrl+S**.
 Search is case-sensitive and skips partial characters such as `👩` in `👩‍⚕️`.
 
+Try pasting `Aᆨ 한` into a scratch buffer. Press **Backspace** to remove
+the three jamo that form the last syllable. Remove the space and press
+**Backspace** again. The stray final consonant disappears and `A` stays.
+**Ctrl+Z** restores the exact bytes of each edit. Search distinguishes
+the three jamo in `한` from the single precomposed character `한`.
+
+When a language server location falls inside a displayed character,
+Jem jumps to its start. Quick fixes require both ends of the proposed
+change to land on character boundaries.
+
 Select several lines through their last line break. **Ctrl+D** duplicates
 the block without an extra blank line, and **Ctrl+Shift+C** comments only
 the selected lines. **Alt+X** → `sort-lines` sorts their contents while
 keeping each LF or CRLF in place.
 
-Mouse selection and wheel scrolling work in the text area. IME preedit
-stays outside undo history. The editor uses tui's common cluster boundaries
-for Hangul, accents and joined emoji. Font coverage and complex shaping
+Double-click to select a word. Triple-click to select the whole line,
+including its line ending. Hold the button on the last click and drag
+to extend the selection by words or lines. Use the wheel to scroll.
+
+IME preedit stays outside undo history. The editor uses tui's common cluster
+boundaries for Hangul, accents and joined emoji. Font coverage and complex shaping
 follow gui. Only Jihoop (`.jhp`) files receive
 syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
+
+### Make room for a function body
+
+In a `.jhp` file, type `fn demo() {}` and press **Left** once. Press
+**Enter** between the braces and type `println(42)`. You should have three
+lines.
+
+```jihoop
+fn demo() {
+    println(42)
+}
+```
+
+**Enter** copies the current indentation. After `{`, `(` or `[` in code,
+Jem adds four spaces, or one tab if the line begins with a tab. A trailing
+comment can follow the opener. If the matching closer is next, Jem puts
+it on its own line and leaves the cursor inside. **Ctrl+Z** undoes the
+line break and the indentation together, restoring any selection.
+
+Use **Shift+Enter** for a plain line break. Newlines inside strings and
+in other file types stay plain. Pasting preserves the original bytes.
+This also works in safe mode.
+
+### Tell code from example text
+
+Run `jem --safe-mode examples/snippet.jhp`. Three lines look like a
+definition of `total`. Line 3 is inside a block comment, line 6 defines
+the function and line 9 is part of a raw string.
+
+![A gray italic draft, the active definition and a green raw string in Jem](@/multiline.png)
+
+The inner `/* ... */` on line 2 leaves the outer comment open. Try
+deleting the first `*` on line 1. Line 3 now has the same colors as
+line 6. Press **Ctrl+Z** to put it back. Jem keeps track of delimiters
+outside the viewport, including those past the right edge. These colors
+work without starting the language server.
 
 ## Jihoop language tools
 
@@ -100,9 +205,16 @@ program unexecuted. Safe mode disables this integration.
 | F12 | `goto-definition` | Open a declaration, including a function from another open module |
 | Ctrl+F12 | `goto-type-definition` | Visit the declaration of the inferred struct or enum |
 | Shift+F12 | `find-references` | List uses of the name at the cursor |
+| Alt+I | `find-callers` | Find functions that call this function |
+| Alt+O | `find-callees` | Find functions this function calls |
+| F2 | `rename-symbol` | Preview a new name across open files |
 | Ctrl+Shift+O | `goto-symbol` | Filter declarations in the current file |
+| Ctrl+T | `goto-workspace-symbol` | Search all open Jihoop files for a declaration |
 | Ctrl+E | `expand-selection` | Select the next enclosing part of the code |
 | Ctrl+Shift+E | `shrink-selection` | Restore the previous selection or cursor |
+| Ctrl+Shift+F | `format-source` | Format selected lines or the whole `.jhp` buffer |
+| `Ctrl+[`, `Ctrl+]` | `fold-region`, `unfold-region` | Fold the current block or reopen it at its first line |
+| `Ctrl+Shift+[`, `Ctrl+Shift+]` | `fold-all`, `unfold-all` | Fold or open all regions in the current file |
 | Alt+Left, Alt+Right | `go-back`, `go-forward` | Return to a previous code location or revisit a jump |
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Shift+Space | `show-signature` | Highlight the active parameter in a call |
@@ -125,9 +237,109 @@ to select `4`, again for `(4)`, and once more for `square(4)`. Press
 Jem keeps the whole selection inside each larger range. Both commands
 preserve undo history and use the language server's `selectionRangeProvider`.
 
+Type `let  answer=42` in a `.jhp` buffer. Select any part of that line and
+press **Ctrl+Shift+F** to get `let answer = 42`. Jem formats complete lines
+and leaves a line out if your selection ends at its first column. With
+no selection, the command formats the whole buffer. Formatted lines can
+change to LF line endings. **Ctrl+Z** restores the text and selection.
+**Ctrl+Y** reapplies the change. Save with **Ctrl+S** when you're ready.
+Formatting needs the language server and is disabled in `--safe-mode`.
+
 To try completion, type `pri` in a Jihoop file, press Ctrl+Space and select `println`.
 Press Escape to dismiss the list or Ctrl+Z after accepting to undo the edit.
 If the name already matches, Jem moves to its end and keeps your redo history.
+
+## Find a declaration in another tab
+
+Open the files you want to search, including any unsaved drafts with a
+`.jhp` path. Press **Ctrl+T** and start typing. The picker waits for the
+server while keeping your input out of the source file.
+
+![Two declarations named score in different files in the Workspace list](@/workspace-symbols.png)
+
+Type `score` to find both functions. Add `logic` to keep the one in
+`logic.jhp`. Each word can match the declaration, kind, path or position.
+You can combine `function` and `:2:` to find functions on line 2.
+Use ↑ and ↓ to choose a row, then **Enter** or a click to open it.
+**Alt+Left** restores the original tab and selection. **Esc** cancels.
+
+If **Server limit** appears, the list may stop at 8,192 declarations or
+about 8 MiB. Enter just a name or part of one and press **Ctrl+Enter**
+to ask the server for a narrower list. **Ctrl+U** clears the search.
+
+## Follow direct calls
+
+Run `jem --lsp examples/checkout.jhp`. Put the cursor on `checkout` on line 5
+and press **Alt+O**. The list has three rows. The two calls to `subtotal`
+share a definition but have different call sites.
+
+![The Callees list for checkout with two calls to subtotal and one to discount](@/call-hierarchy.png)
+
+Type `dis` and press **Enter** or click the row to open the definition of
+`discount`. Now press **Alt+I** to find its callers. Select `checkout` and
+press **Shift+Enter** to jump to the call on line 9. **Alt+Left** restores
+the previous tab and selection. **Esc** closes the list without moving.
+
+You can start filtering while the server is working. Each word matches a
+name, path or position, ignoring case. **Ctrl+U** clears the filter.
+Each row shows the definition's line and UTF-8 byte column, then the call's
+line and byte column. Both start at 1.
+
+Jihoop follows direct calls, including aliases and pipelines, in open
+buffers with unsaved changes and imports it has checked. A top-level
+call belongs to its script. Open other callers to include them. Calls
+through function variables may be absent.
+
+Jem waits for the full reply before showing up to 32,768 call sites.
+Recent servers send up to 4,096 sites at a time. If an older server sends
+one reply too large to read, reconnect with **F1** and try fewer open files.
+
+## Rename a symbol
+
+Open the declaration and all callers you want to edit. The server includes
+unsaved changes. Check other projects separately when changing a public API.
+
+1. Place the cursor on the name or select it. Press **F2**. Type a new
+   identifier of up to 256 UTF-8 bytes. **Ctrl+U** clears the input.
+2. Press **Enter** to check the name. Use ↑ and ↓ or the wheel to inspect
+   each location. **Source** highlights the original occurrence. Compare
+   **Before** and **After**. **Esc** cancels at either step.
+3. Press **Enter** again to change all listed buffers. Review the tabs
+   before saving. Use **Ctrl+S** per file or **Alt+X** → `save-all-buffers`
+   to save all modified files, including unrelated edits.
+
+![Reviewing the call to twice before renaming it to double in two files](@/rename.png)
+
+In `Point { x }`, renaming the local variable to `left` produces
+`Point { x: left }`. Start at the field declaration instead to get
+`Point { left: x }`.
+
+**Ctrl+Z** in any affected buffer undoes the group. **Ctrl+Y** redoes it.
+If the histories no longer line up, for example after another edit or closing
+a tab, Jem changes only the current buffer and shows a notice.
+
+If the server refuses the change, check for errors or name conflicts and
+open any missing files. If an open buffer changes during review, press
+**F2** to start again. Safe mode disables renaming.
+
+## Fold code
+
+Open `examples/folding.jhp` with `--lsp`. Click the arrows next to lines
+3 and 8 to focus on the loop in `main`. The badges show how many lines
+are hidden. The closing braces and original line numbers stay visible.
+
+![The fields and helper body folded in a weekly forecast](@/folding.png)
+
+Press `Ctrl+[` inside a block to fold it and again to fold its parent.
+Use `Ctrl+]` on its first line to open it. Inner folds keep their state.
+Up, Down and page keys skip folded text. **Ctrl+F** still searches the
+entire document. Try finding `peak` to open just the containing block.
+
+When the caret is next to a hidden line, **Delete** at the end of a
+folded header or **Backspace** at the start of the next visible line
+opens the fold first. A selection across a fold includes its text.
+Folding does not change the file or its undo history. Jem uses up to
+8,192 line ranges from the server and supports LF and CRLF line endings.
 
 ## Try a quick fix
 
@@ -190,6 +402,10 @@ selection and deletion treat CRLF as one line break. Enter follows the
 current line's ending, or the previous line's ending on the last line.
 If you remove all line breaks, Jem remembers the first ending from the
 original file. New files start with LF. Pasting keeps the supplied bytes.
+
+Paths can use up to 4,095 bytes, subject to filesystem limits. Jem uses
+a short temporary name, so a filesystem with a 255-byte filename limit
+can save a name containing 85 Hangul syllables.
 
 Open and save use synchronous local file I/O. Saving compares the original
 bytes with the current disk contents before replacing an owned, writable,

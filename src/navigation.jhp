@@ -33,37 +33,119 @@ fn show_locations(e: *Editor, action: i64) {
             else if action == lsp.TYPE_DEFINITION { "No type definition at cursor" }
             else { "No definition at cursor" }
     } else if action == lsp.SYMBOLS || action == lsp.REFERENCES { prompt(e, LOCATIONS) }
-    else if r.offered == 1 { follow_location(e, "", 0) }
+    else if r.offered == 1 { follow_location(e, "", 0, false) }
     else { prompt(e, DEFINITIONS) }
 }
 
 fn expired_locations(e: *Editor) {
+    let workspace = workspace_picker(e)
+    let calls = call_picker(e)
     prompt(e, 0)
-    e.notice = if symbol_picker(e) { "Symbols changed. Press Ctrl+Shift+O to retry." }
+    e.notice = if workspace { "Workspace changed. Press Ctrl+T to retry." }
+        else if calls { "Calls changed. Repeat the call hierarchy request." }
+        else if symbol_picker(e) { "Symbols changed. Press Ctrl+Shift+O to retry." }
         else { "References changed. Press Shift+F12 to retry." }
 }
 
-fn follow_location(e: *Editor, filter: *u8, index: i64) {
-    if e.pending.len != 0 { return }
+// Keep early typing in the picker while the worker synchronizes the files.
+// At the server limit, Ctrl+Enter can ask for a narrower list by name.
+fn workspace_search(e: *Editor, narrow: bool) {
+    let size = if narrow { e.input.len } else { 0 }
+    if !lsp.search_workspace(&e.language, &e.buffers, mem.as_c_string(e.input), size) {
+        e.prompt_error = "Name search accepts 256 UTF-8 bytes. Ctrl+U Clear   Esc Cancel"
+        return
+    }
+    e.open_symbol = false
+    e.menu = 0
+    e.prompt = SEARCH_SYMBOLS
+}
+
+fn picker_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
+    let waiting = e.prompt == SEARCH_SYMBOLS
+    let calls = call_picker(e)
+    let r = e.language.last
+    let scoped = !waiting && r != null && r.symbol_query != null && r.symbol_query[0] != 0
+    e.open_symbol = false
+    if mods == ui.CTRL && c == 'u' {
+        clear_input(e)
+        e.paste_id = 0
+        if !calls && (scoped || waiting) { workspace_search(e, false) }
+        return true
+    }
+    if e.prompt_error != null { return true }
+    if code == 8 && scoped { workspace_search(e, false) }
+    if code != 13 { return false }
+    if e.pending.len != 0 || e.paste_id != 0 { return true }
+    if waiting {
+        e.open_site = calls && mods == ui.SHIFT
+        e.open_symbol = mods == 0 || e.open_site
+        return true
+    }
+    if calls { return false }
+    if mods != 0 {
+        if mods == ui.CTRL && r != null && r.symbol_limit && e.input.len != 0 { workspace_search(e, true) }
+        return true
+    }
+    false
+}
+
+fn show_search(e: *Editor) {
+    let r = e.language.last
+    let problem = if call_picker(e) && !r.can_calls { "This server does not support call hierarchy" }
+        else if workspace_picker(e) && !r.can_workspace_symbols { "This server does not support workspace symbols" }
+        else if r.location_error != null { r.location_error }
+        else if r.offered > 0 { null }
+        else if e.call_kind == lsp.CALLERS { "No direct callers in checked files" }
+        else if e.call_kind == lsp.CALLEES { "No direct calls from this function" }
+        else if r.symbol_query[0] == 0 { "No symbols in open files" } else { null }
+    if problem != null {
+        prompt(e, 0)
+        e.notice = problem
+        return
+    }
+    // The same filter field stays active while the outline arrives.
+    // A slow clipboard offer and its queued Enter still belong to it.
+    if e.after_paste.prompt == SEARCH_SYMBOLS && e.after_paste.deadline != 0 {
+        e.after_paste.prompt = LOCATIONS
+    }
+    e.prompt = LOCATIONS
+    if e.open_symbol && e.pending.len == 0 && e.paste_id == 0 && e.prompt_error == null {
+        follow_location(e, mem.as_c_string(e.input), 0, e.open_site)
+    }
+    e.open_symbol = false
+}
+
+fn jump_to(b: *ws.Buffer, target: *lsp.Location) -> bool {
+    if target.buffer == 0 { return lsp.jump(&b.d, target.line, target.column) }
+    if b.d.id != target.buffer || target.offset < 0 || target.offset >= b.d.size { return false }
+    doc.move(&b.d, target.offset, false)
+    true
+}
+
+fn follow_location(e: *Editor, filter: *u8, index: i64, site: bool) {
+    if e.pending.len != 0 || e.paste_id != 0 || e.prompt_error != null { return }
     let w = &e.buffers
     let list = e.prompt == LOCATIONS
     let valid = lsp.locations_current(&e.language, w, list)
     if list && !valid { expired_locations(e); return }
     let item = if valid { lsp.choice(&e.language, filter, index) } else { null }
     if list && item == null { return }
+    let calls = call_picker(e)
     prompt(e, 0)
     if item == null || item.target == null { e.notice = "No matching definition"; return }
-    let target = item.target
+    let target = if site { item.call } else { item.target }
+    if target == null { e.notice = "No matching call site"; return }
     let count = w.count
-    let b = if symbol_picker(e) { w.active } else { open_buffer(e, target.path) }
+    let b = if target.buffer != 0 { ws.by_id(w, target.buffer) } else { open_buffer(e, target.path) }
     if b == null { return }
     // Validate a newly opened target before leaving the source. A missing
     // file may still be valid if it was already open as an unsaved draft.
     let source = doc.bookmark(&w.active.d)
     if !ws.editable(b) || (w.count != count && !b.file.exists) ||
-        !lsp.jump(&b.d, target.line, target.column) {
+        !jump_to(b, target) {
         if w.count != count { ws.remove(w, b) }
         e.notice = if symbol_picker(e) { "Symbol location has changed" }
+            else if calls { "Call location has changed" }
             else if list { "Reference location has changed" } else { "Definition location has changed" }
         return
     }
@@ -75,15 +157,19 @@ fn follow_location(e: *Editor, filter: *u8, index: i64) {
     b.follow = true
 }
 
-fn location_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
-    if mods == ui.CTRL && c == 'u' {
-        e.input.len = 0
-        e.paste_id = 0
-        e.menu = 0
+fn location_key(e: *Editor, code: i64, mods: i64) -> bool {
+    if code == 13 && mods == ui.SHIFT && call_picker(e) {
+        follow_location(e, mem.as_c_string(e.input), e.menu, true)
         return true
     }
     if code != ui.HOME && code != ui.END && code != ui.PAGE_UP && code != ui.PAGE_DOWN { return false }
-    let count = lsp.location_count(&e.language, mem.as_c_string(e.input))
+    if e.prompt == OPEN_SEARCH {
+        e.matches.enter = false
+        e.matches.follow_end = code == ui.END
+        scan_open_buffers(e);
+    }
+    let count = if e.prompt == OPEN_SEARCH { e.matches.count }
+        else { lsp.location_count(&e.language, mem.as_c_string(e.input)) }
     if count == 0 { return true }
     if code == ui.HOME { e.menu = 0 }
     else if code == ui.END { e.menu = count - 1 }

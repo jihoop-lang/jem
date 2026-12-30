@@ -1,0 +1,79 @@
+// Included by view.jhp. Show the name from the tab strip and a short
+// excerpt around each occurrence. Tabs and line breaks use one cell here.
+fn open_hint(e: *Editor, room: i64) -> *u8 {
+    let s = &e.matches
+    if e.input.len == 0 { return "Find exact text in open buffers" }
+    if s.count == 0 { return if s.scanning { "Searching..." } else { "No matches" } }
+    let hint = mem.buffer(e.temp)
+    mem.append_int(hint, e.menu + 1)
+    mem.push(hint, '/')
+    mem.append_int(hint, s.count)
+    if s.truncated { mem.push(hint, '+') }
+    else if s.scanning { mem.append_string(hint, "...") }
+    let help = "    Enter  Open    Ctrl+U  Clear"
+    if hint.len + length(help) <= room { mem.append_string(hint, help) }
+    mem.as_c_string(hint)
+}
+
+fn excerpt_cells(g: tui.Glyph) -> i64 {
+    if g.safe && g.bytes <= 1024 { g.cells } else { 1 }
+}
+
+fn open_row(e: *Editor, index: i64, y: i64, name: *u8, color: i64) -> bool {
+    let hit = open_hit(e, index)
+    if hit == null { return true }
+    let d = &e.buffers.items[hit.slot].d
+    let pos = hit.pos
+    let title = mem.buffer(e.temp)
+    mem.append_string(title, name)
+    mem.push(title, ':')
+    mem.append_int(title, pos.row + 1)
+    mem.push(title, ':')
+    mem.append_int(title, pos.offset - pos.line + 1)
+    let cols = (e.window.width - 96) / CELL
+    let file = if cols > 90 { 36 } else { cols * 2 / 5 }
+    let location = tabs.shorten(e.temp, mem.as_c_string(title), file, true)
+    if !cells(e, 70, y, location, color, if index == e.menu { e.strong } else { e.small }) { return false }
+    var x = 70 + (file + 2) * CELL
+    var room = cols - file
+    var before = if room > 48 { 16 } else { room / 3 }
+    var p = pos.offset
+    // On very long lines, avoid walking arbitrarily far back through
+    // combining marks. The excerpt can start directly at the hit.
+    if p - pos.line <= 512 {
+        while p > pos.line && before > 1 {
+            let prev = doc.previous(d, p)
+            before -= excerpt_cells(doc.glyph(d, prev, 0))
+            if before < 1 { break }
+            p = prev
+        }
+    }
+    if p > pos.line {
+        if !label(e, x, y, "…", SECONDARY) { return false }
+        x += CELL
+        room -= 1
+    }
+    let end = pos.offset + e.input.len
+    while p < d.size && room > 0 {
+        let ch = *doc.at(d, p)
+        if p >= end && (ch == '\n' || ch == '\r') { break }
+        let g = doc.glyph(d, p, 0)
+        let width = excerpt_cells(g)
+        if width > room { break }
+        let matched = p >= pos.offset && p < end
+        let ink = if matched { YELLOW } else { color }
+        if !g.safe || g.bytes > 1024 {
+            let symbol = if ch == '\t' { "→" } else if ch == '\r' || ch == '\n' { "↵" } else { "…" }
+            if !label(e, x, y, symbol, ink) { return false }
+        } else {
+            let box = ui.rect(x, y, width * CELL, CH)
+            if !ui.cell_text(&e.window, if matched { e.strong } else { e.small }, box, doc.at(d, p), g.bytes, ink) {
+                return false
+            }
+        }
+        x += width * CELL
+        room -= width
+        p += g.bytes
+    }
+    true
+}
