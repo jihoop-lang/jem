@@ -190,7 +190,7 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     while i < argc {
         let arg = argv[i]
         if flags && equal(arg, "--help") { put(1, usage()); return 0 }
-        if flags && equal(arg, "--version") { println("jem 0.8.0"); return 0 }
+        if flags && equal(arg, "--version") { println("jem 0.9.0"); return 0 }
         if flags && equal(arg, "--") { flags = false }
         else if flags && equal(arg, "--safe-mode") { safe = true }
         else if flags && equal(arg, "--buffer-title") { buffer_title = true }

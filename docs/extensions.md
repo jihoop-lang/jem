@@ -2,7 +2,7 @@
 
 ## Set up the commands
 
-Jem 0.8.0 keeps the typed callbacks introduced in 0.4.0. If you are
+Jem 0.9.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
 `command(jem, name, callback)`. Use Jihoop 0.26.0 or later to run them.
