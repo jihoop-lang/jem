@@ -39,23 +39,31 @@ pub fn same(a: *Bar, b: *Bar) -> bool {
     true
 }
 
-fn logo(p: *ui.Paint) {
-    // The folded top corner and the J share one continuous stroke.
+fn logo(p: *ui.Paint, l: *layout.Layout) {
     ui.round(p, g.rect(15, 13, 26, 26), 7, ui.MINT)
     ui.fill(p, g.rect(26, 19, 8, 3), ui.DARK)
     ui.fill(p, g.rect(30, 22, 3, 7), ui.DARK)
     ui.line(p, 31, 29, 28, 32, 3, ui.DARK)
     ui.line(p, 28, 32, 24, 32, 3, ui.DARK)
     ui.line(p, 24, 32, 21, 29, 3, ui.DARK)
-    ui.label(p, g.rect(51, 0, 54, 52), g.BOLD, 20, ui.FG, "Jem", -1)
+    let x = if l.width >= 260 { 100 } else { 55 }
+    if l.width >= 260 { ui.label(p, g.rect(51, 0, 54, 52), g.BOLD, 20, ui.FG, "Jem", -1) }
+    ui.line(p, x - 4, 24, x, 28, 2, ui.DIM)
+    ui.line(p, x, 28, x + 4, 24, 2, ui.DIM)
+    if l.width >= 672 {
+        let cap = g.rect(118, 17, 48, 18)
+        ui.round(p, cap, 4, ui.SOFT)
+        ui.label(p, cap, g.MONO_BOLD, 11, ui.DIM, "Ctrl P", 0)
+    }
 }
 
 fn action(p: *ui.Paint, r: g.Rect, name: str, key: str) {
     if r.width == 0 { return }
-    ui.label(p, g.rect(r.x, r.y, r.width - 24, r.height), g.REGULAR, 14, ui.FG, label(p.ko, name), 0)
-    let cap = g.rect(r.x + r.width - 24, r.y + 6, 18, 18)
+    if r.width < 100 { ui.label(p, r, g.REGULAR, 14, ui.FG, label(p.ko, name), 0); return }
+    ui.label(p, g.rect(r.x, r.y, 54, r.height), g.REGULAR, 14, ui.FG, label(p.ko, name), 0)
+    let cap = g.rect(r.x + r.width - 48, r.y + 6, 48, 18)
     ui.round(p, cap, 4, ui.SOFT)
-    ui.label(p, cap, g.MONO_BOLD, 11, ui.DIM, key, 0)
+    ui.label(p, cap, g.MONO_BOLD, 11, ui.DIM, format(p.temp, f"Ctrl {key}"), 0)
 }
 
 fn file_tab(p: *ui.Paint, l: *layout.Layout, state: *Bar, i: i64, name: str) {
@@ -92,7 +100,7 @@ pub fn toolbar(p: *ui.Paint, l: *layout.Layout, state: *Bar, header: bool) {
     if l.header.height > 0 && header {
         ui.damage(p, l.header)
         ui.fill(p, l.header, ui.HEADER)
-        logo(p)
+        logo(p, l)
         action(p, l.open, "Open", "O")
         action(p, l.find, "Find", "F")
         action(p, l.check, "Check", "B")
@@ -216,12 +224,13 @@ fn hint(p: *ui.Paint, x: i64, y: i64, name: str, key: str) {
 
 pub fn welcome(p: *ui.Paint, l: *layout.Layout) {
     let x = (l.width - 240) / 2
-    let y = l.paper.y + (l.paper.height - 152) / 2
+    let y = l.paper.y + (l.paper.height - 184) / 2
     if x < 60 || y < l.text.y + l.step + 12 { return }
     ui.label(p, g.rect(x, y, 240, 34), g.BOLD, 20, ui.FG, label(p.ko, "Start typing"), -1)
     hint(p, x, y + 50, "Open a file", "Ctrl O")
     hint(p, x, y + 82, "한국어 두벌식", "Ctrl K")
-    hint(p, x, y + 114, "Save as", "Ctrl S")
+    hint(p, x, y + 114, "Save", "Ctrl S")
+    hint(p, x, y + 146, if p.ko { "명령 찾기" } else { "Commands" }, "Ctrl P")
 }
 
 pub fn confirmation(p: *ui.Paint, l: *layout.Layout, e: *ed.Editor) {

@@ -1,7 +1,14 @@
 import gui.jihoox as g
 import std.arena as mem
 import std.testing { expect, expect_equal }
-import std.task { Context }
+import std.task { Context, capture }
+import std.text { trim }
+import std.slice { clone }
+import std.string { to_c }
+import "../src/jihoox/events.jhp" as events
+import "../src/jihoox/layout.jhp" as layout
+import "../src/jihoox/view.jhp" as view
+import "../src/buffer.jhp" as doc
 import "../src/jihoox/input.jhp" as ime
 import "../src/jihoox/locale.jhp" as locale
 import "../src/jihoox/check.jhp" as check
@@ -121,4 +128,187 @@ pub fn test_locale() {
     expect_equal(locale.label(true, "Save"), "저장")
     expect_equal(locale.label(true, "File access denied"), "파일 접근 권한이 없습니다")
     expect_equal(locale.label(false, "Save"), "Save")
+}
+
+struct Stage {
+    e: *ed.Editor
+    ev: events.Events
+    view: view.View
+    surface: g.Surface
+    assets: str
+}
+
+fn begin(ctx: *Context) -> *Stage {
+    let s = mem.alloc_one(Stage, ctx.mem)
+    s.e = session(ctx, 65536)
+    s.ev.focus = true
+    let gui = trim(capture(ctx, [ctx.compiler, "path", "gui"]))
+    s.assets = format(ctx.mem, f"{gui}/assets")
+    expect(view.load(&s.view, s.assets))
+    expect(g.offscreen(&s.surface, 744, 560))
+    expect(view.render(&s.view, s.e, &s.ev, &s.surface))
+    s
+}
+
+fn finish(s: *Stage) {
+    check.clear(&s.ev.job)
+    g.release(&s.surface)
+    view.release(&s.view)
+    ws.release(&s.e.files)
+}
+
+fn measure(s: *Stage) -> layout.Layout {
+    layout.measure(s.e, &s.surface, &s.view.fonts, s.ev.job.result.hint != "")
+}
+
+fn dispatch(s: *Stage, event: g.Event) {
+    var l = measure(s)
+    events.dispatch(&s.ev, s.e, &l, event)
+    check.poll(&s.ev.job, s.e)
+}
+
+fn press(s: *Stage, code: i64, mods: i64) {
+    var event = zeroed(g.Event)
+    event.kind = g.KEY
+    event.key = code
+    event.mods = mods
+    if (mods & g.CTRL) == 0 && code < 0x110000 { event.text = code }
+    dispatch(s, event)
+}
+
+fn click(s: *Stage, r: g.Rect) {
+    var event = zeroed(g.Event)
+    event.kind = g.POINTER
+    event.x = r.x + r.width / 2
+    event.y = r.y + r.height / 2
+    event.buttons = g.BUTTON_LEFT
+    dispatch(s, event)
+    event.buttons = 0
+    dispatch(s, event)
+}
+
+// The retained frame must equal a new render, pixel for pixel. Every
+// pixel changed by the frame must be covered by the declared damage.
+fn verify(s: *Stage, partial: bool) {
+    let a = mem.arena()
+    defer mem.release(a)
+    let out = &s.surface
+    let before = clone(u32, a, out.pixels)
+    expect(view.render(&s.view, s.e, &s.ev, out))
+    var expected = zeroed(g.Surface)
+    expect(g.offscreen(&expected, out.width, out.height))
+    defer g.release(&expected)
+    var fresh = zeroed(view.View)
+    expect(view.load(&fresh, s.assets))
+    defer view.release(&fresh)
+    expect(view.render(&fresh, s.e, &s.ev, &expected))
+    let actual = out.pixels
+    let target = expected.pixels
+    expect_equal(actual.len, target.len)
+    var region = g.visible_damage(out)
+    let boxes = g.rectangles(&region)
+    var area = 0
+    for r in boxes { area += r.width * r.height }
+    if partial { expect(area > 0 && area < actual.len / 2) }
+    let width = out.width
+    if width < 1 { expect(false); return }
+    for i in 0..actual.len {
+        if i >= target.len || i >= before.len || actual[i] != target[i] {
+            println("Different pixel", i)
+            expect(false)
+            return
+        }
+        if actual[i] == before[i] { continue }
+        var covered = false
+        for r in boxes {
+            if g.contains(r, i % width, i / width) { covered = true; break }
+        }
+        if !covered { println("Undeclared pixel", i); expect(false); return }
+    }
+}
+
+// Exercise a gap inside a syntax-colored line, retained selection,
+// Hangul over the caret, command filtering and a freed document.
+pub fn test_damage(ctx: *Context) {
+    let s = begin(ctx)
+    defer finish(s)
+    let b = ws.active(&s.e.files)
+    b.source = true
+    let data = "fn hello() {\r\n    println(\"한글\")\r\n}"
+    expect(doc.load(&b.d, to_c(ctx.mem, data), data.len))
+    verify(s, false)
+    press(s, g.DOWN, 0)
+    press(s, g.RIGHT, g.SHIFT)
+    verify(s, true)
+    press(s, 'k' as i64, g.CTRL)
+    press(s, 'g' as i64, 0)
+    verify(s, true)
+    press(s, 'k' as i64, 0)
+    verify(s, true)
+    press(s, 'k' as i64, g.CTRL)
+    verify(s, true)
+    click(s, measure(s).menu)
+    expect(s.ev.menu.shown)
+    verify(s, false)
+    press(s, 'n' as i64, 0)
+    verify(s, true)
+    press(s, 'e' as i64, 0)
+    press(s, g.ENTER, 0)
+    expect(!s.ev.menu.shown && s.e.files.count == 2)
+    verify(s, false)
+    click(s, measure(s).close)
+    expect(s.e.files.count == 1 && ws.active(&s.e.files) == b)
+    verify(s, false)
+}
+
+pub fn test_close(ctx: *Context) {
+    let s = begin(ctx)
+    defer finish(s)
+    let e = s.e
+    e.ko = true
+    press(s, 'k' as i64, g.CTRL)
+    type_keys(&s.ev.input, e, "gksrmf")
+    var event = zeroed(g.Event)
+    event.kind = g.CLOSE
+    dispatch(s, event)
+    expect(!e.quit && e.mode == ed.Confirm && !s.ev.input.composing)
+    verify(s, false)
+    click(s, measure(s).cancel)
+    expect(e.mode == ed.Editing && !e.quit)
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "한글")
+    press(s, 'p' as i64, g.CTRL)
+    press(s, 0xc885, 0)
+    press(s, 0xb8cc, 0)
+    press(s, g.ENTER, 0)
+    expect(e.mode == ed.Confirm && !e.quit)
+    click(s, measure(s).accept)
+    expect(e.mode == ed.SaveAs && !e.quit)
+    verify(s, false)
+    press(s, g.ESCAPE, 0)
+    dispatch(s, event)
+    click(s, measure(s).discard)
+    expect(e.quit)
+}
+
+// Tiny tiles, odd dimensions and multiple rapid resizes must preserve
+// the editing state and keep every clip balanced.
+pub fn test_resize(ctx: *Context) {
+    let s = begin(ctx)
+    defer finish(s)
+    type_keys(&s.ev.input, s.e, "abcd")
+    for size in [1, 80, 138, 211, 225, 265, 399, 617, 819] {
+        g.release(&s.surface)
+        expect(g.offscreen(&s.surface, size, size))
+        expect(view.render(&s.view, s.e, &s.ev, &s.surface))
+        click(s, measure(s).find)
+        if s.e.mode == ed.Find {
+            expect(view.render(&s.view, s.e, &s.ev, &s.surface))
+            press(s, g.ESCAPE, 0)
+        }
+        press(s, 'q' as i64, g.CTRL)
+        expect(s.e.mode == ed.Confirm)
+        expect(view.render(&s.view, s.e, &s.ev, &s.surface))
+        press(s, g.ESCAPE, 0)
+        expect_equal(ed.value(ctx.mem, ed.target(s.e)), "abcd")
+    }
 }

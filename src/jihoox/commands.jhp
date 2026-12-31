@@ -1,0 +1,183 @@
+// Keyboard and pointer activation share the same command keys as the
+// editor. The palette never synthesizes committed text or file names.
+import gui.jihoox as g
+import "layout.jhp" as layout
+import "paint.jhp" as ui
+import std.bytes { ascii_lower, copy_into }
+import std.utf8
+
+pub struct Menu {
+    shown: bool
+    private filter: [64]u8, length: i64, selected: i64
+}
+
+pub struct Command {
+    key: u8, shift: bool
+    private name: str, shortcut: str
+}
+
+struct List {
+    items: [20]Command, count: i64, first: i64
+}
+
+fn query(m: *Menu) -> str {
+    let n = m.length
+    if n < 1 || n > m.filter.len { return "" }
+    str(m.filter[..n])
+}
+
+fn contains(text: str, pattern: str) -> bool {
+    if pattern.len == 0 { return true }
+    if pattern.len > text.len { return false }
+    for i in 0..text.len {
+        var n = 0
+        while n >= 0 && n < pattern.len {
+            let at = i + n
+            if at < 0 || at >= text.len || ascii_lower(text[at]) != ascii_lower(pattern[n]) { break }
+            n += 1
+        }
+        if n == pattern.len { return true }
+    }
+    false
+}
+
+fn add(ls: *List, m: *Menu, ko: bool, name: str, local: str, shortcut: str, key: u8, shift: bool) {
+    let i = ls.count
+    if i < 0 || i >= ls.items.len { return }
+    let search = query(m)
+    if !contains(name, search) && !contains(local, search) { return }
+    ls.items[i] = Command { name: if ko { local } else { name }, shortcut: shortcut, key: key, shift: shift }
+    ls.count += 1
+}
+
+fn gather(ls: *List, m: *Menu, l: *layout.Layout, ko: bool) {
+    add(ls, m, ko, "Open file", "파일 열기", "Ctrl O", 'o', false)
+    add(ls, m, ko, "New tab", "새 탭", "Ctrl N", 'n', false)
+    add(ls, m, ko, "Save", "저장", "Ctrl S", 's', false)
+    add(ls, m, ko, "Save as", "다른 이름으로 저장", "Ctrl Shift S", 's', true)
+    add(ls, m, ko, "Check with Jihoop", "Jihoop으로 검사", "Ctrl B", 'b', false)
+    add(ls, m, ko, "Find", "찾기", "Ctrl F", 'f', false)
+    add(ls, m, ko, "Replace all", "모두 바꾸기", "Ctrl H", 'h', false)
+    add(ls, m, ko, "Close tab", "탭 닫기", "Ctrl W", 'w', false)
+    add(ls, m, ko, "Quit Jem", "Jem 종료", "Ctrl Q", 'q', false)
+    add(ls, m, ko, "Go to line", "줄 이동", "Ctrl L", 'l', false)
+    add(ls, m, ko, "Find next", "다음 찾기", "Ctrl R", 'r', false)
+    add(ls, m, ko, "Find previous", "이전 찾기", "Ctrl Shift R", 'r', true)
+    add(ls, m, ko, "Toggle Korean input", "한영 전환", "Ctrl K", 'k', false)
+    add(ls, m, ko, "Undo", "실행 취소", "Ctrl Z", 'z', false)
+    add(ls, m, ko, "Redo", "다시 실행", "Ctrl Y", 'y', false)
+    add(ls, m, ko, "Select all", "전체 선택", "Ctrl A", 'a', false)
+    add(ls, m, ko, "Copy", "복사", "Ctrl C", 'c', false)
+    add(ls, m, ko, "Cut", "잘라내기", "Ctrl X", 'x', false)
+    add(ls, m, ko, "Paste", "붙여넣기", "Ctrl V", 'v', false)
+    let slots = l.slots
+    ls.first = layout.max(0, m.selected - slots + 1)
+}
+
+pub fn open(m: *Menu) { *m = zeroed(Menu); m.shown = true }
+
+fn update(m: *Menu, key: g.Event) {
+    let n = m.length
+    if n < 0 || n > m.filter.len { return }
+    if key.key == g.BACKSPACE {
+        if n > 0 {
+            var pos = n - 1
+            while pos > 0 && pos < m.filter.len && (m.filter[pos] & 0xc0) == 0x80 { pos -= 1 }
+            m.length = pos
+        }
+    } else if key.text >= 32 && key.text != 127 {
+        var bytes = zeroed([4]u8)
+        let width = utf8.encode(key.text, &bytes)
+        if width <= 0 || width > bytes.len || !copy_into(m.filter[n..], bytes[..width]) { return }
+        m.length += width
+    }
+    m.selected = 0
+}
+
+fn row(l: *layout.Layout, i: i64) -> g.Rect {
+    let r = l.palette
+    g.rect(r.x + 8, r.y + 46 + 30 * i, layout.max(1, r.width - 16), 30)
+}
+
+pub fn event(m: *Menu, l: *layout.Layout, e: g.Event) -> Command {
+    let none = zeroed(Command)
+    var ls = zeroed(List)
+    gather(&ls, m, l, false)
+    if e.kind == g.POINTER {
+        if e.wheel != 0 {
+            m.selected = layout.max(0, layout.min(ls.count - 1, m.selected + layout.max(-20, layout.min(e.wheel, 20))))
+            return none
+        }
+        m.shown = false
+        for i in 0..l.slots {
+            let at = ls.first + i
+            if at < 0 || at >= ls.count || at >= ls.items.len { break }
+            if g.contains(row(l, i), e.x, e.y) { return ls.items[at] }
+        }
+        return none
+    }
+    if e.key == g.ESCAPE || (e.mods & g.CTRL) != 0 { m.shown = false; return none }
+    if e.key == g.ENTER {
+        let at = m.selected
+        if at < 0 || at >= ls.count || at >= ls.items.len { return none }
+        m.shown = false
+        return ls.items[at]
+    }
+    if e.key == g.UP { m.selected = if m.selected <= 0 { layout.max(0, ls.count - 1) } else { m.selected - 1 } }
+    else if e.key == g.DOWN || e.key == g.TAB {
+        m.selected = if m.selected + 1 >= ls.count { 0 } else { m.selected + 1 }
+    } else if e.key == g.HOME { m.selected = 0 }
+    else if e.key == g.END { m.selected = layout.max(0, ls.count - 1) }
+    else { update(m, e) }
+    none
+}
+
+pub fn paint(p: *ui.Paint, l: *layout.Layout, m: *Menu, background: bool) {
+    if background && !g.overlay(p.s, g.bounds(p.s), 0, 0x03070e, 158) { p.ok = false }
+    var ls = zeroed(List)
+    gather(&ls, m, l, p.ko)
+    let r = l.palette
+    // The outer edge blends with the dimmed editor exactly once. Reuse
+    // the opaque interior while the query or active command changes.
+    if background {
+        ui.clip(p, r)
+        ui.round(p, r, 12, ui.PANEL)
+        if !g.stroke(p.s, r, 12, 1, ui.LINE) { p.ok = false }
+    } else {
+        let inner = g.rect(r.x + 6, r.y + 6, layout.max(0, r.width - 12), layout.max(0, r.height - 12))
+        ui.damage(p, inner)
+        ui.clip(p, inner)
+        ui.fill(p, inner, ui.PANEL)
+    }
+    let x = r.x + 18
+    let y = r.y + 3
+    let empty = m.length == 0
+    let search = if p.ko { "명령 찾기" } else { "Search commands" }
+    ui.label(p, g.rect(x, y, 18, 40), g.MONO_BOLD, 17, ui.MINT, ">", -1)
+    let term = if empty { search } else { query(m) }
+    ui.label(p, g.rect(x + 20, y, r.width - 92, 40), g.REGULAR, 15, if empty { ui.DIM } else { ui.FG }, term, -1)
+    ui.label(p, g.rect(r.x + r.width - 56, y, 38, 40), g.MONO, 12, ui.DIM, "Esc", 1)
+    ui.fill(p, g.rect(r.x + 12, y + 37, layout.max(1, r.width - 24), 1), ui.LINE)
+    if ls.count == 0 { ui.label(p, row(l, 0), g.REGULAR, 14, ui.DIM, if p.ko { "명령이 없습니다" } else { "No commands" }, 0) }
+    for i in 0..l.slots {
+        let at = ls.first + i
+        if at < 0 || at >= ls.count || at >= ls.items.len { break }
+        let c = ls.items[at]
+        let box = row(l, i)
+        let selected = m.selected == at
+        if selected { ui.round(p, box, 6, 0x234440) }
+        let color = if selected { ui.MINT } else { ui.FG }
+        let right = if r.width >= 292 { 124 } else { 4 }
+        ui.label(p, g.rect(x, box.y, r.width - right - 24, 30), g.REGULAR, 14, color, c.name, -1)
+        if r.width >= 292 {
+            ui.label(p, g.rect(r.x + r.width - 128, box.y, 108, 30), g.MONO, 12, ui.DIM, c.shortcut, 1)
+        }
+    }
+    let slot = if ls.count == 0 { 0 } else { m.selected + 1 }
+    let count = format(p.temp, f"{slot} / {ls.count}")
+    let bottom = r.y + 46 + 30 * l.slots
+    ui.label(p, g.rect(x, bottom, r.width - 110, 30), g.REGULAR, 12, ui.DIM,
+        if p.ko { "위아래 키로 선택    Enter 실행" } else { "Arrows to select    Enter to run" }, -1)
+    ui.label(p, g.rect(r.x + r.width - 92, bottom, 72, 30), g.MONO, 12, ui.DIM, count, 1)
+    ui.end(p)
+}

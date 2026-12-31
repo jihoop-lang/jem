@@ -17,6 +17,7 @@ pub struct Layout {
     paper: g.Rect, text: g.Rect, status: g.Rect
     prompt: g.Rect, field: g.Rect, submit: g.Rect, field_left: i64
     dialog: g.Rect, cancel: g.Rect, discard: g.Rect, accept: g.Rect
+    menu: g.Rect, palette: g.Rect, slots: i64
 }
 
 pub fn tab(l: *Layout, i: i64) -> g.Rect {
@@ -29,11 +30,17 @@ fn toolbar(l: *Layout, e: *ed.Editor) {
     if w < 132 || l.height < 164 { return }
     if w >= 224 && l.height >= 216 {
         l.header = g.rect(0, 0, w, 52)
+        l.menu = g.rect(8, 6, if w >= 672 { 164 } else if w >= 260 { 104 } else { 72 }, 40)
         l.save = g.rect(w - 86, 11, 72, 30)
         l.language = g.rect(w - 140, 11, 44, 30)
         if w >= 352 { l.check = g.rect(w - 222, 11, 72, 30) }
         if w >= 432 { l.open = g.rect(w - 300, 11, 72, 30) }
         if w >= 512 { l.open.x -= 78; l.find = g.rect(w - 300, 11, 72, 30) }
+        if w >= 640 {
+            l.check = g.rect(w - 258, 11, 105, 30)
+            l.find = g.rect(w - 369, 11, 105, 30)
+            l.open = g.rect(w - 480, 11, 105, 30)
+        }
     }
     l.tabs = g.rect(0, l.header.height, w, 36)
     let count = min(e.files.count, max(1, (w - 52) / 128))
@@ -73,6 +80,10 @@ pub fn measure(e: *ed.Editor, s: *g.Surface, fonts: *g.Fonts, detail: bool) -> L
     let step = l.step
     if cell < 1 || step < 1 { return l }
     toolbar(&l, e)
+    l.slots = max(1, min(9, (h - 100) / 30))
+    let panel = min(448, max(1, w - 24))
+    let total = min(h, 78 + l.slots * 30)
+    l.palette = g.rect((w - panel) / 2, (h - total) / 2, panel, total)
     let status = if detail && h >= 256 { 74 } else if h >= 92 { 30 } else { 0 }
     l.status = g.rect(0, h - status, w, status)
     let prompt = if ed.field(e) { min(h - status, 48) } else { 0 }
