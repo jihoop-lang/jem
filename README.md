@@ -18,7 +18,7 @@ failed and review the compiler's suggestion before changing it.
 
 ## Install with Jihoop
 
-Put Git and [Jihoop 0.26.0 or later](https://jihoop-lang.github.io/jihoop/#install)
+Put Git and [Jihoop 0.30.0 or later](https://jihoop-lang.github.io/jihoop/#install)
 on `PATH` to install or build Jem 0.9.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
@@ -717,6 +717,20 @@ See [tests/main.jhp](tests/main.jhp) for the default cases and
 shows the configuration check. [ci.jhp](ci.jhp) runs the default tests,
 buffer and worker tests at both optimization levels, language server tests
 and checks for both Linux targets with `jihoop ci`. Select display groups separately.
+
+Jem validates nonzero ASCII and counts line breaks eight bytes at a time.
+The [checked word operations](src/scan.jihoop) run in the native editor,
+including safe mode. Other text still goes through the UTF-8 decoder.
+Run `jihoop test --offline editor/scan` to check short tails, unaligned
+input and both sides of the editing gap. The [proofs](tests/scan.jihoop)
+compare both operations with the individual bytes of any 64-bit word.
+
+Run `jihoop run --offline -O3 testing/scan.jhp` for the median of eleven
+trials on an 8 MiB ASCII buffer with one newline every 64 bytes. On a
+shared x86-64 Linux host, three validations took 13.6 ms and three cursor
+round trips took 33.3 ms. Repeating the same test with the byte loops
+from `51dd2b8` took 26.4 ms and 169.3 ms respectively. Both builds used
+Jihoop 0.30.0 at `-O3`. These timings exclude file I/O and rendering.
 
 Run `jihoop test --offline syntax/checked buffers/checked checked` with
 Jihoop 0.30.0 or later to check editing, effect completion, call hints and

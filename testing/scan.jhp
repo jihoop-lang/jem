@@ -1,0 +1,38 @@
+// Measure validation and whole-buffer cursor movement without a display.
+// Run at -O3 on a quiet machine. All runs verify the same 8 MiB input.
+import "../src/buffer.jhp" as doc
+import std.arena as mem
+import std.time { monotonic_ns }
+import std.testing { expect, expect_equal }
+import std.sort { by }
+
+fn main() {
+    let a = mem.arena()
+    defer mem.release(a)
+    let n = doc.LIMIT
+    let data = mem.alloc(a, n + 1) + 1
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    for i in 0..n { data[i] = if (i & 63) == 31 { 10u8 } else { 48u8 } }
+    expect(doc.load(&d, data, n))
+    var validation = zeroed([11]i64)
+    var movement = zeroed([11]i64)
+    for trial in 0..validation.len {
+        let before = monotonic_ns()
+        for pass in 0..3 { expect(doc.valid(data, n)) }
+        let middle = monotonic_ns()
+        for pass in 0..3 {
+            doc.move(&d, n, false)
+            expect_equal(d.row, n >> 6)
+            doc.move(&d, 0, false)
+            expect_equal(d.row, 0)
+        }
+        validation[trial] = middle - before
+        movement[trial] = monotonic_ns() - middle
+    }
+    by(validation[..], fn(a, b) => a < b)
+    by(movement[..], fn(a, b) => a < b)
+    println(f"Median of 11 runs on {n} bytes")
+    println(f"Three validations  {validation[5]} ns")
+    println(f"Three round trips  {movement[5]} ns")
+}

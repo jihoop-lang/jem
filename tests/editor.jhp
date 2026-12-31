@@ -1,4 +1,4 @@
-import std.build { Context, entries, mkdir, read, write }
+import std.build { Context, jihoop, entries, mkdir, read, write }
 import std.testing { expect, expect_equal }
 import std.string { to_c }
 import std.text { repeat }
@@ -630,4 +630,49 @@ pub fn test_replace_limit(ctx: *Context) {
     expect(equal_bytes(d.data, source, d.size))
     doc.redo(&d)
     expect(d.size == 0 && d.point == 0)
+}
+
+// Exercise every word alignment and short tail, then move across both sides of a live gap.
+pub fn test_scan(ctx: *Context) {
+    jihoop(ctx, ["check", "--offline", "tests/scan.jihoop"])
+    let bytes = mem.alloc(ctx.mem, 80)
+    for offset in 0..8 {
+        let data = bytes + offset
+        for i in 0..64 { data[i] = (i + 1) as u8 }
+        for size in 0..64 { expect(doc.valid(data, size)) }
+        for i in 0..32 {
+            let saved = data[i]
+            for bad in [0u8, 0x80u8, 0xbfu8, 0xc0u8, 0xf5u8, 0xffu8] {
+                data[i] = bad
+                expect(doc.valid(data, i) && !doc.valid(data, i + 1) && !doc.valid(data, 64))
+            }
+            data[i] = saved
+        }
+        copy_bytes(data + offset, "한글🌳", 10)
+        expect(doc.valid(data, 64))
+        expect(!doc.valid(data, offset + 9))
+    }
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    let source = "0123456789\r\nabcdefghijk\n한글\nline three\r\nline four\n"
+    expect(doc.load(&d, source, length(source)))
+    doc.move(&d, 16, false)
+    expect(doc.insert(&d, "temporary\r\n", 11))
+    expect(d.gap > 0 && d.gap < d.size)
+    for end in 0..d.size + 1 {
+        var rows = 0
+        for i in 0..end { if *doc.at(&d, i) == 10 { rows += 1 } }
+        for start in [0, d.gap, d.size] {
+            doc.move(&d, start, false)
+            doc.move(&d, end, false)
+            expect_equal(d.row, rows)
+        }
+    }
+    doc.undo(&d)
+    expect(same(&d, source))
+    doc.move(&d, d.size, false)
+    expect_equal(d.row, 5)
+    doc.redo(&d)
+    doc.move(&d, d.size, false)
+    expect_equal(d.row, 6)
 }

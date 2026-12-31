@@ -19,7 +19,7 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 ## Jihoop으로 설치하기
 
 Jem 0.9.0을 설치하거나 빌드하려면 Git과
-[Jihoop 0.26.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
+[Jihoop 0.30.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
 로컬에서 작업한 버전을 설치하려면 Jem 저장소에서 다음 명령을 실행합니다.
@@ -726,6 +726,20 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 설정 검사 코드를 확인하세요. [ci.jhp](ci.jhp)의 `jihoop ci`는 기본 테스트와
 두 최적화 단계의 버퍼·작업 스레드 테스트, 언어 서버 및 두 Linux 대상의
 빌드 검사를 실행합니다. 화면 검사는 해당 그룹을 직접 선택하세요.
+
+Jem은 0을 제외한 ASCII 바이트를 확인하고 줄바꿈을 셀 때 여덟 바이트씩
+처리합니다. 안전 모드에서도 [검사한 연산](src/scan.jihoop)을 그대로 씁니다.
+다른 문자는 UTF-8 디코더로 처리합니다. `jihoop test --offline editor/scan`은
+끝에 남은 바이트, 정렬되지 않은 주소, 편집 버퍼의 빈 공간 양쪽을 검사합니다.
+[두 증명](tests/scan.jihoop)은 임의의 64비트 입력에서 이 연산의 결과를
+바이트를 하나씩 확인한 결과와 대조합니다.
+
+`jihoop run --offline -O3 testing/scan.jhp`는 64바이트마다 줄바꿈이 있는
+8 MiB ASCII 버퍼로 11회 측정한 중앙값을 출력합니다. 공유 x86-64 Linux
+환경에서 세 번의 유효성 검사는 13.6 ms, 세 번의 커서 왕복은 33.3 ms가
+걸렸습니다. `51dd2b8`의 바이트 단위 반복문으로 같은 작업을 측정하면
+각각 26.4 ms와 169.3 ms였습니다. 모두 Jihoop 0.30.0의 `-O3`로 빌드했고
+파일 입출력과 화면을 그리는 시간은 제외했습니다.
 
 Jihoop 0.30.0 이상에서 `jihoop test --offline syntax/checked buffers/checked checked`로
 편집, 효과 자동 완성, 호출 도움말과 저장 전 모듈 가져오기를 확인하세요.

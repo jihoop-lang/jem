@@ -1,0 +1,19 @@
+import "../src/scan.jihoop" { plain, lineBreaks }
+
+def valid(b : u8) : Bool = b > 0 && b < 128
+def lf(b : u8) : u64 = if b == 10 then 1u64 else 0u64
+
+def allValid(word : u64) : Bool =
+    valid(word as u8) && valid((word >> 8) as u8) &&
+    valid((word >> 16) as u8) && valid((word >> 24) as u8) &&
+    valid((word >> 32) as u8) && valid((word >> 40) as u8) &&
+    valid((word >> 48) as u8) && valid((word >> 56) as u8)
+
+def count(word : u64) : u64 =
+    lf(word as u8) + lf((word >> 8) as u8) +
+    lf((word >> 16) as u8) + lf((word >> 24) as u8) +
+    lf((word >> 32) as u8) + lf((word >> 40) as u8) +
+    lf((word >> 48) as u8) + lf((word >> 56) as u8)
+
+pub def plainBytes(word : u64) : plain(word) ≡ allValid(word) by bv_decide
+pub def lineCount(word : u64) : lineBreaks(word) ≡ count(word) by bv_decide

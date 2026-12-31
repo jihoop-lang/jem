@@ -7,6 +7,7 @@ import libjihoop.cstring { memmove }
 import tui
 import "folds.jhp" as folds
 import "syntax.jhp" as syntax
+import "scan.jihoop" as scan
 include "source_lines.jhp"
 
 pub const LIMIT = 8388608
@@ -45,12 +46,24 @@ pub fn init(d: *Doc, a: *mem.Arena) {
     d.goal = -1
 }
 
+// Byte arrays require no alignment. Callers supply eight consecutive
+// bytes on one side of the gap, including at the end of an allocation.
+fn block(s: *u8) -> u64 {
+    var word = 0u64
+    *(&word as *[8]u8) = *(s as *[8]u8)
+    word
+}
+
 pub fn valid(s: *u8, n: i64) -> bool {
     if n < 0 || (s == null && n > 0) { return false }
     var i = 0
     while i < n {
         if s[i] == 0 { return false }
-        if s[i] < 128 { i += 1; continue }
+        if s[i] < 128 {
+            if n - i >= 8 && scan.plain(block(s + i)) { i += 8 }
+            else { i += 1 }
+            continue
+        }
         let cp = utf8.decode(s + i, n - i)
         if !cp.valid { return false }
         i += cp.width
@@ -162,16 +175,32 @@ pub fn locate(d: *Doc, line: i64, goal: i64) -> i64 {
     p
 }
 
-pub fn move(d: *Doc, pos: i64, extend: bool) {
-    var i = d.point
-    while i < pos {
-        if *at(d, i) == 10 { d.row += 1 }
+fn count_rows(data: *u8, n: i64) -> i64 {
+    var rows = 0
+    var i = 0
+    while n - i >= 8 {
+        rows += scan.lineBreaks(block(data + i)) as i64
+        i += 8
+    }
+    while i < n {
+        if data[i] == 10 { rows += 1 }
         i += 1
     }
-    while i > pos {
-        i -= 1
-        if *at(d, i) == 10 { d.row -= 1 }
+    rows
+}
+
+// A newline count ignores CR bytes and is independent of UTF-8
+// boundaries. Split the logical range before reading any words.
+fn rows_between(d: *Doc, from: i64, to: i64) -> i64 {
+    if from < d.gap && to > d.gap {
+        return count_rows(d.data + from, d.gap - from) + count_rows(at(d, d.gap), to - d.gap)
     }
+    count_rows(at(d, from), to - from)
+}
+
+pub fn move(d: *Doc, pos: i64, extend: bool) {
+    if d.point < pos { d.row += rows_between(d, d.point, pos) }
+    else if d.point > pos { d.row -= rows_between(d, pos, d.point) }
     d.point = pos
     folds.reveal(&d.folds, d.row)
     if !extend { d.mark = pos }
@@ -251,9 +280,7 @@ fn splice(d: *Doc, p: i64, removed: i64, data: *u8, n: i64) {
     forget_lines(d, p)
     move(d, p, false)
     if folds.active(&d.folds) {
-        var rows = 0
-        for i in 0..removed { if *at(d, p + i) == 10 { rows -= 1 } }
-        for i in 0..n { if data[i] == 10 { rows += 1 } }
+        let rows = count_rows(data, n) - rows_between(d, p, p + removed)
         folds.edit(&d.folds, p, p + removed, n - removed, rows)
     } else { folds.clear(&d.folds) }
     shift(d, p)

@@ -6,7 +6,7 @@ Linux x86-64 또는 AArch64에서 Vulkan 1.1, glibc 2.34 이상과 libxkbcommon�
 ## Jihoop으로 설치하기
 
 Jem 0.9.0을 설치하거나 빌드하려면 Git과
-[Jihoop 0.26.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
+[Jihoop 0.30.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
 로컬에서 작업한 버전을 설치하려면 Jem 저장소에서 다음 명령을 실행합니다.
