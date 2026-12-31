@@ -46,7 +46,7 @@ pub fn shift(a: *mem.Arena, d: *doc.Doc, outdent: bool) -> bool {
         let delta = change(d, line, end, outdent)
         if delta != 0 {
             size += delta
-            if size > doc.LIMIT { return false }
+            if size > doc.capacity(d) { return false }
             if start < 0 { start = line; copied = line }
             // Copy only the span between changed prefixes. The last
             // line's suffix stays in the document, even on a long line.

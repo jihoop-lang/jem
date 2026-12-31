@@ -15,6 +15,33 @@ fn same(d: *doc.Doc, s: *u8) -> bool {
     d.size == n && equal_bytes(d.data, s, d.gap) && equal_bytes(doc.at(d, d.gap), s + d.gap, n - d.gap)
 }
 
+// A storage limit applies to loading and to every edit, including batch changes.
+pub fn test_bounded(ctx: *Context) {
+    var d = zeroed(doc.Doc)
+    expect(!doc.init_bounded(&d, ctx.mem, 0))
+    expect(!doc.init_bounded(&d, ctx.mem, doc.LIMIT + 1))
+    expect(doc.init_bounded(&d, ctx.mem, 8))
+    expect_equal(doc.capacity(&d), 8)
+    expect(doc.load(&d, "가\r\nx", 6))
+    expect(doc.insert(&d, "ab", 2))
+    expect(same(&d, "ab가\r\nx"))
+    expect_equal(d.gap, 7)
+    let state = d.state
+    expect(!doc.load(&d, "123456789", 9))
+    expect(!doc.insert(&d, "c", 1))
+    expect_equal(doc.replace_all(&d, "a", 1, "xy", 2, ctx.mem), -1)
+    expect_equal(d.state, state)
+    expect(same(&d, "ab가\r\nx"))
+    doc.undo(&d)
+    expect(same(&d, "가\r\nx"))
+    doc.redo(&d)
+    expect(doc.replace(&d, 0, 8, "12345678", 8))
+    doc.undo(&d)
+    expect(same(&d, "ab가\r\nx"))
+    doc.redo(&d)
+    expect(same(&d, "12345678"))
+}
+
 // Keywords and declarations stand apart from strings, calls and comments.
 pub fn test_syntax() {
     var line = zeroed(syntax.Line)

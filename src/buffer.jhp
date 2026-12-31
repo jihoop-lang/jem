@@ -11,7 +11,6 @@ import "scan.jihoop" as scan
 include "source_lines.jhp"
 
 pub const LIMIT = 8388608
-const HISTORY = 2 * LIMIT
 const STEPS = 32768
 
 pub struct Group { id: i64, count: i64 }
@@ -24,6 +23,7 @@ struct Change {
 
 pub struct Doc {
     id: i64
+    private capacity: i64, private steps: i64
     data: *u8, gap: i64, size: i64, default_crlf: bool
     point: i64, mark: i64, row: i64, goal: i64
     folds: folds.State
@@ -39,12 +39,24 @@ pub struct Bookmark {
 }
 
 pub fn init(d: *Doc, a: *mem.Arena) {
-    d.colors.arena = a
-    d.data = mem.alloc(a, LIMIT + 1)
-    d.changes = mem.alloc_array(Change, a, STEPS)
-    d.log = mem.alloc(a, HISTORY)
-    d.goal = -1
+    init_bounded(d, a, LIMIT);
 }
+
+// A storage backend can guarantee that every accepted edit still fits
+// a single save. Prompts use the same cluster and history code as files.
+pub fn init_bounded(d: *Doc, a: *mem.Arena, limit: i64) -> bool {
+    if limit < 1 || limit > LIMIT { return false }
+    d.capacity = limit
+    d.steps = if limit >= STEPS * 16 { STEPS } else if limit < 2048 { 128 } else { limit / 16 }
+    d.colors.arena = a
+    d.data = mem.alloc(a, limit + 1)
+    d.changes = mem.alloc_array(Change, a, d.steps)
+    d.log = mem.alloc(a, 2 * limit)
+    d.goal = -1
+    true
+}
+
+pub fn capacity(d: *Doc) -> i64 { d.capacity }
 
 // Byte arrays require no alignment. Callers supply eight consecutive
 // bytes on one side of the gap, including at the end of an allocation.
@@ -72,7 +84,7 @@ pub fn valid(s: *u8, n: i64) -> bool {
 }
 
 pub fn load(d: *Doc, s: *u8, n: i64) -> bool {
-    if n > LIMIT || n < 0 || !valid(s, n) { return false }
+    if n > d.capacity || n < 0 || !valid(s, n) { return false }
     forget_lines(d, 0)
     copy_bytes(d.data, s, n)
     d.size = n
@@ -93,7 +105,7 @@ pub fn load(d: *Doc, s: *u8, n: i64) -> bool {
 }
 
 pub fn at(d: *Doc, p: i64) -> *u8 {
-    if p < d.gap { d.data + p } else { d.data + (LIMIT - d.size + p) }
+    if p < d.gap { d.data + p } else { d.data + (d.capacity - d.size + p) }
 }
 
 pub fn copy(d: *Doc, p: i64, end: i64, dest: *u8) {
@@ -267,7 +279,7 @@ pub fn vertical(d: *Doc, delta: i64, extend: bool) {
 }
 
 fn shift(d: *Doc, p: i64) {
-    let space = LIMIT - d.size
+    let space = d.capacity - d.size
     if p < d.gap {
         memmove(d.data + (p + space), d.data + p, (d.gap - p) as u64);
     } else if p > d.gap {
@@ -322,7 +334,7 @@ fn valid_edit(edit: Edit) -> bool {
     let end = edit.end
     let s = edit.text
     let n = edit.size
-    if p < 0 || p > end || end > d.size || n < 0 || n > LIMIT - d.size + end - p || !valid(s, n) { return false }
+    if p < 0 || p > end || end > d.size || n < 0 || n > d.capacity - d.size + end - p || !valid(s, n) { return false }
     let size = d.size - (end - p) + n
     edit.point >= 0 && edit.point <= size && edit.mark >= 0 && edit.mark <= size
 }
@@ -356,7 +368,7 @@ fn record(edit: Edit, group: Group) {
         let prev = &d.changes[d.index - 1]
         offset = prev.offset + prev.added + prev.removed
     }
-    if d.index == STEPS || offset + end - p + n > HISTORY { d.index = 0; offset = 0 }
+    if d.index == d.steps || offset + end - p + n > 2 * d.capacity { d.index = 0; offset = 0 }
     let c = &d.changes[d.index]
     c.group = group
     c.start = p
@@ -666,19 +678,19 @@ pub fn preview_all(d: *Doc, needle: *u8, n: i64, a: *mem.Arena) -> i64 {
 // entire operation was refused. No per-match allocation or partial edits.
 pub fn replace_all(d: *Doc, needle: *u8, n: i64, text: *u8, m: i64, a: *mem.Arena) -> i64 {
     if n < 1 || n > d.size { return 0 }
-    if m < 0 || m > LIMIT || !valid(text, m) { return -1 }
+    if m < 0 || m > d.capacity || !valid(text, m) { return -1 }
     if m == n && equal_bytes(needle, text, n) { return 0 }
     var q = pattern(needle, n, a)
     let start = search(d, &q, 0, d.size, false)
     if start < 0 { return 0 }
-    let out = mem.alloc(a, LIMIT)
+    let out = mem.alloc(a, d.capacity)
     var size = 0
     var count = 0
     var end = start
     var pos = start
     while pos >= 0 {
         count += 1
-        if d.size + count * (m - n) > LIMIT { return -1 }
+        if d.size + count * (m - n) > d.capacity { return -1 }
         if end < pos {
             copy(d, end, pos, out + size)
             size += pos - end
