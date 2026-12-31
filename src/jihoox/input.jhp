@@ -1,0 +1,97 @@
+// Keep the active Hangul syllable outside the document. A compound
+// consonant can split into a committed syllable and a new preedit.
+import jihoox.dubeol
+import jihoox.graphics as gfx
+import std.bytes { copy_into }
+import "../buffer.jhp" as doc
+import "editor.jhp" as ed
+
+pub struct Input {
+    keyboard: dubeol.Input
+    composing: bool
+    private bytes: [3]u8
+}
+
+pub fn preedit(input: *Input) -> str {
+    if input.composing { str(input.bytes[..]) } else { "" }
+}
+
+fn cancel(input: *Input) {
+    dubeol.finish(&input.keyboard)
+    input.composing = false
+}
+
+pub fn commit(input: *Input, e: *ed.Editor) -> bool {
+    if input.composing && !doc.insert(ed.target(e), &input.bytes[0], 3) {
+        ed.note(e, "Cannot commit this syllable", true)
+        return false
+    }
+    cancel(input)
+    true
+}
+
+pub fn toggle(input: *Input, e: *ed.Editor) {
+    if e.mode == ed.Confirm || !commit(input, e) { return }
+    input.keyboard.enabled = !input.keyboard.enabled
+    ed.note(e, if input.keyboard.enabled { "한국어 두벌식" } else { "English" }, false)
+    if !ed.field(e) { ed.reveal(e) }
+}
+
+fn compose(input: *Input, e: *ed.Editor, ch: u8) -> bool {
+    if !input.keyboard.enabled || e.mode == ed.Confirm { return false }
+    let before = input.keyboard
+    let edit = dubeol.press(&input.keyboard, ch)
+    if !edit.handled { return false }
+    let d = ed.target(e)
+    let keep = input.composing && edit.remove == 0
+    let n = edit.text.len
+    let total = n + (if keep { 3 } else { 0 })
+    let room = doc.capacity(d) - d.size + doc.last(d) - doc.first(d)
+    if total > room {
+        input.keyboard = before
+        ed.note(e, "Not enough room for this syllable", true)
+        return true
+    }
+    var syllable = input.bytes
+    if n == 6 { copy_into(syllable[..], edit.text[..3]); }
+    if (keep || n == 6) && !doc.insert(d, &syllable[0], 3) {
+        input.keyboard = before
+        ed.note(e, "Cannot insert this syllable", true)
+        return true
+    }
+    input.composing = n >= 3
+    if n >= 3 { copy_into(input.bytes[..], edit.text[n - 3..]); }
+    ed.note(e, "", false)
+    if !ed.field(e) { ed.reveal(e) }
+    true
+}
+
+// Graphics events contain a command key and an optional committed
+// scalar. Consume a key once, including Enter and Backspace.
+pub fn key(input: *Input, e: *ed.Editor, event: gfx.Event) {
+    let k = event.key
+    let ctrl = (event.mods & gfx.CTRL) != 0
+    let shift = (event.mods & gfx.SHIFT) != 0
+    if ctrl && (k == 'k' as i64 || k == 'K' as i64) { toggle(input, e); return }
+    if k == gfx.ESCAPE && input.composing { cancel(input); return }
+    if !ctrl {
+        if k == gfx.BACKSPACE && compose(input, e, 8) { return }
+        if event.text >= 32 && event.text < 127 && compose(input, e, event.text as u8) { return }
+    }
+    if !commit(input, e) { return }
+    let command = if k == gfx.ESCAPE { ed.Escape }
+    else if k == gfx.ENTER { ed.Enter }
+    else if k == gfx.TAB { ed.Tab }
+    else if k == gfx.LEFT { ed.Left }
+    else if k == gfx.RIGHT { ed.Right }
+    else if k == gfx.UP { ed.Up }
+    else if k == gfx.DOWN { ed.Down }
+    else if k == gfx.HOME { ed.Home }
+    else if k == gfx.END { ed.End }
+    else if k == gfx.PAGE_UP { ed.PageUp }
+    else if k == gfx.PAGE_DOWN { ed.PageDown }
+    else if k == gfx.BACKSPACE { ed.Backspace }
+    else if k == gfx.DELETE { ed.Delete }
+    else { ed.Letter(if ctrl { k } else { event.text }) }
+    ed.key(e, command, ctrl, shift)
+}

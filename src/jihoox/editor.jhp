@@ -34,7 +34,7 @@ pub struct Editor {
 
 pub fn init(e: *Editor, a: *mem.Arena, temp: *mem.Arena, fs: ws.Storage) -> bool {
     if fs.size <= 0 || fs.size > doc.LIMIT || fs.names < 2 || fs.names > 4096 ||
-        fs.cwd == "" || fs.cwd[0] != '/' || fs.read == null || fs.save == null { return false }
+        fs.cwd.len < 1 || fs.cwd[0] != '/' || fs.read == null || fs.save == null { return false }
     e.files.storage = fs
     e.temp = temp
     e.clipboard = mem.buffer(a)

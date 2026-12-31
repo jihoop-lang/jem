@@ -1,0 +1,81 @@
+import gui.jihoox as g
+import std.arena as mem
+import std.testing { expect, expect_equal }
+import std.task { Context }
+import "../src/jihoox/input.jhp" as ime
+import "../src/jihoox/editor.jhp" as ed
+import "../src/jihoox/files.jhp" as fs
+import "../src/jihoox/workspace.jhp" as ws
+
+fn session(ctx: *Context, size: i64) -> *ed.Editor {
+    let e = mem.alloc_one(ed.Editor, ctx.mem)
+    var storage = fs.storage(ctx.mem)
+    storage.size = size
+    expect(ed.init(e, ctx.mem, ctx.mem, storage))
+    expect_equal(ws.scratch(&e.files), "")
+    e
+}
+
+fn key(i: *ime.Input, e: *ed.Editor, code: i64, mods: i64) {
+    var event = zeroed(g.Event)
+    event.kind = g.KEY
+    event.key = code
+    event.mods = mods
+    if (mods & g.CTRL) == 0 && code < 0x110000 { event.text = code }
+    ime.key(i, e, event)
+}
+
+fn type_keys(i: *ime.Input, e: *ed.Editor, letters: str) {
+    for c in letters { key(i, e, c as i64, 0) }
+}
+
+// One undo step per composed syllable. Compound finals split across
+// syllables, and backspace retracts only the last physical key.
+pub fn test_hangul(ctx: *Context) {
+    let e = session(ctx, 64)
+    defer ws.release(&e.files)
+    var i = zeroed(ime.Input)
+    key(&i, e, 'k' as i64, g.CTRL)
+    type_keys(&i, e, "dlfr")
+    expect_equal(ime.preedit(&i), "읽")
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "")
+    key(&i, e, g.BACKSPACE, 0)
+    expect_equal(ime.preedit(&i), "일")
+    type_keys(&i, e, "rj")
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "일")
+    expect_equal(ime.preedit(&i), "거")
+    key(&i, e, g.LEFT, 0)
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "일거")
+    key(&i, e, 'z' as i64, g.CTRL)
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "일")
+    key(&i, e, 'a' as i64, g.CTRL)
+    type_keys(&i, e, "gksrmf")
+    key(&i, e, 0x21, 0)
+    key(&i, e, 0x1f680, 0)
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "한글!🚀")
+    key(&i, e, 'o' as i64, g.CTRL)
+    type_keys(&i, e, "qk")
+    key(&i, e, g.ESCAPE, 0)
+    expect(e.mode == ed.Open && !i.composing)
+    key(&i, e, g.ESCAPE, 0)
+    expect(e.mode == ed.Editing)
+}
+
+// A refused carry must keep the preedit and selection available.
+pub fn test_capacity(ctx: *Context) {
+    let e = session(ctx, 3)
+    defer ws.release(&e.files)
+    var i = zeroed(ime.Input)
+    type_keys(&i, e, "abc")
+    ime.toggle(&i, e)
+    type_keys(&i, e, "g")
+    expect(e.error && !i.composing)
+    key(&i, e, 'a' as i64, g.CTRL)
+    type_keys(&i, e, "gksk")
+    expect(e.error && ime.preedit(&i) == "한")
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "abc")
+    expect(ime.commit(&i, e))
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "한")
+    key(&i, e, 'z' as i64, g.CTRL)
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "abc")
+}
