@@ -15,7 +15,7 @@ pub struct View {
     fonts: g.Fonts
     private current: *mem.Arena, spare: *mem.Arena
     private old: []lines.Row, bar: chrome.Bar
-    private width: i64, height: i64, prompt: bool, modal: bool, welcome: bool
+    private width: i64, height: i64, status: i64, prompt: bool, modal: bool, welcome: bool
 }
 
 pub fn load(v: *View, path: str) -> bool {
@@ -34,15 +34,15 @@ pub fn release(v: *View) {
 
 pub fn render(v: *View, e: *ed.Editor, stream: *events.Events, s: *g.Surface) -> bool {
     let input = &stream.input
-    var l = layout.measure(e, s, &v.fonts)
+    var l = layout.measure(e, s, &v.fonts, stream.job.result.hint != "")
     layout.resize(e, &l)
     let b = ws.active(&e.files)
     let prompt = ed.field(e)
     let welcome = b.d.size == 0 && !b.exists && !input.composing && e.mode == ed.Editing
     let modal = e.mode == ed.Confirm
-    let full = v.width != l.width || v.height != l.height || v.prompt != prompt ||
+    let full = v.width != l.width || v.height != l.height || v.prompt != prompt || v.status != l.status.height ||
         v.modal || modal || v.welcome != welcome
-    var p = ui.Paint { s: s, fonts: &v.fonts, temp: e.temp, ok: true }
+    var p = ui.Paint { ko: e.ko, s: s, fonts: &v.fonts, temp: e.temp, ok: true }
     if full {
         if !g.clear(s, ui.INK) { return false }
         ui.damage(&p, g.bounds(s))
@@ -68,6 +68,7 @@ pub fn render(v: *View, e: *ed.Editor, stream: *events.Events, s: *g.Surface) ->
     v.bar = state
     v.width = l.width
     v.height = l.height
+    v.status = l.status.height
     v.prompt = prompt
     v.modal = modal
     v.welcome = welcome

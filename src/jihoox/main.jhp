@@ -7,15 +7,16 @@ import "files.jhp" as fs
 import "layout.jhp" as layout
 import "view.jhp" as view
 import "events.jhp" as events
+import "locale.jhp" as locale
 import "check.jhp" as check
 import std.arena as mem
 import std.slice { clone }
 
-fn error(text: str) -> i64 { println("jem:", text); 1 }
+fn error(e: *ed.Editor, text: str) -> i64 { println("jem:", locale.label(e.ko, text)); 1 }
 
-fn title(a: *mem.Arena, b: *ws.Buffer) -> str {
+fn title(a: *mem.Arena, b: *ws.Buffer, ko: bool) -> str {
     let mark = if ws.modified(b) { "* " } else { "" }
-    let name = if b.path == "" { "Untitled" } else { b.title }
+    let name = if b.path == "" { locale.label(ko, "Untitled") } else { b.title }
     format(a, f"{mark}{name} - Jem")
 }
 
@@ -30,14 +31,14 @@ fn session(e: *ed.Editor, w: *g.Window, v: *view.View) -> i64 {
     while !e.quit {
         if dirty {
             mem.reset_arena(e.temp)
-            let text = title(e.temp, ws.active(&e.files))
+            let text = title(e.temp, ws.active(&e.files), e.ko)
             if text != caption {
-                if !g.title(w, text) { return error("Cannot update the window title") }
+                if !g.title(w, text) { return error(e, "Cannot update the window title") }
                 mem.reset_arena(names)
                 caption = str(clone(u8, names, text))
             }
             if !view.render(v, e, &stream, &w.surface) || !g.present(w) {
-                return error("Cannot present the editor window")
+                return error(e, "Cannot present the editor window")
             }
             dirty = false
         }
@@ -46,10 +47,10 @@ fn session(e: *ed.Editor, w: *g.Window, v: *view.View) -> i64 {
             var event = zeroed(g.Event)
             let timeout = if check.running(&stream.job) { 35 } else { -1 }
             let n = g.next(w, &event, if i == 0 { timeout } else { 0 })
-            if n < 0 { return error("Window input closed") }
+            if n < 0 { return error(e, "Window input closed") }
             if n == 0 { break }
             mem.reset_arena(e.temp)
-            var l = layout.measure(e, &w.surface, &v.fonts)
+            var l = layout.measure(e, &w.surface, &v.fonts, stream.job.result.hint != "")
             if events.dispatch(&stream, e, &l, event) { dirty = true }
             if check.poll(&stream.job, e) { dirty = true }
             if e.quit { break }
@@ -65,23 +66,27 @@ pub fn run(args: []str) -> i64 {
     let temp = mem.arena()
     defer mem.release(temp)
     let e = mem.alloc_one(ed.Editor, a)
-    if !ed.init(e, a, temp, fs.storage(a)) { return error("Invalid file service limits") }
+    let options = locale.arguments(args)
+    e.ko = options.ko
+    if !ed.init(e, a, temp, fs.storage(a)) { return error(e, "Invalid file service limits") }
     defer ws.release(&e.files)
-    for path in args {
+    let start = options.start
+    if start < 0 || start > args.len { return 1 }
+    for path in args[start..] {
         mem.reset_arena(temp)
         let reason = ws.open(&e.files, path, temp)
-        if reason != "" { return error(reason) }
+        if reason != "" { return error(e, reason) }
     }
     if e.files.count == 0 {
         let reason = ws.scratch(&e.files)
-        if reason != "" { return error(reason) }
+        if reason != "" { return error(e, reason) }
     }
     ed.activate(e, 0)
     let v = mem.alloc_one(view.View, a)
-    if !view.load(v, "/assets/gui") { return error("Install the Gori fonts in /assets/gui") }
+    if !view.load(v, "/assets/gui") { return error(e, "Install the Gori fonts in /assets/gui") }
     defer view.release(v)
     let w = mem.alloc_one(g.Window, a)
-    if !g.open(w, "Jem") { return error("Cannot open a Jihoox window") }
+    if !g.open(w, "Jem") { return error(e, "Cannot open a Jihoox window") }
     defer g.close(w)
     session(e, w, v)
 }

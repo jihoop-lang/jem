@@ -61,7 +61,7 @@ fn confirmation(l: *Layout) {
     l.cancel = g.rect(x + margin, bottom, button, 30)
 }
 
-pub fn measure(e: *ed.Editor, s: *g.Surface, fonts: *g.Fonts) -> Layout {
+pub fn measure(e: *ed.Editor, s: *g.Surface, fonts: *g.Fonts, detail: bool) -> Layout {
     var l = zeroed(Layout)
     let w = s.width
     let h = s.height
@@ -73,7 +73,7 @@ pub fn measure(e: *ed.Editor, s: *g.Surface, fonts: *g.Fonts) -> Layout {
     let step = l.step
     if cell < 1 || step < 1 { return l }
     toolbar(&l, e)
-    let status = if h >= 92 { 30 } else { 0 }
+    let status = if detail && h >= 256 { 74 } else if h >= 92 { 30 } else { 0 }
     l.status = g.rect(0, h - status, w, status)
     let prompt = if ed.field(e) { min(h - status, 48) } else { 0 }
     l.prompt = g.rect(0, l.status.y - prompt, w, prompt)

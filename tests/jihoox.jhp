@@ -3,6 +3,7 @@ import std.arena as mem
 import std.testing { expect, expect_equal }
 import std.task { Context }
 import "../src/jihoox/input.jhp" as ime
+import "../src/jihoox/locale.jhp" as locale
 import "../src/jihoox/check.jhp" as check
 import "../src/jihoox/editor.jhp" as ed
 import "../src/jihoox/files.jhp" as fs
@@ -106,4 +107,18 @@ pub fn test_diagnostics(ctx: *Context) {
     let malformed = check.diagnostic(ctx.mem, "{\"version\":", "<stdin>", 5)
     expect(large.error && !large.local && malformed.error && !malformed.local)
     expect_equal(ed.value(ctx.mem, ed.target(e)), "x한y")
+}
+
+// JWC can pass a literal file named --ko, or use it to select the UI.
+// The keyboard stays independent so shortcuts still have their meaning.
+pub fn test_locale() {
+    let literal = locale.arguments(["--", "--ko", "hello.jhp"])
+    expect(!literal.ko && literal.start == 1)
+    let ko = locale.arguments(["--ko", "--", "--en"])
+    expect(ko.ko && ko.start == 2)
+    let path = locale.arguments(["파일", "--ko"])
+    expect(!path.ko && path.start == 0)
+    expect_equal(locale.label(true, "Save"), "저장")
+    expect_equal(locale.label(true, "File access denied"), "파일 접근 권한이 없습니다")
+    expect_equal(locale.label(false, "Save"), "Save")
 }

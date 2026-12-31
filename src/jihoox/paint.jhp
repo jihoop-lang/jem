@@ -16,6 +16,7 @@ pub const ALERT = 0xff929e
 
 // Keep failures sticky so a partial frame is never submitted.
 pub struct Paint {
+    ko: bool
     s: *g.Surface, fonts: *g.Fonts, temp: *mem.Arena, ok: bool
 }
 

@@ -20,7 +20,7 @@ const LIMIT: i64 = 8192
 const TIMEOUT: i64 = 10000
 
 pub struct Result {
-    label: str, error: bool, local: bool
+    label: str, hint: str, pending: bool, error: bool, local: bool
     start: i64, end: i64
 }
 
@@ -75,6 +75,7 @@ pub fn diagnostic(a: *mem.Arena, raw: str, name: str, size: i64) -> Result {
     let prefix = if code == "" { "Error" } else { code }
     var r = message(format(a, f"{prefix}  {line}:{column}   {text}"), true)
     r.local = true
+    r.hint = value_or(json.as_string(json.pointer(item, "/hint")), "")
     r.start = start
     r.end = start + n
     r
@@ -132,8 +133,8 @@ fn launch(j: *Job, e: *ed.Editor, b: *ws.Buffer) -> i64 {
     let path = to_c(a, j.path)
     if !j.saved && (!write_all(input, to_c(a, j.source), j.source.len) || os.os_seek(input, 0, 0) != 0) { return -5 }
     let target = if j.saved { path } else { "-" }
-    var argv = ["/bin/jihoop", "check", "--offline", "--target", "jihoox", "--lib", "--diagnostics-json", target, null, null]
-    if b.checked && !j.saved { argv[7] = "--checked"; argv[8] = target }
+    var argv = ["/bin/jihoop", "check", "--offline", "--target", "jihoox", "--lib", "--diagnostics-json", if e.ko { "--ko" } else { "--en" }, target, null, null]
+    if b.checked && !j.saved { argv[8] = "--checked"; argv[9] = target }
     var cmd = process.command(&argv[0], &env[0])
     cmd.program = "/bin/jihoop"
     cmd.cwd = if j.path == "" { to_c(a, e.files.storage.cwd) } else { dir(a, path) }
@@ -162,7 +163,7 @@ pub fn start(j: *Job, e: *ed.Editor) {
         else if status == -2 { "Compiler or working directory not found" }
         else { "Could not start Jihoop" }
         j.result = message(reason, true)
-    } else { j.result = message("Checking with Jihoop    Esc to cancel", false) }
+    } else { j.result = message("Checking with Jihoop    Esc to cancel", false); j.result.pending = true }
 }
 
 // Check identity before consulting the previous snapshot. In particular,

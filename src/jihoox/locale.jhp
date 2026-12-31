@@ -1,0 +1,98 @@
+// The interface locale is independent of the physical keyboard. Leave
+// user paths and compiler-provided diagnostic text exactly as received.
+pub fn label(ko: bool, en: str) -> str {
+    if !ko { return en }
+    if en == "Untitled" { return "새 문서" }
+    if en == "Open" { return "열기" }
+    if en == "Find" { return "찾기" }
+    if en == "Check" { return "검사" }
+    if en == "Save" { return "저장" }
+    if en == "Save as" { return "다른 이름으로" }
+    if en == "Replace" { return "바꾸기" }
+    if en == "With" { return "바꿀 내용" }
+    if en == "Go to line" { return "줄 이동" }
+    if en == "All" { return "모두" }
+    if en == "OK" { return "확인" }
+    if en == "Checked" { return "검증 코드" }
+    if en == "Plain text" { return "일반 텍스트" }
+    if en == "English" { return "영문 입력" }
+    if en == "Start typing" { return "입력을 시작하세요" }
+    if en == "Open a file" { return "파일 열기" }
+    if en == "Save changes?" { return "변경 내용을 저장할까요?" }
+    if en == "Save?" { return "저장할까요?" }
+    if en == "Cancel" { return "취소" }
+    if en == "Discard" { return "버리기" }
+    if en == "Enter to save, D to discard, Esc to cancel" { return "Enter 저장     D 버리기     Esc 취소" }
+    if en == "Enter a path to open or create a file" { return "열거나 새로 만들 파일의 경로를 입력하세요" }
+    if en == "Choose a new file name" { return "새 파일 이름을 입력하세요" }
+    if en == "Enter the text to replace" { return "찾을 내용을 입력하세요" }
+    if en == "Enter  Next     Shift Enter  Previous" { return "Enter 다음 찾기     Shift Enter 이전 찾기" }
+    if en == "Enter  Replace all     Esc  Cancel" { return "Enter 모두 바꾸기     Esc 취소" }
+    if en == "Enter a line number" { return "줄 번호를 입력하세요" }
+    if en == "Enter an existing line number" { return "문서 안에 있는 줄 번호를 입력하세요" }
+    if en == "Enter a file path" { return "파일 경로를 입력하세요" }
+    if en == "Enter text to find" { return "찾을 내용을 입력하세요" }
+    if en == "No match" { return "일치하는 내용이 없습니다" }
+    if en == "No changes" { return "변경된 내용이 없습니다" }
+    if en == "Replaced all matches" { return "일치하는 내용을 모두 바꿨습니다" }
+    if en == "Replacement would exceed the file limit" { return "바꾸면 파일 크기 제한을 넘습니다" }
+    if en == "Select text first" { return "먼저 텍스트를 선택하세요" }
+    if en == "Copied" { return "복사했습니다" }
+    if en == "Cut" { return "잘라냈습니다" }
+    if en == "Clipboard is empty" { return "클립보드가 비었습니다" }
+    if en == "Paste one line into this field" { return "이 칸에는 한 줄만 붙여넣을 수 있습니다" }
+    if en == "Paste exceeds the limit" { return "붙여넣으면 크기 제한을 넘습니다" }
+    if en == "Indentation exceeds the file limit" { return "들여쓰기가 파일 크기 제한을 넘습니다" }
+    if en == "Line break exceeds the file limit" { return "줄 바꿈이 파일 크기 제한을 넘습니다" }
+    if en == "Text too long for this field" { return "입력할 수 있는 길이를 넘었습니다" }
+    if en == "Cannot insert this character" { return "이 문자를 넣을 수 없습니다" }
+    if en == "Cannot commit this syllable" || en == "Cannot insert this syllable" { return "이 글자를 넣을 수 없습니다" }
+    if en == "Not enough room for this syllable" { return "이 글자를 넣을 공간이 부족합니다" }
+    if en == "New file" { return "새 파일" }
+    if en == "Saved" { return "저장했습니다" }
+    if en == "Cannot access this path" { return "이 경로에 접근할 수 없습니다" }
+    if en == "Choose a regular file" { return "일반 파일을 선택하세요" }
+    if en == "Close a tab before opening another file" { return "다른 파일을 열려면 탭을 하나 닫으세요" }
+    if en == "File access denied" { return "파일 접근 권한이 없습니다" }
+    if en == "File already exists. Choose a new path." { return "파일이 이미 있습니다. 다른 경로를 선택하세요." }
+    if en == "File changed elsewhere. Save as a new path." { return "다른 곳에서 파일을 바꿨습니다. 다른 이름으로 저장하세요." }
+    if en == "File exceeds the Jihoox save limit" { return "Jihoox에서 저장할 수 있는 파일 크기를 넘었습니다" }
+    if en == "Invalid storage limit" || en == "Invalid file service limits" { return "파일 서비스의 크기 제한이 올바르지 않습니다" }
+    if en == "Not enough space on the RAM disk" { return "램 디스크의 공간이 부족합니다" }
+    if en == "Open UTF-8 text without NUL bytes" { return "널 바이트가 없는 UTF-8 텍스트를 여세요" }
+    if en == "That path is open in another tab" { return "다른 탭에서 이미 연 경로입니다" }
+    if en == "The directory does not exist" { return "디렉터리가 없습니다" }
+    if en == "Checking with Jihoop    Esc to cancel" { return "Jihoop 검사 중    Esc 취소" }
+    if en == "Jihoop check passed" { return "Jihoop 파일 검사를 통과했습니다" }
+    if en == "Buffer check passed" { return "편집 중인 코드가 검사를 통과했습니다" }
+    if en == "Cannot read the compiler diagnostic" { return "컴파일러 진단을 읽을 수 없습니다" }
+    if en == "Check requires the compiler's full Jihoox service grant" { return "검사에는 컴파일러가 사용하는 모든 Jihoox 서비스 권한이 필요합니다" }
+    if en == "Compiler or working directory not found" { return "컴파일러나 작업 디렉터리를 찾을 수 없습니다" }
+    if en == "Could not start Jihoop" { return "Jihoop을 시작하지 못했습니다" }
+    if en == "Check interrupted" || en == "Jihoop check interrupted" { return "검사가 중단되었습니다" }
+    if en == "Jihoop check failed" { return "Jihoop 검사에 실패했습니다" }
+    if en == "Jihoop check timed out" { return "Jihoop 검사 시간이 초과되었습니다" }
+    if en == "The file changed during the check" { return "검사하는 동안 파일이 변경되었습니다" }
+    if en == "Cannot open a Jihoox window" { return "Jihoox 창을 열 수 없습니다" }
+    if en == "Cannot present the editor window" { return "편집 창을 표시할 수 없습니다" }
+    if en == "Cannot update the window title" { return "창 제목을 바꿀 수 없습니다" }
+    if en == "Install the Gori fonts in /assets/gui" { return "/assets/gui에 고리 글꼴을 설치하세요" }
+    if en == "Window input closed" { return "창 입력이 닫혔습니다" }
+    en
+}
+
+pub struct Arguments { ko: bool, start: i64 }
+
+// Stop at the first path or explicit separator. Once a path starts,
+// even subsequent strings equal to a switch are literal file names.
+pub fn arguments(args: []str) -> Arguments {
+    var result = zeroed(Arguments)
+    for arg in args {
+        if arg == "--ko" { result.ko = true }
+        else if arg == "--en" { result.ko = false }
+        else if arg == "--" { result.start += 1; break }
+        else { break }
+        result.start += 1
+    }
+    result
+}

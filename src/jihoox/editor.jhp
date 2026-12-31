@@ -18,6 +18,7 @@ pub type Key = Letter(i64) | Left | Right | Up | Down | Home | End | PageUp | Pa
     Backspace | Delete | Enter | Tab | Escape
 
 pub struct Editor {
+    ko: bool
     files: ws.Workspace
     field: doc.Doc
     mode: Mode
