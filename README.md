@@ -2,11 +2,14 @@
 
 [Manual](https://jihoop-lang.github.io/jem/) · [Korean](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
-Jem is a Linux editor written in Jihoop. Keep text, [images](#images), scratch buffers and
+Jem is an editor written in Jihoop. On Linux, keep text, [images](#images), scratch buffers and
 interactive terminals in one window. [Review Git changes across worktrees](#git-workspace)
 while a build or an agent runs. Change commands and key bindings
 with Jihoop code while you work. The editor uses gui for Wayland,
 Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
+
+[Use Jem on Jihoox](docs/jihoox.md) to edit UTF-8 files, type Korean and
+check Jihoop code in a native JWC window or on the foreground display.
 
 Press **Alt+B** to [switch buffers](#buffers) by name or path. Use **Alt+X**
 to look up a command and its current shortcut.

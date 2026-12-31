@@ -2,11 +2,14 @@
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhp) · [테스트 계획](tests/main.jhp)
 
-Jem은 Jihoop으로 만든 리눅스용 편집기입니다. 한 창에서 텍스트와 [이미지](#이미지),
+Jem은 Jihoop으로 만든 편집기입니다. 리눅스에서는 한 창에서 텍스트와 [이미지](#이미지),
 메모용 버퍼, 대화형 터미널을 오가며 작업할 수 있습니다. 빌드나 에이전트가
 실행되는 동안 [여러 저장소의 Git 변경 사항](#git-작업공간)을 검토할 수 있습니다. 실행 중에도
 Jihoop 코드로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
 Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당합니다.
+
+[Jihoox에서 Jem을 실행](docs/ko/jihoox.md)하면 JWC 창이나 전용 화면에서
+UTF-8 파일을 편집하고 한글을 입력하며 Jihoop 코드를 검사할 수 있습니다.
 
 **Alt+B**로 [버퍼 선택 창](#버퍼)을 열고 이름이나 경로로 검색하세요.
 **Alt+X**를 누르면 명령과 현재 설정된 단축키를 찾을 수 있습니다.
