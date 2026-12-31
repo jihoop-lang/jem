@@ -5,6 +5,7 @@ import "workspace.jhp" as ws
 import "layout.jhp" as layout
 import "paint.jhp" as ui
 import "lines.jhp" as lines
+import "check.jhp" as check
 import std.arena as mem
 import std.slice { clone }
 
@@ -93,6 +94,7 @@ pub fn toolbar(p: *ui.Paint, l: *layout.Layout, state: *Bar, header: bool) {
         logo(p)
         action(p, l.open, "Open", "O")
         action(p, l.find, "Find", "F")
+        action(p, l.check, "Check", "B")
         if state.korean { ui.button(p, l.language, "한", ui.MINT, 0x183a37) }
         else { ui.button(p, l.language, "EN", ui.DIM, ui.PANEL) }
         ui.button(p, l.save, "Save", ui.DARK, ui.MINT)
@@ -152,7 +154,7 @@ fn help(mode: ed.Mode) -> str {
     }
 }
 
-pub fn footer(p: *ui.Paint, l: *layout.Layout, e: *ed.Editor) {
+pub fn footer(p: *ui.Paint, l: *layout.Layout, e: *ed.Editor, result: *check.Result) {
     if l.status.height == 0 { return }
     let r = l.status
     let b = ws.active(&e.files)
@@ -163,6 +165,12 @@ pub fn footer(p: *ui.Paint, l: *layout.Layout, e: *ed.Editor) {
     ui.damage(p, r)
     ui.fill(p, r, ui.PANEL)
     ui.fill(p, g.rect(0, r.y, w, 1), ui.LINE)
+    if result.label != "" && e.notice == "" && e.mode == ed.Editing {
+        let color = if result.error { ui.ALERT } else { ui.MINT }
+        ui.round(p, g.rect(12, r.y + 12, 7, 7), 4, color)
+        ui.label(p, g.rect(27, r.y, w - 36, r.height), g.REGULAR, 14, color, result.label, -1)
+        return
+    }
     let hint = if ed.field(e) { help(e.mode) } else { "" }
     let message = if e.notice != "" { e.notice } else if hint != "" { hint } else { b.path }
     let important = e.notice != "" || hint != ""

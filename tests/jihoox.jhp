@@ -3,6 +3,7 @@ import std.arena as mem
 import std.testing { expect, expect_equal }
 import std.task { Context }
 import "../src/jihoox/input.jhp" as ime
+import "../src/jihoox/check.jhp" as check
 import "../src/jihoox/editor.jhp" as ed
 import "../src/jihoox/files.jhp" as fs
 import "../src/jihoox/workspace.jhp" as ws
@@ -78,4 +79,31 @@ pub fn test_capacity(ctx: *Context) {
     expect_equal(ed.value(ctx.mem, ed.target(e)), "한")
     key(&i, e, 'z' as i64, g.CTRL)
     expect_equal(ed.value(ctx.mem, ed.target(e)), "abc")
+}
+
+// JSON offsets are UTF-8 byte positions. Keep the caret between clusters,
+// including when the diagnostic points into a multibyte scalar.
+pub fn test_diagnostics(ctx: *Context) {
+    let e = session(ctx, 64)
+    defer ws.release(&e.files)
+    var i = zeroed(ime.Input)
+    type_keys(&i, e, "x")
+    key(&i, e, 0xd55c, 0)
+    type_keys(&i, e, "y")
+    let raw = "{\"version\":1,\"severity\":\"error\",\"message\":\"bad type\",\"path\":\"<stdin>\",\"code\":\"JH1008\",\"line\":1,\"column\":2,\"offset\":2,\"length\":2}"
+    var r = check.diagnostic(ctx.mem, raw, "<stdin>", 5)
+    expect(r.error && r.local)
+    expect_equal(r.label, "JH1008  1:2   bad type")
+    check.jump(e, &r)
+    expect_equal(ed.target(e).point, 1)
+    key(&i, e, g.END, 0)
+    let other = check.diagnostic(ctx.mem, raw, "/code.jhp", 5)
+    var imported = other
+    check.jump(e, &imported)
+    expect(other.error && !other.local)
+    expect_equal(ed.target(e).point, 5)
+    let large = check.diagnostic(ctx.mem, raw, "<stdin>", 3)
+    let malformed = check.diagnostic(ctx.mem, "{\"version\":", "<stdin>", 5)
+    expect(large.error && !large.local && malformed.error && !malformed.local)
+    expect_equal(ed.value(ctx.mem, ed.target(e)), "x한y")
 }

@@ -4,11 +4,13 @@ import "../words.jhp" as words
 import "editor.jhp" as ed
 import "workspace.jhp" as ws
 import "input.jhp" as ime
+import "check.jhp" as check
 import "layout.jhp" as layout
 import std.time { millis }
 
 pub struct Events {
     input: ime.Input
+    job: check.Job
     focus: bool
     private down: bool, dragging: bool, clicks: words.Clicks
 }
@@ -38,6 +40,8 @@ fn click(ev: *Events, e: *ed.Editor, l: *layout.Layout, event: g.Event) {
         return
     }
     if g.contains(l.open, x, y) { command(e, 'o'); return }
+    if g.contains(l.check, x, y) { check.start(&ev.job, e); return }
+    if ev.job.result.local && g.contains(l.status, x, y) { check.jump(e, &ev.job.result); return }
     if g.contains(l.save, x, y) { command(e, 's'); return }
     if g.contains(l.find, x, y) { command(e, 'f'); return }
     if g.contains(l.add, x, y) { command(e, 'n'); return }
@@ -95,7 +99,17 @@ pub fn dispatch(ev: *Events, e: *ed.Editor, l: *layout.Layout, event: g.Event) -
     layout.resize(e, l)
     if event.kind == g.POINTER { return pointer(ev, e, l, event) }
     ev.dragging = false
-    if event.kind == g.KEY { ime.key(&ev.input, e, event) }
+    if event.kind == g.KEY {
+        let ctrl = (event.mods & g.CTRL) != 0
+        if event.key == g.ESCAPE && !ev.input.composing && ev.job.result.label != "" {
+            check.clear(&ev.job)
+        } else if ctrl && event.key == 'b' as i64 && e.mode == ed.Editing {
+            if ime.commit(&ev.input, e) { check.start(&ev.job, e) }
+        } else {
+            ime.key(&ev.input, e, event)
+            if ev.input.composing { check.clear(&ev.job) }
+        }
+    }
     else if event.kind == g.CLOSE {
         if ime.commit(&ev.input, e) { ed.request_quit(e) }
     } else if event.kind == g.FOCUS {

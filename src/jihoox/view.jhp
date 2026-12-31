@@ -4,6 +4,7 @@ import gui.jihoox as g
 import "workspace.jhp" as ws
 import "editor.jhp" as ed
 import "input.jhp" as ime
+import "events.jhp" as events
 import "chrome.jhp" as chrome
 import "layout.jhp" as layout
 import "lines.jhp" as lines
@@ -31,7 +32,8 @@ pub fn release(v: *View) {
     *v = zeroed(View)
 }
 
-pub fn render(v: *View, e: *ed.Editor, input: *ime.Input, s: *g.Surface, focus: bool) -> bool {
+pub fn render(v: *View, e: *ed.Editor, stream: *events.Events, s: *g.Surface) -> bool {
+    let input = &stream.input
     var l = layout.measure(e, s, &v.fonts)
     layout.resize(e, &l)
     let b = ws.active(&e.files)
@@ -56,9 +58,9 @@ pub fn render(v: *View, e: *ed.Editor, input: *ime.Input, s: *g.Surface, focus: 
         chrome.toolbar(&p, &l, &state, full || v.bar.korean != state.korean)
     }
     let pending = ime.preedit(input)
-    v.old = lines.paper(&p, &l, e, a, v.old, focus, pending)
+    v.old = lines.paper(&p, &l, e, a, v.old, stream.focus, pending, &stream.job.result)
     if full && welcome { chrome.welcome(&p, &l) }
-    chrome.footer(&p, &l, e)
+    chrome.footer(&p, &l, e, &stream.job.result)
     if prompt { chrome.prompt(&p, &l, e, pending) }
     if modal { chrome.confirmation(&p, &l, e) }
     v.spare = v.current

@@ -3,6 +3,7 @@
 import "../buffer.jhp" as doc
 import "../syntax.jhp" as syntax
 import "editor.jhp" as ed
+import "check.jhp" as check
 import "workspace.jhp" as ws
 import "layout.jhp" { Layout, SIZE, min }
 import "paint.jhp" as ui
@@ -13,7 +14,7 @@ import std.slice { clone }
 
 struct Cell {
     column: i64, width: i64, text: str
-    ink: i64, shade: i64, guide: bool
+    ink: i64, shade: i64, guide: bool, error: bool
 }
 
 pub struct Row {
@@ -35,7 +36,7 @@ fn color(role: syntax.Role) -> i64 {
 }
 
 fn snapshot(a: *mem.Arena, d: *doc.Doc, line: doc.Line, stop: i64, left: i64, columns: i64,
-    source: bool, checked: bool, matches: *doc.Highlights, focused: bool, pending: str) -> Row {
+    source: bool, checked: bool, matches: *doc.Highlights, focused: bool, pending: str, result: *check.Result) -> Row {
     var row = zeroed(Row)
     row.number = line.row + 1
     row.active = d.row == line.row
@@ -76,6 +77,7 @@ fn snapshot(a: *mem.Arena, d: *doc.Doc, line: doc.Line, stop: i64, left: i64, co
             cell.width = glyph.cells
             cell.ink = color(role)
             cell.guide = indent && col % 4 == 0
+            cell.error = result != null && result.local && next > result.start && pos < result.end
             if ch != 9 && ch != ' ' {
                 cell.text = if glyph.safe { str(bytes[start..end]) } else { "·" }
             }
@@ -102,7 +104,7 @@ fn same(a: *Row, b: *Row) -> bool {
         let x = aa[i]
         let y = bb[i]
         if x.column != y.column || x.width != y.width || x.text != y.text ||
-            x.ink != y.ink || x.shade != y.shade || x.guide != y.guide { return false }
+            x.ink != y.ink || x.shade != y.shade || x.guide != y.guide || x.error != y.error { return false }
     }
     true
 }
@@ -116,6 +118,7 @@ fn draw(p: *ui.Paint, l: *Layout, r: *Row, box: g.Rect) {
         if cell.shade != 0 { ui.fill(p, g.rect(x, y, cell.width * l.cell, box.height), cell.shade) }
         else if cell.guide { ui.fill(p, g.rect(x, y, 1, box.height), ui.LINE) }
         if cell.text != "" { ui.text(p, g.MONO, SIZE, x, top, cell.ink, cell.text) }
+        if cell.error { ui.fill(p, g.rect(x, y + box.height - 2, cell.width * l.cell, 2), ui.ALERT) }
     }
     if r.caret >= 0 {
         let x = box.x + r.caret * l.cell
@@ -149,12 +152,12 @@ pub fn field(p: *ui.Paint, l: *Layout, e: *ed.Editor, pending: str) {
     let cell = l.cell
     if cell < 1 { p.ok = false; return }
     var row = snapshot(p.temp, &e.field, zeroed(doc.Line), e.field.size, l.field_left, l.field.width / cell + 1,
-        false, false, null, true, pending)
+        false, false, null, true, pending, null)
     draw(p, l, &row, l.field)
 }
 
 pub fn paper(p: *ui.Paint, l: *Layout, e: *ed.Editor, a: *mem.Arena, prev: []Row,
-    focused: bool, pending: str) -> []Row {
+    focused: bool, pending: str, result: *check.Result) -> []Row {
     let b = ws.active(&e.files)
     let d = &b.d
     let rows = mem.alloc_slice(Row, a, l.rows)
@@ -171,7 +174,7 @@ pub fn paper(p: *ui.Paint, l: *Layout, e: *ed.Editor, a: *mem.Arena, prev: []Row
         if more {
             let stop = doc.finish(d, next.offset)
             rows[i] = snapshot(a, d, next, stop, b.left, l.text.width / cell + 1, b.source, b.checked,
-                &matches, focused && e.mode == ed.Editing, pending)
+                &matches, focused && e.mode == ed.Editing, pending, result)
             more = doc.below(d, &next, stop)
         }
         if i < prev.len { var old = prev[i]; if same(&rows[i], &old) { continue } }

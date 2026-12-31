@@ -7,6 +7,7 @@ import "files.jhp" as fs
 import "layout.jhp" as layout
 import "view.jhp" as view
 import "events.jhp" as events
+import "check.jhp" as check
 import std.arena as mem
 import std.slice { clone }
 
@@ -20,6 +21,7 @@ fn title(a: *mem.Arena, b: *ws.Buffer) -> str {
 
 fn session(e: *ed.Editor, w: *g.Window, v: *view.View) -> i64 {
     var stream = zeroed(events.Events)
+    defer check.clear(&stream.job)
     stream.focus = true
     let names = mem.arena()
     defer mem.release(names)
@@ -34,7 +36,7 @@ fn session(e: *ed.Editor, w: *g.Window, v: *view.View) -> i64 {
                 mem.reset_arena(names)
                 caption = str(clone(u8, names, text))
             }
-            if !view.render(v, e, &stream.input, &w.surface, stream.focus) || !g.present(w) {
+            if !view.render(v, e, &stream, &w.surface) || !g.present(w) {
                 return error("Cannot present the editor window")
             }
             dirty = false
@@ -42,14 +44,17 @@ fn session(e: *ed.Editor, w: *g.Window, v: *view.View) -> i64 {
         // Coalesce a short burst, keeping bounded latency during repeats.
         for i in 0..16 {
             var event = zeroed(g.Event)
-            let n = g.next(w, &event, if i == 0 { -1 } else { 0 })
+            let timeout = if check.running(&stream.job) { 35 } else { -1 }
+            let n = g.next(w, &event, if i == 0 { timeout } else { 0 })
             if n < 0 { return error("Window input closed") }
             if n == 0 { break }
             mem.reset_arena(e.temp)
             var l = layout.measure(e, &w.surface, &v.fonts)
             if events.dispatch(&stream, e, &l, event) { dirty = true }
+            if check.poll(&stream.job, e) { dirty = true }
             if e.quit { break }
         }
+        if check.poll(&stream.job, e) { dirty = true }
     }
     0
 }

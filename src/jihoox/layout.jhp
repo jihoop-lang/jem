@@ -12,7 +12,7 @@ pub fn min(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
 pub struct Layout {
     width: i64, height: i64
     cell: i64, step: i64, rows: i64, columns: i64
-    header: g.Rect, open: g.Rect, find: g.Rect, save: g.Rect, language: g.Rect
+    header: g.Rect, open: g.Rect, find: g.Rect, save: g.Rect, language: g.Rect, check: g.Rect
     tabs: g.Rect, first: i64, count: i64, tab_width: i64, add: g.Rect, close: g.Rect
     paper: g.Rect, text: g.Rect, status: g.Rect
     prompt: g.Rect, field: g.Rect, submit: g.Rect, field_left: i64
@@ -31,11 +31,9 @@ fn toolbar(l: *Layout, e: *ed.Editor) {
         l.header = g.rect(0, 0, w, 52)
         l.save = g.rect(w - 86, 11, 72, 30)
         l.language = g.rect(w - 140, 11, 44, 30)
-        if w >= 352 { l.open = g.rect(w - 221, 11, 72, 30) }
-        if w >= 448 {
-            l.open.x -= 78
-            l.find = g.rect(w - 221, 11, 72, 30)
-        }
+        if w >= 352 { l.check = g.rect(w - 222, 11, 72, 30) }
+        if w >= 432 { l.open = g.rect(w - 300, 11, 72, 30) }
+        if w >= 512 { l.open.x -= 78; l.find = g.rect(w - 300, 11, 72, 30) }
     }
     l.tabs = g.rect(0, l.header.height, w, 36)
     let count = min(e.files.count, max(1, (w - 52) / 128))
