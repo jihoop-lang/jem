@@ -8,8 +8,9 @@ Jem은 Jihoop으로 만든 편집기입니다. 리눅스에서는 한 창에서 
 Jihoop 코드로 명령과 단축키를 바꿀 수 있습니다. gui가 Wayland,
 Vulkan, 클립보드와 한글 입력기를, jterm이 터미널 세션을 담당합니다.
 
-[Jihoox에서 Jem을 실행](docs/ko/jihoox.md)하면 JWC 창이나 전용 화면에서
-UTF-8 파일을 편집하고 한글을 입력하며 Jihoop 코드를 검사할 수 있습니다.
+[Jihoox에서 Jem을 실행](docs/ko/jihoox.md)하려면 데스크톱 이미지의
+`jihoox>` 프롬프트에 `jihoox.jem_ko("/tmp/answer.jhp")`를 입력하세요.
+전체 화면이나 JWC 창에서 UTF-8 파일을 편집하고 한글을 입력하며 Jihoop 코드를 검사할 수 있습니다.
 
 **Alt+B**로 [버퍼 선택 창](#버퍼)을 열고 이름이나 경로로 검색하세요.
 **Alt+X**를 누르면 명령과 현재 설정된 단축키를 찾을 수 있습니다.

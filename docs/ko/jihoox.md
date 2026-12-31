@@ -1,21 +1,23 @@
 # Jihoox에서 Jem 사용하기
 
-Jihoox 데스크톱 이미지에서 JWC 창을 열거나 셸에서 Jem을 직접 실행하세요.
+Jihoox 데스크톱 이미지의 `jihoox>` 프롬프트에 다음과 같이 입력하면
+한국어 화면으로 파일이 열립니다. 프롬프트에서 SDK를 자동으로 불러옵니다.
+
+```jihoop
+jihoox.jem_ko("/tmp/answer.jhp")
+```
+
+다른 앱과 함께 사용하려면 `jihoox.gui_ko()`로 JWC를 시작하세요.
 리눅스판과 같은 UTF-8 편집 버퍼, 실행 취소 기록, Jihoop 구문 강조를 사용합니다.
 Jihoox의 화면과 입력 서비스에 Canvas CPU 렌더러와 고리 글꼴을 연결합니다.
 
 ## 첫 파일 편집하기
 
-Jihoox 셸에서 다음 명령을 실행하세요.
-
-```text
-:run /bin/jem -- --ko -- /tmp/answer.jhp
-```
-
 `fn answer() -> i64 = "42"`를 입력하고 **Ctrl+B**를 누르세요.
 정수를 반환해야 하는 자리에 문자열이 있다는 진단이 표시됩니다.
 양쪽 따옴표를 지우고 다시 검사한 뒤 **Ctrl+S**로 저장하세요.
-**Ctrl+Q**로 나와서 `:cat /tmp/answer.jhp`로 내용을 확인하세요.
+**Ctrl+Q**로 나와서 `jihoox>`에 `jihoox.cat("/tmp/answer.jhp")`를 입력해
+저장한 내용을 확인하세요.
 
 왼쪽 위 **Jem**을 클릭하거나 **Ctrl+P**를 누르면 명령 메뉴가 열립니다.
 한국어나 영어로 검색한 다음 항목을 클릭하거나 Enter로 실행하세요.
@@ -29,7 +31,7 @@ Esc로 돌아갑니다. JWC에서는 **Ctrl+G**를 창 관리에 사용합니다
 파일을 생략하면 새 문서가 열립니다. 아직 없는 파일은 처음 저장할 때 만듭니다.
 `--ko` 같은 이름을 파일로 열려면 앞에 `--`를 붙이세요.
 기본 화면 언어는 영어입니다. 검증 코드 예제를 한국어 화면에서 열려면
-`:run /bin/jem -- --ko -- /examples/welcome.jihoop`를 실행하세요.
+`jihoox.jem_ko("/examples/welcome.jihoop")`를 실행하세요.
 
 | 동작 | 키 |
 | --- | --- |

@@ -1,22 +1,23 @@
 # Jem on Jihoox
 
-Use Jem in a JWC window or start it directly from a Jihoox desktop image.
+At the `jihoox>` prompt of a Jihoox desktop image, enter the following
+to open a file directly. The prompt imports the SDK automatically.
+
+```jihoop
+jihoox.jem("/tmp/answer.jhp")
+```
+
+To use Jem alongside other apps, start JWC with `jihoox.gui()`.
 Both modes share the UTF-8 text buffer, undo log and Jihoop highlighter
 with the Linux editor. The Jihoox window uses the native display and input
 services, the Canvas CPU renderer and Gori fonts.
 
 ## Make a first edit
 
-Run this from the Jihoox shell.
-
-```text
-:run /bin/jem -- /tmp/answer.jhp
-```
-
 Enter `fn answer() -> i64 = "42"`. Press **Ctrl+B**. The compiler points at
 the string and reports that the function should return an integer. Remove
 both quotes, check again and press **Ctrl+S**. Quit with **Ctrl+Q** and
-read the saved file with `:cat /tmp/answer.jhp`.
+read the saved file with `jihoox.cat("/tmp/answer.jhp")` at `jihoox>`.
 
 Click **Jem** at the top left or press **Ctrl+P**. Filter the commands
 by name in English or Korean, then click an entry or press Enter. Use Esc
@@ -30,7 +31,7 @@ The application accepts `jem [--ko|--en] [--] [FILE ...]`. Without a
 path you get a new document. A missing file is created on first save.
 Use `--` before a literal file name such as `--ko`. The interface starts
 in English by default. To edit a checked program with Korean labels, use
-`:run /bin/jem -- --ko -- /examples/welcome.jihoop`.
+`jihoox.jem_ko("/examples/welcome.jihoop")`.
 
 | Action | Keys |
 | --- | --- |

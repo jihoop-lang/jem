@@ -8,8 +8,9 @@ while a build or an agent runs. Change commands and key bindings
 with Jihoop code while you work. The editor uses gui for Wayland,
 Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
-[Use Jem on Jihoox](docs/jihoox.md) to edit UTF-8 files, type Korean and
-check Jihoop code in a native JWC window or on the foreground display.
+[Use Jem on Jihoox](docs/jihoox.md) by entering
+`jihoox.jem("/tmp/answer.jhp")` at the desktop image's `jihoox>` prompt.
+Edit UTF-8 files, type Korean and check Jihoop code directly or in JWC.
 
 Press **Alt+B** to [switch buffers](#buffers) by name or path. Use **Alt+X**
 to look up a command and its current shortcut.
