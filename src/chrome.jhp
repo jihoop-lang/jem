@@ -220,7 +220,7 @@ fn text_footer(e: *Editor, b: *ws.Buffer, x: i64, y: i64) -> bool {
     let room = right - x - 20
     if e.language.enabled && lsp.supported(b) { return language_footer(e, x, y, room) }
     if e.watching { return stream_footer(e, x, y, room) }
-    let mode = if has_suffix(b.file.path, ".jhp") { "Jihoop" } else if b.file.path[0] == 0 { "Scratch" } else { "Plain text" }
+    let mode = if syntax.source(b.file.path) { "Jihoop" } else if b.file.path[0] == 0 { "Scratch" } else { "Plain text" }
     var tail: *u8 = ""
     if e.safe { tail = "    Safe mode" }
     else if b.file.path[0] == 0 && d.size == 0 {

@@ -357,7 +357,7 @@ to extend the selection by words or lines. Use the wheel to scroll.
 
 IME preedit stays outside undo history. The editor uses tui's common cluster
 boundaries for Hangul, accents and joined emoji. Font coverage and complex shaping
-follow gui. Only Jihoop (`.jhp`) files receive
+follow gui. Jihoop files (`.jhp` and `.jihoop`) receive
 syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
@@ -470,6 +470,13 @@ a busy command. After cancellation or a three-second timeout, reload with
 
 ## Jihoop language server
 
+With Jihoop 0.30.0 or later, open [lines.jihoop](examples/lines.jihoop) with `--lsp`.
+Shorten `Alloc` to `Al`, then press **Ctrl+Space** and **Enter** to
+complete the effect. Press **F1** on `bytes` for its signature. On
+`byte` in the comparison, **F12** takes you to the loop variable.
+Run `jihoop run examples/lines.jihoop` from the Jem checkout to count
+the newline bytes. The example prints `2`.
+
 Open the import example from the workspace root.
 
 ```sh
@@ -533,12 +540,12 @@ At the same `4`, press **Ctrl+E** (`expand-selection`) three times to select
 `4`, then `(4)`, then `square(4)`. **Ctrl+Shift+E** (`shrink-selection`) steps
 back to the original cursor or selection. You can start with a selection
 in either direction. Jem keeps up to 48 steps from one background request.
-Moving the cursor, changing tabs or editing an open `.jhp` file ends the sequence.
+Moving the cursor, changing tabs or editing an open Jihoop file ends the sequence.
 
 If the language server lacks `selectionRangeProvider`, Jem shows a notice
 and keeps the selection.
 
-Press **Ctrl+Shift+F** (`format-source`) in a `.jhp` file to format the
+Press **Ctrl+Shift+F** (`format-source`) in a Jihoop file to format the
 current buffer without saving. With text selected, Jem formats only the
 lines touched by the selection. Ending at the start of a line leaves that
 line alone. **Ctrl+Z** restores the original text and selection in one step.
@@ -561,7 +568,7 @@ Jihoop returns up to 8,192 symbols per file with a reply
 limit of about 8 MiB. You can filter every returned row. **Server limit**
 means there may be more declarations than the server returned.
 
-For all open `.jhp` files, press **Ctrl+T** (`goto-workspace-symbol`).
+For all open Jihoop files, press **Ctrl+T** (`goto-workspace-symbol`).
 With `math.jhp` and `square.jhp` open, type `math square` to find the
 function in its defining file. You can start typing immediately. Each
 word can match the name, kind, path or position. Matching ignores case
@@ -609,7 +616,7 @@ Alt+X also lists these commands.
 
 `--lsp` enables live diagnostics on startup. The first language command
 also enables them. Jem underlines the first error and displays its message
-in the footer. The [client](src/lsp.jhp) sends open `.jhp` buffers to one
+in the footer. The [client](src/lsp.jhp) sends open Jihoop buffers to one
 local `jihoop lsp` process. Background checks include unsaved imports and
 run after a short pause in typing. Checking leaves the program unexecuted.
 Safe mode disables this integration. If the compiler fails, check
@@ -674,7 +681,7 @@ file. Press **Ctrl+.** and review **Add**. **Enter** inserts
 run `jihoop run scores.jhp` in a terminal to see `42`.
 
 Jem accepts one short replacement or one selective standard library import
-in the active `.jhp` file. It ignores commands, edits to other files and
+in the active Jihoop file. It ignores commands, edits to other files and
 multi-edit suggestions. A quick fix never runs the program or writes to disk.
 
 ## Responsiveness and LSP input
@@ -710,6 +717,11 @@ See [tests/main.jhp](tests/main.jhp) for the default cases and
 shows the configuration check. [ci.jhp](ci.jhp) runs the default tests,
 buffer and worker tests at both optimization levels, language server tests
 and checks for both Linux targets with `jihoop ci`. Select display groups separately.
+
+Run `jihoop test --offline syntax/checked buffers/checked checked` with
+Jihoop 0.30.0 or later to check editing, effect completion, call hints and
+unsaved imports. Add `lsp_ui/checked` to test completion, saving and undo on
+a private jway display.
 
 Run `jihoop test lsp extensions/quickfix` for cross-module navigation,
 stale replies, parameter hints, completion and safe quick fixes.

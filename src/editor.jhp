@@ -526,7 +526,7 @@ pub fn run(e: *Editor, name: *u8) {
     if fold || equal(name, "unfold-region") || equal(name, "unfold-all") {
         if e.pending.len != 0 { return }
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
-        if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
+        if !lsp.supported(b) { e.notice = "Open a .jhp or .jihoop file first"; return }
         let all = has_suffix(name, "-all")
         if fold && !d.folds.ready {
             lsp.request(&e.language, w, if all { lsp.FOLD_ALL } else { lsp.FOLD })
@@ -554,8 +554,7 @@ pub fn run(e: *Editor, name: *u8) {
         else if equal(name, "complete-symbol") { lsp.COMPLETE } else { 0 }
     if action != 0 {
         if e.safe { e.notice = "Language server disabled in safe mode"; return }
-        if action == lsp.FIX && !has_suffix(b.file.path, ".jhp") { e.notice = "Open a .jhp file for quick fixes"; return }
-        if !lsp.supported(b) { e.notice = "Open a .jhp file first"; return }
+        if !lsp.supported(b) { e.notice = "Open a .jhp or .jihoop file first"; return }
         if action == lsp.WORKSPACE_SYMBOLS || lsp.call_list(action) {
             if e.pending.len != 0 { return }
             prompt(e, SEARCH_SYMBOLS)
@@ -897,7 +896,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             return
         }
         if code == 13 {
-            if mods == 0 && has_suffix(b.file.path, ".jhp") {
+            if mods == 0 && lsp.supported(b) {
                 mem.reset_arena(e.temp)
                 if !newline.split(e.temp, d) { e.notice = "Indentation would exceed 8 MiB" }
                 return

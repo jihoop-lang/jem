@@ -76,7 +76,11 @@ pub fn safety(ctx: *Context) {
     let action = OFFER[1..OFFER.len - 1]
     expect(check(ctx, format(ctx.mem, f"[{action},{action}]")) == null)
     expect(check(ctx, altered(ctx, URI, "file:///tmp/another.jhp")) == null)
-    for file in ["file:///tmp/main.txt", "https://example.org/one.jhp"] {
+    let checked = "file:///tmp/example.jihoop"
+    let actions = decode(ctx.mem, altered(ctx, URI, checked))
+    expect(replacement(ctx.mem, checked, 7, actions) != null)
+    expect(replacement(ctx.mem, URI, 7, actions) == null)
+    for file in ["file:///tmp/main.txt", "file:///tmp/a.jihoop~", "https://example.org/one.jhp", "https://example.org/a.jihoop"] {
         let actions = decode(ctx.mem, altered(ctx, URI, file))
         expect(replacement(ctx.mem, to_c(ctx.mem, file), 7, actions) == null)
     }

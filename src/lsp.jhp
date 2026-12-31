@@ -10,7 +10,7 @@ import std.process
 import tui
 import libjihoop.linux *
 import "buffer.jhp" as doc
-import "syntax.jhp" { identifier_byte }
+import "syntax.jhp" { identifier_byte, source as source_path }
 import "folds.jhp" as folding
 import "workspace.jhp" as ws
 import "stream.jhp" as stream
@@ -111,7 +111,7 @@ pub fn init(c: *Client, entries: **u8, runtime: *u8) {
 }
 
 pub fn supported(b: *ws.Buffer) -> bool {
-    ws.editable(b) && has_suffix(b.file.path, ".jhp")
+    ws.editable(b) && source_path(b.file.path)
 }
 
 fn action(c: *Client, w: *ws.Workspace, kind: i64) -> Action {
@@ -688,7 +688,7 @@ fn visible_replacement(before: *u8, size: i64, after: *u8, n: i64) -> bool {
 pub fn preview(c: *Client, w: *ws.Workspace) -> *Fix {
     let r = report(c, w)
     if r == null || !r.ok || r.action.kind != FIX || !same_cursor(c, w, &r.action) ||
-        !has_suffix(w.active.file.path, ".jhp") || r.error[0] == 0 || r.fix.after == null { return null }
+        !supported(w.active) || r.error[0] == 0 || r.fix.after == null { return null }
     let fix = &r.fix
     if fix.before != null { return fix }
     let d = &w.active.d

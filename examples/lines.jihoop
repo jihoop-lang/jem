@@ -1,0 +1,12 @@
+// Count newline bytes in a UTF-8 string without indexing the buffer.
+def main() : Unit ! {IO, Alloc, State} {
+    with text = bytes("one\n둘\n") {
+        var lines : u64 = 0
+        for byte in text {
+            if byte == 10u8 { lines += 1 }
+        }
+        println(lines)
+    } else {
+        println("No memory for input")
+    }
+}

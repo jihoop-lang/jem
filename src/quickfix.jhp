@@ -1,7 +1,8 @@
 // Keep commands, edits to other files and multiline code out of quick fixes.
 // The only insertion supported here is a selective standard import.
 import std.arena as mem
-import std.bytes { ascii_digit, ascii_lower, equal, has_prefix, has_suffix }
+import std.bytes { ascii_digit, ascii_lower, equal, has_prefix }
+import "syntax.jhp" as syntax
 import std.json
 import "lsp_edits.jhp" as wire
 import std.text { contains, split, starts_with, ends_with }
@@ -83,7 +84,7 @@ fn quick_edits(workspace: *json.Value, uri: *u8, version: i64) -> *json.Value {
 }
 
 pub fn replacement(a: *mem.Arena, uri: *u8, version: i64, actions: *json.Value) -> *Fix {
-    if !has_prefix(uri, "file:///") || !has_suffix(uri, ".jhp") { return null }
+    if !has_prefix(uri, "file:///") || !syntax.source(uri) { return null }
     let action = only(actions, json.ARRAY)
     let kind = json.get(action, "kind")
     if kind == null || !equal(kind, "quickfix") ||
