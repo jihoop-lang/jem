@@ -1,0 +1,84 @@
+// The same editor runs on the foreground Jihoox console and in a JWC
+// window. Only the native SDK opens the display or communicates with JWC.
+import gui.jihoox as g
+import "workspace.jhp" as ws
+import "editor.jhp" as ed
+import "files.jhp" as fs
+import "layout.jhp" as layout
+import "view.jhp" as view
+import "events.jhp" as events
+import std.arena as mem
+import std.slice { clone }
+
+fn error(text: str) -> i64 { println("jem:", text); 1 }
+
+fn title(a: *mem.Arena, b: *ws.Buffer) -> str {
+    let mark = if ws.modified(b) { "* " } else { "" }
+    let name = if b.path == "" { "Untitled" } else { b.title }
+    format(a, f"{mark}{name} - Jem")
+}
+
+fn session(e: *ed.Editor, w: *g.Window, v: *view.View) -> i64 {
+    var stream = zeroed(events.Events)
+    stream.focus = true
+    let names = mem.arena()
+    defer mem.release(names)
+    var caption: str = ""
+    var dirty = true
+    while !e.quit {
+        if dirty {
+            mem.reset_arena(e.temp)
+            let text = title(e.temp, ws.active(&e.files))
+            if text != caption {
+                if !g.title(w, text) { return error("Cannot update the window title") }
+                mem.reset_arena(names)
+                caption = str(clone(u8, names, text))
+            }
+            if !view.render(v, e, &stream.input, &w.surface, stream.focus) || !g.present(w) {
+                return error("Cannot present the editor window")
+            }
+            dirty = false
+        }
+        // Coalesce a short burst, keeping bounded latency during repeats.
+        for i in 0..16 {
+            var event = zeroed(g.Event)
+            let n = g.next(w, &event, if i == 0 { -1 } else { 0 })
+            if n < 0 { return error("Window input closed") }
+            if n == 0 { break }
+            mem.reset_arena(e.temp)
+            var l = layout.measure(e, &w.surface, &v.fonts)
+            if events.dispatch(&stream, e, &l, event) { dirty = true }
+            if e.quit { break }
+        }
+    }
+    0
+}
+
+pub fn run(args: []str) -> i64 {
+    let a = mem.arena()
+    defer mem.release(a)
+    let temp = mem.arena()
+    defer mem.release(temp)
+    let e = mem.alloc_one(ed.Editor, a)
+    if !ed.init(e, a, temp, fs.storage(a)) { return error("Invalid file service limits") }
+    defer ws.release(&e.files)
+    for path in args {
+        mem.reset_arena(temp)
+        let reason = ws.open(&e.files, path, temp)
+        if reason != "" { return error(reason) }
+    }
+    if e.files.count == 0 {
+        let reason = ws.scratch(&e.files)
+        if reason != "" { return error(reason) }
+    }
+    ed.activate(e, 0)
+    let v = mem.alloc_one(view.View, a)
+    if !view.load(v, "/assets/gui") { return error("Install the Gori fonts in /assets/gui") }
+    defer view.release(v)
+    let w = mem.alloc_one(g.Window, a)
+    if !g.open(w, "Jem") { return error("Cannot open a Jihoox window") }
+    defer g.close(w)
+    session(e, w, v)
+}
+
+fn main(args: []str) -> i64 { run(args) }

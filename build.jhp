@@ -1,5 +1,12 @@
-import std.build { Context }
+import std.build { Context, mkdir, run }
 import "development.jhp" as development
 
 // Build out/jem alongside the default extensions, compiler and fonts.
 pub fn build(ctx: *Context) { development.build(ctx, "out") }
+
+// Cross-compile the native window with the installed Jihoox SDK.
+pub fn jihoox(ctx: *Context) {
+    mkdir(ctx, "out/jihoox")
+    run(ctx, [ctx.compiler, "build", "--offline", ctx.opt, "--target", "jihoox",
+            "--services", "console,files,clock,tasks", "src/jihoox/main.jhp", "-o", "out/jihoox/jem"])
+}

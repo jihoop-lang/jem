@@ -1,0 +1,224 @@
+import gui.jihoox as g
+import "../buffer.jhp" as doc
+import "editor.jhp" as ed
+import "workspace.jhp" as ws
+import "layout.jhp" as layout
+import "paint.jhp" as ui
+import "lines.jhp" as lines
+import std.arena as mem
+import std.slice { clone }
+
+pub struct Bar {
+    names: [ws.TABS]str
+    count: i64, selected: i64, changes: i64, korean: bool
+}
+
+pub fn bar(a: *mem.Arena, e: *ed.Editor, korean: bool) -> Bar {
+    var result = zeroed(Bar)
+    let w = &e.files
+    result.korean = korean
+    result.selected = w.index
+    let n = w.count
+    if n < 1 || n > w.tabs.len || n > result.names.len { return result }
+    result.count = n
+    for i in 0..n {
+        let b = w.tabs[i]
+        result.names[i] = str(clone(u8, a, if b.path == "" { "Untitled" } else { b.title }))
+        if ws.modified(b) { result.changes = result.changes | (1 << i) }
+    }
+    result
+}
+
+pub fn same(a: *Bar, b: *Bar) -> bool {
+    if a.count != b.count || a.selected != b.selected || a.changes != b.changes || a.korean != b.korean { return false }
+    for i in 0..a.names.len {
+        if a.names[i] != b.names[i] { return false }
+    }
+    true
+}
+
+fn logo(p: *ui.Paint) {
+    // The folded top corner and the J share one continuous stroke.
+    ui.round(p, g.rect(15, 13, 26, 26), 7, ui.MINT)
+    ui.fill(p, g.rect(26, 19, 8, 3), ui.DARK)
+    ui.fill(p, g.rect(30, 22, 3, 7), ui.DARK)
+    ui.line(p, 31, 29, 28, 32, 3, ui.DARK)
+    ui.line(p, 28, 32, 24, 32, 3, ui.DARK)
+    ui.line(p, 24, 32, 21, 29, 3, ui.DARK)
+    ui.label(p, g.rect(51, 0, 54, 52), g.BOLD, 20, ui.FG, "Jem", -1)
+}
+
+fn action(p: *ui.Paint, r: g.Rect, name: str, key: str) {
+    if r.width == 0 { return }
+    ui.label(p, g.rect(r.x, r.y, r.width - 24, r.height), g.REGULAR, 14, ui.FG, name, 0)
+    let cap = g.rect(r.x + r.width - 24, r.y + 6, 18, 18)
+    ui.round(p, cap, 4, ui.SOFT)
+    ui.label(p, cap, g.MONO_BOLD, 11, ui.DIM, key, 0)
+}
+
+fn file_tab(p: *ui.Paint, l: *layout.Layout, state: *Bar, i: i64, name: str) {
+    let r = layout.tab(l, i)
+    let x = r.x
+    let y = r.y
+    let selected = state.selected == i
+    if selected {
+        ui.round(p, r, 8, ui.INK)
+        ui.fill(p, g.rect(x, y + 16, r.width, 20), ui.INK)
+        ui.round(p, g.rect(x + 8, y, r.width - 16, 2), 1, ui.MINT)
+        let cx = l.close.x + 11
+        let cy = l.close.y + 11
+        ui.line(p, cx - 4, cy - 4, cx + 4, cy + 4, 1, ui.DIM)
+        ui.line(p, cx - 4, cy + 4, cx + 4, cy - 4, 1, ui.DIM)
+    } else { ui.fill(p, g.rect(x + r.width - 1, y + 9, 1, 17), ui.SOFT) }
+    let changed = (state.changes & (1 << i)) != 0
+    let start = if changed { 24 } else { 13 }
+    if changed { ui.round(p, g.rect(x + 11, y + 15, 7, 7), 4, ui.GOLD) }
+    let label = g.rect(x + start, y, r.width - start - (if selected { 29 } else { 12 }), 36)
+    let style = if selected { g.BOLD } else { g.REGULAR }
+    let color = if selected { ui.FG } else { ui.DIM }
+    if g.measure(p.fonts, style, 14, name) <= label.width {
+        ui.label(p, label, style, 14, color, name, -1)
+    } else {
+        let n = g.hit(p.fonts, style, 14, name, layout.max(1, label.width - 19))
+        if n >= 0 && n <= name.len {
+            ui.label(p, label, style, 14, color, format(p.temp, f"{name[..n]}..."), -1)
+        }
+    }
+}
+
+pub fn toolbar(p: *ui.Paint, l: *layout.Layout, state: *Bar, header: bool) {
+    if l.header.height > 0 && header {
+        ui.damage(p, l.header)
+        ui.fill(p, l.header, ui.HEADER)
+        logo(p)
+        action(p, l.open, "Open", "O")
+        action(p, l.find, "Find", "F")
+        if state.korean { ui.button(p, l.language, "한", ui.MINT, 0x183a37) }
+        else { ui.button(p, l.language, "EN", ui.DIM, ui.PANEL) }
+        ui.button(p, l.save, "Save", ui.DARK, ui.MINT)
+    }
+    if l.tabs.height == 0 { return }
+    ui.damage(p, l.tabs)
+    ui.fill(p, l.tabs, ui.HEADER)
+    for i in 0..state.names.len {
+        if i >= l.first && i < l.first + l.count { file_tab(p, l, state, i, state.names[i]) }
+    }
+    let x = l.add.x + 13
+    let y = l.add.y + 13
+    ui.line(p, x - 5, y, x + 5, y, 2, ui.DIM)
+    ui.line(p, x, y - 5, x, y + 5, 2, ui.DIM)
+}
+
+fn prompt_label(mode: ed.Mode) -> str {
+    match mode {
+        ed.Open => "Open"
+        ed.SaveAs => "Save as"
+        ed.Find => "Find"
+        ed.Replace => "Replace"
+        ed.With => "With"
+        ed.Jump => "Go to line"
+        _ => ""
+    }
+}
+
+pub fn prompt(p: *ui.Paint, l: *layout.Layout, e: *ed.Editor, pending: str) {
+    if l.prompt.height == 0 { return }
+    let r = l.prompt
+    ui.damage(p, r)
+    ui.clip(p, r)
+    ui.fill(p, r, ui.PANEL)
+    ui.fill(p, g.rect(0, r.y, r.width, 1), ui.LINE)
+    if r.width >= 290 {
+        ui.label(p, g.rect(14, r.y, 78, r.height), g.BOLD, 14, ui.MINT, prompt_label(e.mode), -1)
+    }
+    let f = l.field
+    let box = g.rect(f.x - 6, f.y - 4, f.width + 12, f.height + 8)
+    ui.round(p, box, 5, ui.HEADER)
+    if !g.stroke(p.s, box, 5, 1, if e.error { ui.ALERT } else { ui.MINT }) { p.ok = false }
+    lines.field(p, l, e, pending)
+    ui.button(p, l.submit, if e.mode == ed.With { "All" } else { "OK" }, ui.DARK, ui.MINT)
+    ui.end(p)
+}
+
+fn help(mode: ed.Mode) -> str {
+    match mode {
+        ed.Open => "Enter a path to open or create a file"
+        ed.SaveAs => "Choose a new file name"
+        ed.Find => "Enter  Next     Shift Enter  Previous"
+        ed.Replace => "Enter the text to replace"
+        ed.With => "Enter  Replace all     Esc  Cancel"
+        ed.Jump => "Enter a line number"
+        _ => ""
+    }
+}
+
+pub fn footer(p: *ui.Paint, l: *layout.Layout, e: *ed.Editor) {
+    if l.status.height == 0 { return }
+    let r = l.status
+    let b = ws.active(&e.files)
+    let d = &b.d
+    let col = doc.column(d) + 1
+    let row = d.row + 1
+    let w = r.width
+    ui.damage(p, r)
+    ui.fill(p, r, ui.PANEL)
+    ui.fill(p, g.rect(0, r.y, w, 1), ui.LINE)
+    let hint = if ed.field(e) { help(e.mode) } else { "" }
+    let message = if e.notice != "" { e.notice } else if hint != "" { hint } else { b.path }
+    let important = e.notice != "" || hint != ""
+    let left = if important && w < 520 { 12 } else { 136 }
+    let right = if w >= 540 && (!important || w >= 808) { 194 } else { 0 }
+    if left > 12 {
+        ui.label(p, g.rect(14, r.y, 120, r.height), g.MONO, 12, ui.MINT, format(p.temp, f"Ln {row}, Col {col}"), -1)
+    }
+    let color = if e.error { ui.ALERT } else if e.notice != "" { ui.GOLD } else { ui.DIM }
+    ui.label(p, g.rect(left, r.y, w - left - right - 8, r.height), g.REGULAR, 13, color, message, -1)
+    if right > 0 {
+        let type_name = if b.checked { "Checked" } else if b.source { "Jihoop" } else { "Plain text" }
+        ui.label(p, g.rect(w - 196, r.y, 60, 30), g.MONO, 12, ui.DIM, "UTF-8", 0)
+        ui.label(p, g.rect(w - 136, r.y, 42, 30), g.MONO, 12, ui.DIM, if doc.use_crlf(d) { "CRLF" } else { "LF" }, 0)
+        ui.label(p, g.rect(w - 90, r.y, 76, 30), g.BOLD, 12, ui.DIM, type_name, 1)
+    }
+}
+
+fn hint(p: *ui.Paint, x: i64, y: i64, name: str, key: str) {
+    ui.label(p, g.rect(x, y, 170, 30), g.REGULAR, 15, ui.DIM, name, -1)
+    let cap = g.rect(x + 174, y + 3, 66, 24)
+    ui.round(p, cap, 6, ui.PANEL)
+    ui.label(p, cap, g.MONO_BOLD, 12, ui.DIM, key, 0)
+}
+
+pub fn welcome(p: *ui.Paint, l: *layout.Layout) {
+    let x = (l.width - 240) / 2
+    let y = l.paper.y + (l.paper.height - 152) / 2
+    if x < 60 || y < l.text.y + l.step + 12 { return }
+    ui.label(p, g.rect(x, y, 240, 34), g.BOLD, 20, ui.FG, "Start typing", -1)
+    hint(p, x, y + 50, "Open a file", "Ctrl O")
+    hint(p, x, y + 82, "한국어 두벌식", "Ctrl K")
+    hint(p, x, y + 114, "Save as", "Ctrl S")
+}
+
+pub fn confirmation(p: *ui.Paint, l: *layout.Layout, e: *ed.Editor) {
+    let r = l.dialog
+    if !g.overlay(p.s, g.bounds(p.s), 0, 0x03070e, 164) { p.ok = false }
+    ui.round(p, r, 12, ui.PANEL)
+    if !g.stroke(p.s, r, 12, 1, ui.LINE) { p.ok = false }
+    ui.clip(p, r)
+    let b = ws.active(&e.files)
+    let margin = if r.width >= 285 { 20 } else { 6 }
+    let y = if r.height >= 128 { r.y + 15 } else { r.y + 3 }
+    let title = if r.width >= 248 { "Save changes?" } else { "Save?" }
+    ui.label(p, g.rect(r.x + margin, y, r.width - 2 * margin, 28), g.BOLD, 19, ui.FG, title, -1)
+    if r.height >= 128 {
+        let name = if b.path == "" { "Untitled" } else { b.title }
+        ui.label(p, g.rect(r.x + margin, y + 34, r.width - 2 * margin, 22), g.REGULAR, 15, ui.GOLD, name, -1)
+        if r.height >= 156 {
+            ui.label(p, g.rect(r.x + margin, y + 58, r.width - 2 * margin, 20), g.REGULAR, 13, ui.DIM,
+                "Enter to save, D to discard, Esc to cancel", -1)
+        }
+    }
+    ui.button(p, l.cancel, "Cancel", ui.DIM, ui.SOFT)
+    ui.button(p, l.discard, "Discard", ui.ALERT, ui.SOFT)
+    ui.button(p, l.accept, "Save", ui.DARK, ui.MINT)
+    ui.end(p)
+}

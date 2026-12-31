@@ -1,0 +1,107 @@
+import gui.jihoox as g
+import "../buffer.jhp" as doc
+import "../words.jhp" as words
+import "editor.jhp" as ed
+import "workspace.jhp" as ws
+import "input.jhp" as ime
+import "layout.jhp" as layout
+import std.time { millis }
+
+pub struct Events {
+    input: ime.Input
+    focus: bool
+    private down: bool, dragging: bool, clicks: words.Clicks
+}
+
+fn command(e: *ed.Editor, c: u8) { ed.key(e, ed.Letter(c as i64), true, false) }
+
+fn click(ev: *Events, e: *ed.Editor, l: *layout.Layout, event: g.Event) {
+    let cell = l.cell
+    let step = l.step
+    if cell < 1 || step < 1 { return }
+    let x = event.x
+    let y = event.y
+    let shift = (event.mods & g.SHIFT) != 0
+    if e.mode == ed.Confirm {
+        if g.contains(l.accept, x, y) { ed.key(e, ed.Enter, false, false) }
+        else if g.contains(l.cancel, x, y) { ed.cancel(e) }
+        else if g.contains(l.discard, x, y) { ed.key(e, ed.Letter('d' as i64), false, false) }
+        return
+    }
+    if g.contains(l.language, x, y) { ime.toggle(&ev.input, e); return }
+    if ed.field(e) {
+        if g.contains(l.submit, x, y) { ed.key(e, ed.Enter, false, shift) }
+        else if g.contains(l.field, x, y) {
+            let col = l.field_left + (x - l.field.x + l.cell / 2) / cell
+            doc.move(&e.field, doc.locate(&e.field, 0, col), shift)
+        } else if !g.contains(l.prompt, x, y) { ed.cancel(e) }
+        return
+    }
+    if g.contains(l.open, x, y) { command(e, 'o'); return }
+    if g.contains(l.save, x, y) { command(e, 's'); return }
+    if g.contains(l.find, x, y) { command(e, 'f'); return }
+    if g.contains(l.add, x, y) { command(e, 'n'); return }
+    if g.contains(l.close, x, y) { command(e, 'w'); return }
+    if g.contains(l.tabs, x, y) {
+        for i in 0..e.files.count {
+            if g.contains(layout.tab(l, i), x, y) { ed.activate(e, i); return }
+        }
+    }
+    if g.contains(l.paper, x, y) {
+        let b = ws.active(&e.files)
+        var line = b.top
+        doc.walk(&b.d, &line, layout.max(0, (y - l.text.y) / step))
+        let col = if x < l.text.x { 0 } else { b.left + (x - l.text.x + l.cell / 2) / cell }
+        let pos = doc.locate(&b.d, line.offset, col)
+        words.press(&ev.clicks, &b.d, pos, shift, millis())
+        ev.dragging = true
+        ed.reveal(e)
+    }
+}
+
+fn pointer(ev: *Events, e: *ed.Editor, l: *layout.Layout, event: g.Event) -> bool {
+    let press = (event.buttons & g.BUTTON_LEFT) != 0
+    let fresh = press && !ev.down
+    ev.down = press
+    if !press { ev.dragging = false }
+    if fresh {
+        if ime.commit(&ev.input, e) { click(ev, e, l, event) }
+        return true
+    }
+    if e.mode != ed.Editing { return false }
+    let b = ws.active(&e.files)
+    if event.wheel != 0 {
+        doc.walk(&b.d, &b.top, layout.min(60, layout.max(-60, event.wheel)) * 3)
+        return true
+    }
+    if !ev.dragging { return false }
+    let cell = l.cell
+    let step = l.step
+    if cell < 1 || step < 1 { return false }
+    var line = b.top
+    let row = if event.y < l.text.y { -1 } else { (event.y - l.text.y) / step }
+    doc.walk(&b.d, &line, row)
+    let col = layout.max(0, b.left + (event.x - l.text.x + l.cell / 2) / cell)
+    let old = b.d.point
+    words.drag(&ev.clicks, &b.d, doc.locate(&b.d, line.offset, col))
+    if b.d.point == old { return false }
+    ed.reveal(e)
+    true
+}
+
+// Return whether a frame may have changed. A close event follows the
+// same save review as Ctrl+Q, even while a field or preedit is active.
+pub fn dispatch(ev: *Events, e: *ed.Editor, l: *layout.Layout, event: g.Event) -> bool {
+    layout.resize(e, l)
+    if event.kind == g.POINTER { return pointer(ev, e, l, event) }
+    ev.dragging = false
+    if event.kind == g.KEY { ime.key(&ev.input, e, event) }
+    else if event.kind == g.CLOSE {
+        if ime.commit(&ev.input, e) { ed.request_quit(e) }
+    } else if event.kind == g.FOCUS {
+        ev.down = false
+        ev.focus = event.key != 0
+        if !ev.focus && ime.commit(&ev.input, e) && !ed.field(e) { ed.reveal(e) }
+    } else if event.kind != g.RESIZE { return false }
+    true
+}

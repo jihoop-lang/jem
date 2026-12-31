@@ -1,0 +1,182 @@
+// Row snapshots own all their glyphs. A previous frame can be compared
+// after the document's gap moves, or even after its tab was released.
+import "../buffer.jhp" as doc
+import "../syntax.jhp" as syntax
+import "editor.jhp" as ed
+import "workspace.jhp" as ws
+import "layout.jhp" { Layout, SIZE, min }
+import "paint.jhp" as ui
+import gui.jihoox as g
+import std.arena as mem
+import std.string { append }
+import std.slice { clone }
+
+struct Cell {
+    column: i64, width: i64, text: str
+    ink: i64, shade: i64, guide: bool
+}
+
+pub struct Row {
+    private cells: []Cell
+    private number: i64, active: bool, caret: i64, preedit: str
+    private left: bool, right: bool
+}
+
+fn color(role: syntax.Role) -> i64 {
+    match role {
+        syntax.Keyword => 0xccaaff
+        syntax.Value => ui.GOLD
+        syntax.Declaration => 0x75caff
+        syntax.Punctuation => 0xadc4de
+        syntax.Literal => 0x98e6b3
+        syntax.Comment => 0x829ab1
+        _ => ui.FG
+    }
+}
+
+fn snapshot(a: *mem.Arena, d: *doc.Doc, line: doc.Line, stop: i64, left: i64, columns: i64,
+    source: bool, checked: bool, matches: *doc.Highlights, focused: bool, pending: str) -> Row {
+    var row = zeroed(Row)
+    row.number = line.row + 1
+    row.active = d.row == line.row
+    row.caret = -1
+    row.left = left > 0 && line.offset < stop
+    if row.active && focused {
+        row.caret = doc.column(d) - left
+        if pending != "" { row.preedit = str(clone(u8, a, pending)) }
+    }
+    let size = stop - line.offset
+    if size <= 0 { return row }
+    let bytes = mem.alloc_slice(u8, a, size)
+    doc.copy(d, line.offset, stop, bytes.data)
+    let cells = mem.alloc_slice(Cell, a, min(size, columns + 4))
+    let limit = if stop < d.size { doc.next(d, stop) } else { stop }
+    var state = if source { doc.syntax_line(d, line.offset) } else { zeroed(syntax.Line) }
+    state.checked = checked
+    var indent = source
+    var col = 0
+    var pos = line.offset
+    var count = 0
+    while pos < stop {
+        let glyph = doc.glyph(d, pos, col)
+        let next = pos + glyph.bytes
+        let start = pos - line.offset
+        let end = next - line.offset
+        if start < 0 || start >= bytes.len || end <= start || end > bytes.len { break }
+        let role = if source { syntax.at(&state, bytes, start) } else { syntax.Plain }
+        let ch = bytes[start]
+        if ch != ' ' && ch != 9 { indent = false }
+        let shift = if row.preedit != "" && pos >= d.point { 2 } else { 0 }
+        let x = col - left + shift
+        if x >= columns { break }
+        if x + glyph.cells > 0 {
+            if count < 0 || count >= cells.len { break }
+            let cell = &cells[count]
+            cell.column = x
+            cell.width = glyph.cells
+            cell.ink = color(role)
+            cell.guide = indent && col % 4 == 0
+            if ch != 9 && ch != ' ' {
+                cell.text = if glyph.safe { str(bytes[start..end]) } else { "·" }
+            }
+            if pos >= doc.first(d) && pos < doc.last(d) { cell.shade = 0x315473 }
+            else if matches != null && doc.highlighted(matches, d, pos, limit) { cell.shade = 0x64502b }
+            count += 1
+        }
+        col += glyph.cells
+        pos = next
+    }
+    if count >= 0 && count <= cells.len { row.cells = cells[..count] }
+    row.right = pos < stop
+    row
+}
+
+fn same(a: *Row, b: *Row) -> bool {
+    if a.number != b.number || a.active != b.active || a.caret != b.caret ||
+        a.preedit != b.preedit || a.left != b.left || a.right != b.right { return false }
+    let aa = a.cells
+    let bb = b.cells
+    if aa.len != bb.len { return false }
+    for i in 0..aa.len {
+        if i >= bb.len { return false }
+        let x = aa[i]
+        let y = bb[i]
+        if x.column != y.column || x.width != y.width || x.text != y.text ||
+            x.ink != y.ink || x.shade != y.shade || x.guide != y.guide { return false }
+    }
+    true
+}
+
+fn draw(p: *ui.Paint, l: *Layout, r: *Row, box: g.Rect) {
+    let y = box.y
+    let top = y + (box.height - g.line_height(p.fonts, g.MONO, SIZE)) / 2
+    ui.clip(p, box)
+    for cell in r.cells {
+        let x = box.x + cell.column * l.cell
+        if cell.shade != 0 { ui.fill(p, g.rect(x, y, cell.width * l.cell, box.height), cell.shade) }
+        else if cell.guide { ui.fill(p, g.rect(x, y, 1, box.height), ui.LINE) }
+        if cell.text != "" { ui.text(p, g.MONO, SIZE, x, top, cell.ink, cell.text) }
+    }
+    if r.caret >= 0 {
+        let x = box.x + r.caret * l.cell
+        if r.preedit != "" {
+            ui.fill(p, g.rect(x, y, 2 * l.cell, box.height), 0x214441)
+            ui.text(p, g.MONO, SIZE, x, top, ui.MINT, r.preedit)
+            ui.fill(p, g.rect(x, y + box.height - 2, 2 * l.cell, 2), ui.MINT)
+        } else { ui.fill(p, g.rect(x, y + 2, 2, box.height - 4), ui.MINT) }
+    }
+    ui.end(p)
+}
+
+fn draw_line(p: *ui.Paint, l: *Layout, r: *Row, y: i64) {
+    let box = g.rect(0, y, l.width, l.step)
+    ui.damage(p, box)
+    ui.fill(p, box, if r.active { ui.PANEL } else { ui.INK })
+    if r.number == 0 { return }
+    if l.text.x >= 40 {
+        let digits = format(p.temp, f"{r.number}")
+        let x = l.text.x
+        ui.label(p, g.rect(0, y, x - 16, l.step), g.MONO, 12, if r.active { ui.MINT } else { ui.MUTED }, digits, 1)
+        ui.fill(p, g.rect(x - 9, y, 1, l.step), ui.SOFT)
+        if r.active { ui.fill(p, g.rect(0, y + 3, 3, l.step - 6), ui.MINT) }
+        if r.left { ui.label(p, g.rect(x - 12, y, 10, l.step), g.MONO, 13, ui.MUTED, "<", 0) }
+    }
+    if r.right { ui.label(p, g.rect(l.width - 12, y, 10, l.step), g.MONO, 13, ui.MUTED, ">", 0) }
+    draw(p, l, r, g.rect(l.text.x, y, l.text.width, l.step))
+}
+
+pub fn field(p: *ui.Paint, l: *Layout, e: *ed.Editor, pending: str) {
+    let cell = l.cell
+    if cell < 1 { p.ok = false; return }
+    var row = snapshot(p.temp, &e.field, zeroed(doc.Line), e.field.size, l.field_left, l.field.width / cell + 1,
+        false, false, null, true, pending)
+    draw(p, l, &row, l.field)
+}
+
+pub fn paper(p: *ui.Paint, l: *Layout, e: *ed.Editor, a: *mem.Arena, prev: []Row,
+    focused: bool, pending: str) -> []Row {
+    let b = ws.active(&e.files)
+    let d = &b.d
+    let rows = mem.alloc_slice(Row, a, l.rows)
+    let cell = l.cell
+    if cell < 1 { p.ok = false; return rows }
+    var next = b.top
+    var more = true
+    let query = mem.buffer(p.temp)
+    if e.mode == ed.Find || e.mode == ed.Replace { append(query, ed.value(p.temp, &e.field)) }
+    else if e.mode == ed.With { mem.append(query, e.query.data, e.query.len) }
+    var matches = doc.highlights(p.temp, d, query, next.offset)
+    ui.clip(p, l.paper)
+    for i in 0..rows.len {
+        if more {
+            let stop = doc.finish(d, next.offset)
+            rows[i] = snapshot(a, d, next, stop, b.left, l.text.width / cell + 1, b.source, b.checked,
+                &matches, focused && e.mode == ed.Editing, pending)
+            more = doc.below(d, &next, stop)
+        }
+        if i < prev.len { var old = prev[i]; if same(&rows[i], &old) { continue } }
+        draw_line(p, l, &rows[i], l.text.y + i * l.step)
+    }
+    ui.end(p)
+    rows
+}
