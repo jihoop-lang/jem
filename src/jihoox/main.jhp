@@ -11,6 +11,7 @@ import "locale.jhp" as locale
 import "check.jhp" as check
 import std.arena as mem
 import std.slice { clone }
+import std.time { millis }
 
 fn error(e: *ed.Editor, text: str) -> i64 { println("jem:", locale.label(e.ko, text)); 1 }
 
@@ -28,6 +29,7 @@ fn session(e: *ed.Editor, w: *g.Window, v: *view.View) -> i64 {
     defer mem.release(names)
     var caption: str = ""
     var dirty = true
+    var last_key = -1
     while !e.quit {
         if dirty {
             mem.reset_arena(e.temp)
@@ -43,17 +45,26 @@ fn session(e: *ed.Editor, w: *g.Window, v: *view.View) -> i64 {
             dirty = false
         }
         // Coalesce a short burst, keeping bounded latency during repeats.
+        var first = -1
+        var pause = 0
         for i in 0..16 {
             var event = zeroed(g.Event)
             let timeout = if check.running(&stream.job) { 35 } else { -1 }
-            let n = g.next(w, &event, if i == 0 { timeout } else { 0 })
+            let n = g.next(w, &event, if i == 0 { timeout } else { pause })
             if n < 0 { return error(e, "Window input closed") }
             if n == 0 { break }
+            let now = millis()
+            if first < 0 { first = now }
+            let typing = event.kind == g.KEY && event.text >= 32 && (event.mods & g.CTRL) == 0
+            // Give the parent one scheduling opportunity during a paste.
+            // A single key or navigation command still paints immediately.
+            pause = if typing && last_key >= 0 && now - last_key <= 48 { 1 } else { 0 }
+            last_key = if typing { now } else { -1 }
             mem.reset_arena(e.temp)
             var l = layout.measure(e, &w.surface, &v.fonts, stream.job.result.hint != "")
             if events.dispatch(&stream, e, &l, event) { dirty = true }
             if check.poll(&stream.job, e) { dirty = true }
-            if e.quit { break }
+            if e.quit || now - first >= 24 { break }
         }
         if check.poll(&stream.job, e) { dirty = true }
     }
