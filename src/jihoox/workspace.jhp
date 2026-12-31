@@ -1,0 +1,185 @@
+// Native text sessions share Jem's gap buffer, cluster boundaries and
+// undo log. The storage layer owns the compare-and-save operation.
+import "../buffer.jhp" as doc
+import "../syntax.jhp" as syntax
+import std.arena as mem
+import std.bytes { copy_into }
+import std.path as paths
+import std.string { append, view }
+import std.text { split }
+import std.utf8
+
+pub const TABS = 8
+
+pub struct Storage {
+    context: *u8
+    size: i64, names: i64, cwd: str
+    read: fn(*u8, str, [var]u8) -> i64
+    save: fn(*u8, str, bool, str, str) -> i64
+}
+
+pub struct Buffer {
+    private arena: *mem.Arena
+    private name: [var]u8
+    private original: [var]u8
+    private length: i64
+    d: doc.Doc
+    path: str, title: str, exists: bool
+    source: bool, checked: bool
+    top: doc.Line, left: i64
+}
+
+pub struct Workspace {
+    storage: Storage
+    tabs: [TABS]*Buffer
+    count: i64, index: i64, next_id: i64
+}
+
+pub fn modified(b: *Buffer) -> bool { b.d.state != b.d.saved }
+pub fn active(w: *Workspace) -> *Buffer {
+    let i = w.index
+    if i < 0 || i >= w.tabs.len { return null }
+    w.tabs[i]
+}
+
+// Jihoox has no symlinks. Resolve lexical aliases before looking up an
+// existing tab, including aliases of files that have never been saved.
+fn absolute(storage: Storage, name: str, temp: *mem.Arena) -> str {
+    let n = name.len
+    if n <= 0 || n >= storage.names || name[n - 1] == '/' { return "" }
+    var i = 0
+    while i < n {
+        let ch = utf8.decode_at(name, i)
+        if !ch.valid || ch.code < 32 || ch.code == 127 { return "" }
+        i += ch.width
+    }
+    let path = if name[0] == '/' { name } else { format(temp, f"{storage.cwd}/{name}") }
+    let out = mem.buffer(temp)
+    var last: str = ""
+    for part in split(path, "/") {
+        last = part
+        if part == "" || part == "." { continue }
+        if part == ".." {
+            while out.len > 0 {
+                out.len -= 1
+                if out.data[out.len] == '/' { break }
+            }
+        } else {
+            mem.push(out, '/')
+            append(out, part)
+        }
+    }
+    if last == "." || last == ".." || out.len >= storage.names { return "" }
+    str(view(out))
+}
+
+fn lookup(w: *Workspace, path: str) -> i64 {
+    let count = w.count
+    if count < 0 || count > w.tabs.len { return -1 }
+    for i in 0..count {
+        if w.tabs[i].path == path { return i }
+    }
+    -1
+}
+
+fn identify(b: *Buffer, path: str) {
+    let name = b.name
+    if path.len >= name.len || !copy_into(name, path) { return }
+    name[path.len] = 0
+    b.path = str(name[..path.len])
+    let base = paths.base(name.data)
+    b.title = if path.len == 0 || base == null { "*scratch*" } else { str(base) }
+    b.source = syntax.source(name.data)
+    b.checked = syntax.checked(name.data)
+}
+
+fn failure(code: i64) -> str {
+    if code == -11 { return "File changed elsewhere. Save as a new path." }
+    if code == -2 { return "The directory does not exist" }
+    if code == -13 { return "File access denied" }
+    if code == -21 { return "Choose a regular file" }
+    if code == -27 { return "File exceeds the Jihoox save limit" }
+    if code == -28 { return "Not enough space on the RAM disk" }
+    "Cannot access this path"
+}
+
+fn create(w: *Workspace, path: str) -> str {
+    let index = w.count
+    if index < 0 || index >= w.tabs.len { return "Close a tab before opening another file" }
+    let fs = w.storage
+    let a = mem.arena()
+    let b = mem.alloc_one(Buffer, a)
+    b.arena = a
+    b.name = mem.alloc_slice(u8, a, fs.names)
+    b.original = mem.alloc_slice(u8, a, fs.size)
+    if !doc.init_bounded(&b.d, a, fs.size) { mem.release(a); return "Invalid storage limit" }
+    if path.len != 0 {
+        let n = fs.read(fs.context, path, b.original)
+        if n < 0 && n != -2 { mem.release(a); return failure(n) }
+        b.exists = n >= 0
+        if b.exists { b.length = n }
+    }
+    if !doc.load(&b.d, b.original.data, b.length) {
+        mem.release(a)
+        return "Open UTF-8 text without NUL bytes"
+    }
+    identify(b, path)
+    w.next_id += 1
+    b.d.id = w.next_id
+    w.index = index
+    w.tabs[index] = b
+    w.count += 1
+    ""
+}
+
+pub fn scratch(w: *Workspace) -> str { create(w, "") }
+
+pub fn open(w: *Workspace, name: str, temp: *mem.Arena) -> str {
+    let path = absolute(w.storage, name, temp)
+    if path == "" { return "Enter a file path" }
+    let i = lookup(w, path)
+    if i >= 0 { w.index = i; return "" }
+    create(w, path)
+}
+
+// Keep the old name, snapshot, saved state and undo history on failure.
+// Save As expects the destination to be missing, even if it is empty.
+pub fn save(w: *Workspace, name: str, temp: *mem.Arena) -> str {
+    let fs = w.storage
+    let path = absolute(fs, name, temp)
+    if path == "" { return "Enter a file path" }
+    let i = lookup(w, path)
+    if i >= 0 && i != w.index { return "That path is open in another tab" }
+    let b = active(w)
+    let same = b.exists && path == b.path
+    if b.length < 0 || b.length > b.original.len || b.d.size < 0 ||
+        b.d.size > b.original.len { return "File exceeds the Jihoox save limit" }
+    let prior = if same { str(b.original[..b.length]) } else { "" }
+    let next = mem.alloc_slice(u8, temp, b.d.size)
+    doc.copy(&b.d, 0, b.d.size, next.data)
+    let code = fs.save(fs.context, path, same, prior, str(next))
+    if code == -11 && !same { return "File already exists. Choose a new path." }
+    if code != 0 { return failure(code) }
+    identify(b, path)
+    b.exists = true
+    b.length = b.d.size
+    copy_into(b.original, next);
+    b.d.saved = b.d.state
+    ""
+}
+
+pub fn remove(w: *Workspace) {
+    let b = active(w)
+    let count = w.count
+    let index = w.index
+    if b == null || index < 0 || index >= count || count > w.tabs.len { return }
+    for i in index + 1..count { w.tabs[i - 1] = w.tabs[i] }
+    w.count = count - 1
+    w.tabs[count - 1] = null
+    if index > 0 && index == count - 1 { w.index -= 1 }
+    mem.release(b.arena)
+}
+
+pub fn release(w: *Workspace) {
+    while w.count > 0 { remove(w) }
+}

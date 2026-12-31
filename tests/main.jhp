@@ -4,6 +4,8 @@ pub import "extensions.jhp" as extensions
 pub import "input.jhp" as input
 // Editing, Unicode clusters, search, undo and file safety.
 pub import "editor.jhp" as editor
+// Shared editor state behind the native Jihoox window.
+pub import "native.jhp" as native
 // Project source rows onto the visible lines without changing the text.
 pub import "folds.jhp" as folds
 // Syntax colors across visible, hidden and edited lines.
