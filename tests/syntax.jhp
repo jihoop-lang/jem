@@ -112,22 +112,3 @@ pub fn test_long_line(ctx: *Context) {
     doc.undo(&d)
     expect(first(&d, prefix.len + 4) == syntax.Comment)
 }
-
-// Checked keywords apply only to checked code. Text lookalikes stay plain.
-pub fn test_checked() {
-    expect(syntax.source("한글.jihoop") && syntax.source("/src/main.jhp"))
-    expect(!syntax.source("hello.jihoop.bak") && !syntax.source("note.txt"))
-    let source = "data Point with u64 /* mut */"
-    var line = zeroed(syntax.Line)
-    line.checked = syntax.checked("main.jihoop")
-    expect(syntax.at(&line, source, 0) == syntax.Keyword)
-    expect(syntax.at(&line, source, 5) == syntax.Declaration)
-    expect(syntax.at(&line, source, 11) == syntax.Keyword)
-    expect(syntax.at(&line, source, 16) == syntax.Value)
-    expect(syntax.at(&line, source, 20) == syntax.Comment)
-    expect(syntax.at(&line, source, 23) == syntax.Comment)
-    var native = zeroed(syntax.Line)
-    native.checked = syntax.checked("data.jhp")
-    expect(syntax.at(&native, source, 0) == syntax.Plain)
-    expect(syntax.at(&native, source, 11) == syntax.Plain)
-}

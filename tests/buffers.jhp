@@ -289,7 +289,7 @@ pub fn test_shortcuts() {
     expect(commands.suggestion(m, true, "expand-", 0) == null)
     e.safe = false
     ed.key(e, 'e', ui.CTRL)
-    expect_equal(e.notice, "Open a .jhp or .jihoop file first")
+    expect_equal(e.notice, "Open a .jhp file first")
     expect(!e.language.enabled)
     m.keys[0] = "C-e"
     expect_equal(commands.binding(a, m, false, "expand-selection"), "")
@@ -1329,16 +1329,4 @@ pub fn test_orientation(ctx: *Context) {
     ed.key(e, 's', ui.CTRL)
     expect(!ws.modified(b))
     expect_equal(read(ctx, filename), bytes)
-}
-
-// Keep paired indentation and undo in checked files with the server off.
-pub fn test_checked() {
-    let e = editor(mem.arena())
-    defer finish(e)
-    expect(ed.visit(e, "examples/lines.jihoop"))
-    newline_case(e, "def f() : Unit ! IO {}\r\n", "def f() : Unit ! IO {",
-        "def f() : Unit ! IO {\r\n    \r\n}\r\n", "def f() : Unit ! IO {\r\n    ")
-    ed.run(e, "show-hover")
-    expect_equal(e.notice, "Language server disabled in safe mode")
-    expect(!e.language.enabled)
 }

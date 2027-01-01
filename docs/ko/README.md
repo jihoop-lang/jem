@@ -41,7 +41,6 @@ Alt+G를 누르고 파일을 선택한 뒤 Enter로 차이를 크게 봅니다. 
 
 ## 참고 자료
 
-- [Jihoox에서 Jem 사용](jihoox.md) JWC 창이나 전용 화면에서 파일을 편집하고 검사합니다.
 - [Jihoop 명령](extensions.md) 직접 만든 명령을 단축키에 연결하고 F5로 다시 읽습니다.
 - [이미지 탭](images.md) 이미지 원본을 유지하면서 확대하고 GIF 재생을 조절합니다.
 - [문제 해결](troubleshooting.md) 예제 단축키를 복구하고 저장하지 않은 버퍼를 찾습니다.

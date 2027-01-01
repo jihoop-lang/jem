@@ -153,7 +153,7 @@ Jem은 현재 버퍼부터 검색하고 나머지 텍스트 탭은 왼쪽부터 
 
 한글 조합 중인 글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자,
 이어진 이모지의 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
-따릅니다. 기본 구문 강조는 Jihoop 파일(`.jhp`, `.jihoop`)에
+따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)에만
 적용합니다. 반복문의 `for`와 `in`, 증명에 쓰이는 `def`, `theorem`, `by`,
 계약을 나타내는 `requires`와 `ensures`도 강조합니다. 그 밖의 텍스트 파일은
 일반 텍스트로 엽니다.
@@ -194,17 +194,10 @@ fn demo() {
 
 ## Jihoop 언어 도구
 
-Jihoop 0.30.0 이상에서 `jem --lsp examples/lines.jihoop`을 실행하세요.
-`Alloc`을 `Al`로 줄이고 **Ctrl+Space**와 **Enter**를 누르면 효과 이름이
-완성됩니다. `bytes` 위에서 **F1**을 눌러 시그니처를 확인하세요. 비교식의
-`byte`에서 **F12**를 누르면 반복 변수 선언으로 이동합니다. Jem 저장소에서
-`jihoop run examples/lines.jihoop`을 실행하면 줄바꿈 바이트 수인 `2`가
-출력됩니다.
-
 `jem --lsp example.jhp`로 파일을 열거나 언어 명령을 쓰면 `jihoop lsp`를
 시작합니다. 필요하면 `JIHOOP`에 컴파일러 실행 파일 경로를 지정하세요.
 Jem은 컴파일러가 처음 발견한 오류에 밑줄을 긋고 하단에 원인을 표시합니다.
-가져온 Jihoop 파일에서 아직 저장하지 않은 변경까지 백그라운드에서
+가져온 `.jhp` 파일에서 아직 저장하지 않은 변경까지 백그라운드에서
 검사합니다. 프로그램 본문은 실행하지 않습니다. 안전 모드에서는 서버가 꺼집니다.
 
 | 키 | Alt+X 명령 | 동작 |
@@ -219,14 +212,14 @@ Jem은 컴파일러가 처음 발견한 오류에 밑줄을 긋고 하단에 원
 | Ctrl+T | `goto-workspace-symbol` | 열려 있는 Jihoop 파일에서 선언 찾기 |
 | Ctrl+E | `expand-selection` | 현재 코드를 감싸는 범위로 선택 영역 확대 |
 | Ctrl+Shift+E | `shrink-selection` | 이전 선택 영역 또는 커서 위치로 복원 |
-| Ctrl+Shift+F | `format-source` | 선택한 줄이나 Jihoop 버퍼 전체의 서식 정리 |
+| Ctrl+Shift+F | `format-source` | 선택한 줄이나 `.jhp` 버퍼 전체의 서식 정리 |
 | `Ctrl+[`, `Ctrl+]` | `fold-region`, `unfold-region` | 현재 블록을 접거나 첫 줄에서 다시 펼치기 |
 | `Ctrl+Shift+[`, `Ctrl+Shift+]` | `fold-all`, `unfold-all` | 현재 파일의 모든 영역 접기, 펼치기 |
 | Alt+Left, Alt+Right | `go-back`, `go-forward` | 이전 코드 위치로 돌아가거나 방문했던 곳으로 다시 이동 |
 | F1 | `show-hover` | 커서에 있는 이름의 시그니처나 타입 보기 |
 | Ctrl+Shift+Space | `show-signature` | 함수 호출에서 현재 매개변수 보기 |
 | Ctrl+Space | `complete-symbol` | 자동 완성 후보를 좁히고 Enter로 확정 |
-| Ctrl+. | `quick-fix` | Jihoop 파일에서 밑줄이 그어진 첫 오류의 수정안 검토 |
+| Ctrl+. | `quick-fix` | `.jhp` 파일에서 밑줄이 그어진 첫 오류의 수정안 검토 |
 
 `Point { x }`의 `x`에서 **F12**를 누르면 지역 변수와 필드 선언 중 하나를
 고를 수 있습니다. **Go to** 목록에는 파일 이름과 1부터 세는 줄 번호,
@@ -262,7 +255,7 @@ Escape로 목록을 닫거나 확정 후 Ctrl+Z로 변경을 취소할 수 있�
 
 ## 다른 탭에서 선언 찾기
 
-검색할 파일을 열어 두세요. `.jhp` 또는 `.jihoop` 경로가 있는 버퍼는 아직 저장하지 않은
+검색할 파일을 열어 두세요. `.jhp` 경로가 있는 버퍼는 아직 저장하지 않은
 내용도 검색합니다. **Ctrl+T**를 누르고 바로 입력해 보세요. 서버의 응답을
 기다리는 동안 입력한 글자도 검색창으로 들어갑니다.
 
@@ -402,7 +395,7 @@ println(tail([1, 2]))
 `42`를 출력해 보려면 추가한 줄을 그대로 두고 **Ctrl+S**로 저장한 뒤 터미널에서
 `jihoop run scores.jhp`를 실행하세요.
 
-빠른 수정은 현재 Jihoop 파일에서 짧은 부분 하나를 바꾸거나 표준 라이브러리의
+빠른 수정은 현재 `.jhp` 파일에서 짧은 부분 하나를 바꾸거나 표준 라이브러리의
 필요한 이름을 가져오는 한 줄을 추가합니다. 파일을 저장하거나 프로그램을
 실행하지 않습니다.
 

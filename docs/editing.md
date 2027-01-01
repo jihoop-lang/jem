@@ -151,7 +151,7 @@ to extend the selection by words or lines. Use the wheel to scroll.
 
 IME preedit stays outside undo history. The editor uses tui's common cluster
 boundaries for Hangul, accents and joined emoji. Font coverage and complex shaping
-follow gui. Jihoop files (`.jhp` and `.jihoop`) receive
+follow gui. Only Jihoop (`.jhp`) files receive
 syntax highlighting by default. Highlighting includes `for` and `in`, proof
 keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
 `ensures`. Other text files open as plain text.
@@ -194,17 +194,10 @@ work without starting the language server.
 
 ## Jihoop language tools
 
-With Jihoop 0.30.0 or later, open `examples/lines.jihoop` with `--lsp`.
-Shorten `Alloc` to `Al`, then press **Ctrl+Space** and **Enter** to
-complete the effect. Press **F1** on `bytes` for its signature. On
-`byte` in the comparison, **F12** takes you to the loop variable.
-Run `jihoop run examples/lines.jihoop` from the Jem checkout to count
-the newline bytes. The example prints `2`.
-
 Run `jem --lsp example.jhp` or use a language command to start
 `jihoop lsp`. Set `JIHOOP` to the compiler path if needed.
 Jem underlines the first compiler error and shows the reason in the footer.
-Checks include unsaved changes to imported Jihoop files and leave your
+Checks include unsaved changes to imported `.jhp` files and leave your
 program unexecuted. Safe mode disables this integration.
 
 | Keys | Alt+X command | Action |
@@ -219,14 +212,14 @@ program unexecuted. Safe mode disables this integration.
 | Ctrl+T | `goto-workspace-symbol` | Search all open Jihoop files for a declaration |
 | Ctrl+E | `expand-selection` | Select the next enclosing part of the code |
 | Ctrl+Shift+E | `shrink-selection` | Restore the previous selection or cursor |
-| Ctrl+Shift+F | `format-source` | Format selected lines or the whole Jihoop buffer |
+| Ctrl+Shift+F | `format-source` | Format selected lines or the whole `.jhp` buffer |
 | `Ctrl+[`, `Ctrl+]` | `fold-region`, `unfold-region` | Fold the current block or reopen it at its first line |
 | `Ctrl+Shift+[`, `Ctrl+Shift+]` | `fold-all`, `unfold-all` | Fold or open all regions in the current file |
 | Alt+Left, Alt+Right | `go-back`, `go-forward` | Return to a previous code location or revisit a jump |
 | F1 | `show-hover` | Read a signature or type at the cursor |
 | Ctrl+Shift+Space | `show-signature` | Highlight the active parameter in a call |
 | Ctrl+Space | `complete-symbol` | Filter candidates and confirm one with Enter |
-| Ctrl+. | `quick-fix` | Review a correction for the first underlined error in a Jihoop file |
+| Ctrl+. | `quick-fix` | Review a correction for the first underlined error in a `.jhp` file |
 
 On the `x` in `Point { x }`, **F12** offers both the local variable and the
 field declaration. The **Go to** list shows each file, line and UTF-8 byte
@@ -259,7 +252,7 @@ If the name already matches, Jem moves to its end and keeps your redo history.
 ## Find a declaration in another tab
 
 Open the files you want to search, including any unsaved drafts with a
-`.jhp` or `.jihoop` path. Press **Ctrl+T** and start typing. The picker waits for the
+`.jhp` path. Press **Ctrl+T** and start typing. The picker waits for the
 server while keeping your input out of the source file.
 
 ![Two declarations named score in different files in the Workspace list](@/workspace-symbols.png)
@@ -400,7 +393,7 @@ To see `42`, keep the import, save with **Ctrl+S** and run
 `jihoop run scores.jhp` in a terminal.
 
 Each quick fix makes one short replacement or adds one selective standard
-library import to the active Jihoop file. It never saves or runs the program.
+library import to the active `.jhp` file. It never saves or runs the program.
 
 ## File size and conflicts
 

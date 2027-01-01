@@ -198,7 +198,7 @@ pub fn test_commands(ctx: *Context) {
     expect(commands.shortcut(m, true, '[', '[', ui.CTRL) == null)
     expect_equal(commands.shortcut(m, false, '}', '}', ui.CTRL | ui.SHIFT), "unfold-all")
     ed.key(e, '[', ui.CTRL)
-    expect_equal(e.notice, "Open a .jhp or .jihoop file first")
+    expect_equal(e.notice, "Open a .jhp file first")
     e.safe = true
     ed.run(e, "fold-all")
     expect_equal(e.notice, "Language server disabled in safe mode")

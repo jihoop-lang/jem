@@ -1,4 +1,4 @@
-import std.build { Context, jihoop, entries, mkdir, read, write }
+import std.build { Context, entries, mkdir, read, write }
 import std.testing { expect, expect_equal }
 import std.string { to_c }
 import std.text { repeat }
@@ -13,33 +13,6 @@ import libjihoop.linux *
 fn same(d: *doc.Doc, s: *u8) -> bool {
     let n = length(s)
     d.size == n && equal_bytes(d.data, s, d.gap) && equal_bytes(doc.at(d, d.gap), s + d.gap, n - d.gap)
-}
-
-// A storage limit applies to loading and to every edit, including batch changes.
-pub fn test_bounded(ctx: *Context) {
-    var d = zeroed(doc.Doc)
-    expect(!doc.init_bounded(&d, ctx.mem, 0))
-    expect(!doc.init_bounded(&d, ctx.mem, doc.LIMIT + 1))
-    expect(doc.init_bounded(&d, ctx.mem, 8))
-    expect_equal(doc.capacity(&d), 8)
-    expect(doc.load(&d, "가\r\nx", 6))
-    expect(doc.insert(&d, "ab", 2))
-    expect(same(&d, "ab가\r\nx"))
-    expect_equal(d.gap, 7)
-    let state = d.state
-    expect(!doc.load(&d, "123456789", 9))
-    expect(!doc.insert(&d, "c", 1))
-    expect_equal(doc.replace_all(&d, "a", 1, "xy", 2, ctx.mem), -1)
-    expect_equal(d.state, state)
-    expect(same(&d, "ab가\r\nx"))
-    doc.undo(&d)
-    expect(same(&d, "가\r\nx"))
-    doc.redo(&d)
-    expect(doc.replace(&d, 0, 8, "12345678", 8))
-    doc.undo(&d)
-    expect(same(&d, "ab가\r\nx"))
-    doc.redo(&d)
-    expect(same(&d, "12345678"))
 }
 
 // Keywords and declarations stand apart from strings, calls and comments.
@@ -657,49 +630,4 @@ pub fn test_replace_limit(ctx: *Context) {
     expect(equal_bytes(d.data, source, d.size))
     doc.redo(&d)
     expect(d.size == 0 && d.point == 0)
-}
-
-// Exercise every word alignment and short tail, then move across both sides of a live gap.
-pub fn test_scan(ctx: *Context) {
-    jihoop(ctx, ["check", "--offline", "tests/scan.jihoop"])
-    let bytes = mem.alloc(ctx.mem, 80)
-    for offset in 0..8 {
-        let data = bytes + offset
-        for i in 0..64 { data[i] = (i + 1) as u8 }
-        for size in 0..64 { expect(doc.valid(data, size)) }
-        for i in 0..32 {
-            let saved = data[i]
-            for bad in [0u8, 0x80u8, 0xbfu8, 0xc0u8, 0xf5u8, 0xffu8] {
-                data[i] = bad
-                expect(doc.valid(data, i) && !doc.valid(data, i + 1) && !doc.valid(data, 64))
-            }
-            data[i] = saved
-        }
-        copy_bytes(data + offset, "한글🌳", 10)
-        expect(doc.valid(data, 64))
-        expect(!doc.valid(data, offset + 9))
-    }
-    var d = zeroed(doc.Doc)
-    doc.init(&d, ctx.mem)
-    let source = "0123456789\r\nabcdefghijk\n한글\nline three\r\nline four\n"
-    expect(doc.load(&d, source, length(source)))
-    doc.move(&d, 16, false)
-    expect(doc.insert(&d, "temporary\r\n", 11))
-    expect(d.gap > 0 && d.gap < d.size)
-    for end in 0..d.size + 1 {
-        var rows = 0
-        for i in 0..end { if *doc.at(&d, i) == 10 { rows += 1 } }
-        for start in [0, d.gap, d.size] {
-            doc.move(&d, start, false)
-            doc.move(&d, end, false)
-            expect_equal(d.row, rows)
-        }
-    }
-    doc.undo(&d)
-    expect(same(&d, source))
-    doc.move(&d, d.size, false)
-    expect_equal(d.row, 5)
-    doc.redo(&d)
-    doc.move(&d, d.size, false)
-    expect_equal(d.row, 6)
 }

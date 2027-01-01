@@ -151,9 +151,8 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
     if !cells(e, left - 18 - length(digits) * CELL, y, digits, number, if active { e.strong } else { e.small }) { return false }
     var col = 0
     var p = start
-    let colors = syntax.source(b.file.path)
+    let colors = has_suffix(b.file.path, ".jhp")
     var state = if colors { doc.syntax_line(d, start) } else { zeroed(syntax.Line) }
-    state.checked = syntax.checked(b.file.path)
     var indent = colors
     let data = doc.at(d, start)
     let size = end - start

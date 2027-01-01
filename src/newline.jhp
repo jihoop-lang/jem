@@ -51,7 +51,7 @@ pub fn split(a: *mem.Arena, d: *doc.Doc) -> bool {
     let extra = if close == 0 { 0 } else if tab { 1 } else { 4 }
     let caret = n + indent + extra
     let size = caret + if pair { n + indent } else { 0 }
-    if size > doc.capacity(d) - d.size + end - p { return false }
+    if size > doc.LIMIT - d.size + end - p { return false }
     let b = mem.buffer(a)
     mem.reserve(b, size)
     mem.append(b, eol, n)

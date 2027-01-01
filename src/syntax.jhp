@@ -1,9 +1,5 @@
 // Classify text independently of the palette and font family.
-import std.bytes { ascii_digit, ascii_lower, has_suffix }
-
-// Use the same source selection for native editing and language requests.
-pub fn checked(path: *u8) -> bool { has_suffix(path, ".jihoop") }
-pub fn source(path: *u8) -> bool { has_suffix(path, ".jhp") || checked(path) }
+import std.bytes { ascii_digit, ascii_lower }
 
 pub type Role = Plain | Keyword | Value | Declaration | Punctuation | Literal | Comment
 
@@ -14,7 +10,7 @@ pub struct State {
 pub struct Line {
     private state: State, private initial: bool
     private until: i64, private role: Role
-    private declares: bool, checked: bool
+    private declares: bool
 }
 
 pub fn identifier_byte(c: u8) -> bool {
@@ -29,14 +25,7 @@ fn identifier(rest: []u8) -> str {
     str(rest)
 }
 
-fn classify(token: str, c: u8, before_quote: bool, checked_code: bool) -> Role {
-    if checked_code {
-        for name in ["data", "hit", "opaque", "with", "where", "mut", "then", "do", "λ",
-            "exact", "apply", "intro", "refl", "induction", "rewrite"] {
-            if token == name { return Keyword }
-        }
-        if token == "u16" || token == "u32" || token == "u64" { return Value }
-    }
+fn classify(token: str, c: u8, before_quote: bool) -> Role {
     if ascii_digit(c) { return Value }
     let keywords = [
         "fn", "let", "var", "if", "else", "while", "pub", "import", "return", "struct",
@@ -214,12 +203,11 @@ pub fn at(line: *Line, data: []u8, i: i64) -> Role {
     let token = identifier(data[i..])
     let end = i + token.len
     line.until = end
-    line.role = if line.declares { Declaration } else { classify(token, c, i + 1 < n && data[i + 1] == '"', line.checked) }
+    line.role = if line.declares { Declaration } else { classify(token, c, i + 1 < n && data[i + 1] == '"') }
     line.declares = false
     if line.role == Keyword {
         line.declares = token == "fn" || token == "struct" || token == "type" || token == "const" ||
-            token == "theorem" || token == "def" ||
-            line.checked && (token == "hit" || token == "data" || token == "opaque")
+            token == "theorem" || token == "def"
     }
     line.role
 }

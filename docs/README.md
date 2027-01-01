@@ -41,7 +41,6 @@ Use 1 for actual size or F to fit the window. [Image tabs →](images.md)
 
 ## Resources
 
-- [Jem on Jihoox](jihoox.md) Edit and check a file in a JWC window or on the foreground display.
 - [Jihoop commands](extensions.md) Bind your own commands to keys and reload them with F5.
 - [Image tabs](images.md) Zoom, pan and pause a GIF without changing the file.
 - [Troubleshooting](troubleshooting.md) Restore the example shortcuts and find unsaved buffers.

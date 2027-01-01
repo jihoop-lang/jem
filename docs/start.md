@@ -5,7 +5,7 @@ glibc 2.34+ and libxkbcommon.
 
 ## Install with Jihoop
 
-Put Git and [Jihoop 0.30.0 or later](https://jihoop-lang.github.io/jihoop/#install)
+Put Git and [Jihoop 0.26.0 or later](https://jihoop-lang.github.io/jihoop/#install)
 on `PATH` to install or build Jem 0.9.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.

@@ -20,7 +20,3 @@ pub import "workspace.jhp" as workspace
 pub import "emoji.jhp" as emoji
 // Git dashboard on a private jway display.
 pub import "git_ui.jhp" as git_ui
-// Checked programs and language service with Jihoop 0.30.0 or later.
-pub import "checked.jhp" as checked
-// Jihoox SDK input and CPU rendering, no display or guest required.
-pub import "jihoox.jhp" as jihoox
