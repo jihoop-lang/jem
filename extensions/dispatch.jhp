@@ -2,6 +2,7 @@
 // for extensions. Partial reads are normal for large text or filenames.
 import "packet.jhp" { field }
 import "request.jhp" as request
+import "views.jhp" as views
 import std.io { write_all }
 import libjihoop.linux { os_read }
 
@@ -44,7 +45,7 @@ fn respond(j: *Editor, a: *mem.Arena) -> bool {
     var result = if cmd == null { failed() } else { cmd.callback(&c) }
     let change = result.kind == 'E' || result.kind == 'I'
     let limit = if cmd != null && cmd.whole && change { request.BUFFER_LIMIT } else { 65536 }
-    if result.text.len > limit || (result.kind != 'T' && result.kind != 'P' && contains(result.text, "\0")) {
+    if result.text.len > limit || (result.kind != 'T' && result.kind != 'P' && result.kind != 'L' && contains(result.text, "\0")) {
         result = failed()
     }
     let reply = mem.buffer(a)
@@ -66,7 +67,7 @@ fn dispatch(j: *Editor) {
     for i in 0..j.hooks.len {
         if i >= j.events { break }
         let h = j.hooks[i]
-        if find_command(j, h.name) == null { fatal("hook refers to an unknown command") }
+        if !views.automatic(h.name) && find_command(j, h.name) == null { fatal("hook refers to an unknown command") }
         append(ready, format(a, f"@hook {h.scope} {h.event} {h.name}\n"))
     }
     for i in 0..j.bindings.len {

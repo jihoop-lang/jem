@@ -1,6 +1,8 @@
 // Included by editor.jhp. Coalesce notifications for the active text tab.
 // The UI owns these flags and dispatches at most one job at a time. No
 // event retains text, a worker pointer or a reference to a retired buffer.
+import "../extensions/views.jhp" as views
+
 struct Hooks {
     opened: bool, entered: bool, saved: bool, version: i64
     event: *u8, index: i64
@@ -48,14 +50,36 @@ fn next_event(q: *Hooks, b: *ws.Buffer) -> *u8 {
     null
 }
 
-fn ready_for_hook(e: *Editor) -> bool {
-    !e.safe && !e.quit && e.prompt == 0 && e.confirm == 0 && e.pending.len == 0 &&
-        e.paste_id == 0 && e.prefix[0] == 0 && ws.editable(e.buffers.active)
+fn ready_for_work(e: *Editor, refresh: bool) -> bool {
+    !e.safe && !e.quit && (e.prompt == 0 || (refresh && e.prompt == EXPLORER)) &&
+        e.confirm == 0 && e.pending.len == 0 && e.paste_id == 0 && e.prefix[0] == 0 &&
+        !e.resizing && !e.dragging && e.sides.press.action == pane.Idle && ws.editable(e.buffers.active)
+}
+
+// The deadline is driven by the existing UI event loop. There is no
+// timer to wake up a static panel or a document that has not changed.
+fn refresh_wait(e: *Editor, now: i64) -> i64 {
+    let p = &e.sides.panel
+    let b = e.buffers.active
+    if !p.live || p.storage == null || p.buffer_id != b.d.id || p.version == b.d.version { return -1 }
+    if p.seen != b.d.version {
+        p.seen = b.d.version
+        p.due = now + 220
+    }
+    if p.due == 0 || e.host.busy || !ready_for_work(e, true) { return -1 }
+    if p.due > now { return p.due - now }
+    p.due = 0
+    if !ext.submit_event(&e.host, &b.d, p.command, b.file.path, "panel-refresh") {
+        p.live = false
+        e.notice = "Panel refresh unavailable"
+    }
+    e.dirty = true
+    -1
 }
 
 fn dispatch_hooks(e: *Editor) {
     let h = &e.host
-    if h.busy || h.active.current == null || !ready_for_hook(e) { return }
+    if h.busy || h.active.current == null || !ready_for_work(e, false) { return }
     let q = &e.hooks
     let b = e.buffers.active
     while true {
@@ -67,6 +91,7 @@ fn dispatch_hooks(e: *Editor) {
         if equal(q.event, "after-save") && q.version != b.d.version { q.event = null; continue }
         let name = ext.next_hook(&h.active, q.event, &q.index)
         if name == null { q.event = null; continue }
+        if views.automatic(str(name)) { run(e, name); continue }
         if ext.submit_event(h, &b.d, name, b.file.path, q.event) { return }
         e.notice = "Hook unavailable or selection over 64 KiB"
         e.dirty = true
@@ -78,7 +103,8 @@ fn extension_reply(e: *Editor) -> *u8 {
     let b = e.buffers.active
     if !h.busy { return null }
     let automatic = h.event[0] != 0
-    if automatic && !ready_for_hook(e) { ext.retire(h) }
+    let refresh = automatic && equal(h.event, "panel-refresh")
+    if automatic && !ready_for_work(e, refresh) { ext.retire(h) }
     let result = ext.poll_buffer(h, &b.d, b.file.path)
     if result == null { return null }
     if h.loaded {
@@ -90,11 +116,27 @@ fn extension_reply(e: *Editor) -> *u8 {
         e.prefix[0] = 0
         e.hooks = zeroed(Hooks)
         close_panel(e)
+        return result
+    }
+    let p = &e.sides.panel
+    if refresh {
+        if p.storage == null || !p.live || !equal(h.name, p.command) { return null }
+        if h.retired || h.version != b.d.version || h.point != b.d.point || h.mark != b.d.mark {
+            // Cursor movement or new input overtook a read-only refresh.
+            // Retry once the editor is idle, without changing its focus.
+            p.seen = -1
+            e.dirty = true
+            return null
+        }
+        if h.panel_size == 0 { p.live = false; e.dirty = true }
     }
     if h.panel_size != 0 {
-        if !ready_for_hook(e) { return "Skipped outdated panel" }
-        if !show_panel(e, h.name, h.result, h.panel_size) { return "Invalid extension panel" }
-        if automatic { prompt(e, 0) }
+        if !ready_for_work(e, refresh) { return "Skipped outdated panel" }
+        if !install_panel(e, h.name, h.result, h.panel_size, !automatic) {
+            if refresh { p.live = false }
+            return "Invalid extension panel"
+        }
+        p.live = h.live_panel
         return null
     }
     if h.argc == 0 { return result }

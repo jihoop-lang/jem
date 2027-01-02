@@ -27,7 +27,7 @@ pub struct Host {
     reload: bool, candidate: Map, name: *u8, input: *u8, size: i64
     buffer_id: i64, version: i64, point: i64, mark: i64, start: i64, end: i64
     path: *u8, line: i64, modified: bool, crlf: bool, result: *u8, edit: bool, notice: *u8
-    argc: i64, args: [129]*u8, panel_size: i64
+    argc: i64, args: [129]*u8, panel_size: i64, live_panel: bool
     whole: bool, retired: bool, mode: *u8, event: *u8, loaded: bool, message: *u8
 }
 
@@ -129,13 +129,18 @@ fn response(h: *Host, data: *u8, count: i64) -> bool {
         if h.event[0] != 0 { h.notice = "Hooks cannot launch terminals"; return true }
         return program(h, data + 5, n)
     }
-    if data[0] == 'P' {
+    if data[0] == 'P' || data[0] == 'L' {
         if n == 0 { return false }
+        h.live_panel = data[0] == 'L'
         copy_bytes(h.result, data + 5, n)
         h.panel_size = n
         return true
     }
     if data[0] != 'E' && data[0] != 'I' && data[0] != 'M' { return false }
+    if data[0] != 'M' && equal(h.event, "panel-refresh") {
+        h.notice = "Panel refresh cannot edit text"
+        return true
+    }
     h.edit = data[0] != 'M'
     if data[0] == 'I' {
         h.start = if h.point < h.mark { h.point } else { h.mark }
@@ -325,6 +330,7 @@ fn begin(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region: bool
     h.retired = false
     h.loaded = false
     h.panel_size = 0
+    h.live_panel = false
     h.edit = false
     h.argc = 0
     h.notice = null

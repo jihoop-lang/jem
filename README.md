@@ -107,9 +107,10 @@ preview. It ignores headings inside fenced code.
 Use **↑** and **↓** or **J** and **K** to move. **←** selects the parent
 and **→** the first child. **Enter**, **Space** or a click jumps to the
 source. **Alt+Left** goes back. **Esc** or **Tab** returns focus to the text.
-After editing, click the panel title and press **R** to refresh, or run the
-command again. **Q** or **×** restores the previous sidebar. **Alt+E** switches
-to the file tree.
+The list refreshes automatically after a short pause in typing. Dimmed rows
+are waiting for the latest text. For an immediate refresh, click the panel
+title and press **R**. **Q** or **×** restores the previous sidebar.
+**Alt+E** switches to the file tree.
 
 ## File explorer
 
@@ -541,6 +542,7 @@ tasks. **Alt+M** then **Alt+P** toggles the preview. Save to see a task count.
 ```jihoop
 mode(jem, "markdown", [".mdown"])
 bind_mode(jem, "markdown", "M-m M-o", "markdown-outline")
+on_mode(jem, "markdown", "file-opened", "show-markdown-preview")
 command(jem, "saved-line", fn c => message(format(c.mem, f"Saved at line {c.line}")))
 on_mode(jem, "markdown", "after-save", "saved-line")
 ```
@@ -553,7 +555,10 @@ the first key. Both `bind` and `bind_mode` accept one or two strokes. The
 status bar lists continuations. Cancel with **Esc** or **Ctrl+G**.
 
 Use `on(jem, event, name)` for all modes or `on_mode` to restrict a hook
-to one mode. Register a named extension command for each handler.
+to one mode. Use a named extension command or one of the built-in view
+commands `show-markdown-preview`, `hide-markdown-preview`, `show-file-explorer`
+and `hide-file-explorer`. For example, the configuration above opens the
+preview once per Markdown file. If you close it, switching tabs keeps it closed.
 
 | Event | When it runs |
 | --- | --- |
@@ -583,6 +588,10 @@ buffer in `c.text`. Then `edit` replaces the full snapshot in one undo step.
   Use nonempty single-line UTF-8 labels without control characters.
   Depth runs from 0 to 32. Each target must be a valid cursor position.
   A stale panel cannot jump until refreshed.
+- Return `show_live(&p)` for an automatically updating panel. After 220 ms
+  without an edit, Jem runs its command again with `c.event` set to
+  `"panel-refresh"`. A refresh can update the list without changing the
+  buffer or taking keyboard focus. Close the panel to stop updates.
 
 ### Reload the keymap
 

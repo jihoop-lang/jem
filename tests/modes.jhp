@@ -267,9 +267,10 @@ pub fn test_writing(ctx: *Context) {
     wait(e);
     expect(ext.has(&e.host.active, "open-tasks"))
     expect_equal(e.host.active.current, "markdown")
+    expect(e.buffers.active.markdown.enabled)
     ed.key(e, 'm', ui.ALT)
     ed.key(e, 'p', ui.ALT)
-    expect(e.buffers.active.markdown.enabled)
+    expect(!e.buffers.active.markdown.enabled)
     ed.key(e, 'm', ui.ALT)
     ed.key(e, 't', ui.ALT)
     wait(e);
@@ -281,6 +282,19 @@ pub fn test_writing(ctx: *Context) {
     expect_equal(d.row, 3)
     doc.move(d, d.size, false)
     text(e, "\r\n- [ ] Sketch\r\n")
+    expect(e.sides.panel.live)
+    expect_equal(ed.panel_wait(e, 2000), 220)
+    text(e, "- [x] Done")
+    expect_equal(ed.panel_wait(e, 2100), 220)
+    expect_equal(ed.panel_wait(e, 2300), 20)
+    expect(!e.host.busy)
+    expect_equal(ed.panel_wait(e, 2320), -1)
+    expect(e.host.busy)
+    wait(e);
+    expect(e.prompt == 0 && e.sides.panel.version == d.version)
+    expect_equal(e.sides.panel.rows.len, 2)
+    expect_equal(ed.panel_wait(e, 3000), -1)
+    expect(!e.host.busy)
     ed.run(e, "save-buffer")
     expect_equal(wait(e), "Saved · 2 open tasks")
     ed.key(e, 'm', ui.ALT)
@@ -288,4 +302,86 @@ pub fn test_writing(ctx: *Context) {
     wait(e);
     expect_equal(e.sides.panel.title, "Outline")
     expect_equal(e.sides.panel.rows.len, 1)
+}
+
+// Opening a Markdown document can enable both side panes automatically.
+// Re-entering the same tab respects subsequent manual changes.
+pub fn test_views(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.window.width = 1000
+    let scratch = e.buffers.active
+    load(ctx, e, `on_mode(jem, "markdown", "file-opened", "show-file-explorer")
+on_mode(jem, "markdown", "file-opened", "show-markdown-preview")
+`)
+    defer ext.close(&e.host)
+    expect(!ed.sidebar_open(e) && !scratch.markdown.enabled)
+    let path = format(ctx.mem, f"{ctx.tmp}/doc.MD")
+    write(ctx, path, "# Notes")
+    expect(ed.visit(e, to_c(ctx.mem, path)))
+    let b = e.buffers.active
+    ed.run(e, "show-markdown-preview")
+    wait(e);
+    expect(b.markdown.enabled && e.tree.shown && ed.panes(e).preview.width > 0 && e.prompt == 0)
+    for i in 0..2 {
+        ed.run(e, "hide-markdown-preview")
+        ed.run(e, "hide-file-explorer")
+        expect(!b.markdown.enabled && !ed.sidebar_open(e))
+    }
+    ed.select_buffer(e, scratch)
+    ed.select_buffer(e, b)
+    wait(e);
+    expect(!b.markdown.enabled && !ed.sidebar_open(e))
+    ed.run(e, "reload-config")
+    wait(e);
+    expect(!b.markdown.enabled && !ed.sidebar_open(e))
+}
+
+// Background panel jobs are read-only, lose to a newer edit or an
+// explicit close, and leave text composition and cursor focus alone.
+pub fn test_refresh(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    load(ctx, e, `fn index(c: *Context) -> Reply {
+    if c.event == "panel-refresh" && c.text == "reject" { return edit("wrong") }
+    var p = panel(c.mem, "Live")
+    row(&p, format(c.mem, f"Length {c.text.len}"), 0, 0)
+    show_live(&p)
+}
+buffer_command(jem, "index", index)
+`)
+    defer ext.close(&e.host)
+    let p = &e.sides.panel
+    let d = &e.buffers.active.d
+    ed.run(e, "index")
+    wait(e);
+    expect(e.prompt == ed.EXPLORER && p.live)
+    ed.key(e, 27, 0)
+    text(e, "a")
+    expect_equal(ed.panel_wait(e, 1000), 220)
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    expect_equal(ed.panel_wait(e, 1500), -1)
+    expect(!e.host.busy && e.pending.len == 3)
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    expect_equal(ed.panel_wait(e, 1600), -1)
+    expect(e.host.busy)
+    text(e, "b")
+    wait(e);
+    expect(e.prompt == 0 && p.version != d.version && contents(d, "ab"))
+    expect_equal(ed.panel_wait(e, 2000), 220)
+    ed.panel_wait(e, 2300);
+    expect(e.host.busy)
+    ed.close_panel(e)
+    wait(e);
+    expect(!ed.sidebar_open(e) && e.prompt == 0)
+    ed.run(e, "index")
+    wait(e);
+    ed.key(e, 27, 0)
+    expect(doc.load(d, "reject", 6))
+    expect_equal(ed.panel_wait(e, 3000), 220)
+    ed.panel_wait(e, 3300);
+    expect_equal(wait(e), "Panel refresh cannot edit text")
+    expect(contents(d, "reject") && !p.live)
+    expect_equal(ed.panel_wait(e, 4000), -1)
+    expect(!e.host.busy)
 }

@@ -1,0 +1,6 @@
+// Only idempotent view changes can run as native hook targets. The
+// editor and the trusted configuration checker share this list.
+pub fn automatic(name: str) -> bool {
+    name == "show-markdown-preview" || name == "hide-markdown-preview" ||
+    name == "show-file-explorer" || name == "hide-file-explorer"
+}

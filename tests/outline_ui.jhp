@@ -130,16 +130,24 @@ pub fn test_jump(ctx: *Context) {
     way.wait_pixels(w, fn img => caret(img, 8))
     way.key(w, "End")
     way.type_text(w, "!")
-    way.wait_pixels(w, fn img => px.has(img, 980, 8, 74, 160, 103, design.YELLOW))
+    way.key(w, "Return")
+    way.type_text(w, "## Latest")
+    // Wait for the current-heading dot on a genuinely new fourth row.
+    // The editor must keep keyboard focus across the background refresh.
+    let last = y + pane.TREE_ROW
+    way.wait_pixels(w, fn img => px.has(img, 980, 23, last - 5, 37, last + 5, design.ACCENT))
+    way.motion(w, 80, last)
+    way.click(w)
+    way.wait_pixels(w, fn img => caret(img, 9))
     expect_equal(read(ctx, "book/guide.MD"), source)
     let width = pane.sidebar_width(980, 0)
     way.motion(w, width - 43, tabs.HEIGHT + pane.TREE_HEADER / 2)
     way.click(w)
-    way.wait_pixels(w, fn img => selected(img, 2))
+    way.wait_pixels(w, fn img => selected(img, 3))
     way.key(w, "q")
     way.wait_pixels(w, fn img => px.at(img, 980, width - 20, 83) == design.YELLOW)
     way.key(w, "Ctrl+s")
-    wait_file("book/guide.MD", format(ctx.mem, f"{source}## 새 메모!"))
+    wait_file("book/guide.MD", format(ctx.mem, f"{source}## 새 메모!\r\n## Latest"))
     way.request_close(w)
     finish(w)
 }

@@ -6,10 +6,10 @@ import "extensions.jhp" as ext
 import std.bytes { equal, has_prefix, length }
 
 fn common(i: i64) -> *u8 {
-    var names: [16]*u8 = ["new-buffer", "switch-buffer", "next-buffer", "previous-buffer", "kill-buffer",
+    var names: [18]*u8 = ["new-buffer", "switch-buffer", "next-buffer", "previous-buffer", "kill-buffer",
                  "rename-buffer", "terminal", "new-terminal", "toggle-terminal-panel", "open-file",
                  "quit", "reload-config", "save-all-buffers", "workspace-git",
-                 "toggle-file-explorer", "focus-file-explorer"]
+                 "toggle-file-explorer", "focus-file-explorer", "show-file-explorer", "hide-file-explorer"]
     if i >= 0 && i < names.len { names[i] } else { null }
 }
 
@@ -26,8 +26,8 @@ fn buffer_command(name: *u8) -> bool {
 
 pub fn suggestion(m: *ext.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
     var n = 0
-    var editing: [39]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "find-in-buffers",
-                   "replace", "replace-all", "toggle-markdown-preview",
+    var editing: [41]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "find-in-buffers",
+                   "replace", "replace-all", "toggle-markdown-preview", "show-markdown-preview", "hide-markdown-preview",
                    "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region",
                    "expand-selection", "shrink-selection",
                    "indent-lines", "unindent-lines",

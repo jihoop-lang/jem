@@ -72,7 +72,7 @@ fn jem_markdown_outline(c: *Context) -> Reply {
     // omitted heading if all the labels cannot fit in a 64 KiB reply.
     var room = 65536 - 64
     jem_outline_rows(&p, doc.root.first, jem_outline_mem.buffer(c.mem), &room)
-    show(&p)
+    show_live(&p)
 }
 
 fn install_markdown_outline(j: *Editor) {

@@ -89,8 +89,8 @@ fn side_row(e: *Editor, width: i64, y: i64, depth: i64, selected: bool, hot: boo
     true
 }
 
-fn panel_row(e: *Editor, row: outline.Row, width: i64, y: i64, index: i64, hot: bool, current: bool) -> bool {
-    let selected = e.prompt == EXPLORER && index == e.sides.panel.index
+fn panel_row(e: *Editor, row: outline.Row, width: i64, y: i64, index: i64, hot: bool, current: bool, stale: bool) -> bool {
+    let selected = !stale && e.prompt == EXPLORER && index == e.sides.panel.index
     let depth = if row.depth * 14 > width - 110 { (width - 110) / 14 } else { row.depth }
     if !side_row(e, width, y, depth, selected, hot, current) { return false }
     let x = 15 + depth * 14
@@ -98,7 +98,7 @@ fn panel_row(e: *Editor, row: outline.Row, width: i64, y: i64, index: i64, hot: 
     let r = if current || depth == 0 { 3 } else { 2 }
     if !ui.rounded(&e.window, ui.rect(x - r, y + pane.TREE_ROW / 2 - r, r * 2, r * 2), r, color) { return false }
     let title = tabs.shorten(e.temp, row.label, (width - x - 27) / CELL, false)
-    let ink = if selected || current || hot || depth == 0 { TEXT } else { SECONDARY }
+    let ink = if stale { QUIET } else if selected || current || hot || depth == 0 { TEXT } else { SECONDARY }
     cells(e, x + 11, y + (pane.TREE_ROW - CH) / 2, title, ink, if current || depth == 0 { e.strong } else { e.small })
 }
 
@@ -155,8 +155,11 @@ fn file_explorer(e: *Editor) -> bool {
     let hot = if enabled { pane.hit(g, side, e.pointer_x, e.pointer_y) } else { zeroed(pane.SideHit) }
     if !ui.fill(w, g.sidebar, PANEL) || !tree_header(e, width, hot) { return false }
     let top = tabs.HEIGHT + pane.TREE_HEADER
-    if side.count == 0 {
-        let stale = !side.files && !outline.current(p, d)
+    // While waiting for fresh rows, keep the previous list dimmed.
+    // Hit testing still sees zero targets until the new version arrives.
+    let stale = !side.files && !outline.current(p, d)
+    let count = if stale && p.live { p.rows.len } else { side.count }
+    if count == 0 {
         let message = if stale { "Buffer changed" } else if !side.files { "No entries" }
             else if t.warning != null { t.warning } else { "Loading…" }
         let title = tabs.shorten(e.temp, message, (width - 24) / CELL, false)
@@ -171,12 +174,12 @@ fn file_explorer(e: *Editor) -> bool {
     let current = if side.files || side.count == 0 { -1 } else { outline.nearest(p, d.point) }
     for line in 0..g.rows {
         let i = side.top + line
-        if i < 0 || i >= side.count { break }
+        if i < 0 || i >= count { break }
         let hover = hot.action == pane.Browse && hot.index == i
         let y = top + line * pane.TREE_ROW
         if side.files {
             if i >= items.len || !tree_row(e, items[i], width, y, i, hover) { return false }
-        } else if i >= targets.len || !panel_row(e, targets[i], width, y, i, hover, i == current) { return false }
+        } else if i >= targets.len || !panel_row(e, targets[i], width, y, i, hover, i == current, stale) { return false }
     }
     let thumb = side.thumb
     let scroll = hot.action == pane.DragThumb || e.sides.press.action == pane.DragThumb

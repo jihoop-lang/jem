@@ -42,3 +42,11 @@ pub fn show(p: *Panel) -> Reply {
     if p.invalid || p.data == null { return Reply { kind: 'X', text: "" } }
     Reply { kind: 'P', text: str(view(p.data)) }
 }
+
+// Live panels opt into a debounced, read-only rerun of their command
+// while the sidebar is visible and its source document has changed.
+pub fn show_live(p: *Panel) -> Reply {
+    var reply = show(p)
+    if reply.kind == 'P' { reply.kind = 'L' }
+    reply
+}

@@ -76,6 +76,7 @@ Jihoop은 설정을 불러올 때 콜백 코드도 검사합니다. 현재 줄�
 ```jihoop
 mode(jem, "markdown", [".mdown"])
 bind_mode(jem, "markdown", "M-m M-o", "markdown-outline")
+on_mode(jem, "markdown", "file-opened", "show-markdown-preview")
 command(jem, "saved-line", fn c => message(format(c.mem, f"Saved at line {c.line}")))
 on_mode(jem, "markdown", "after-save", "saved-line")
 ```
@@ -88,7 +89,10 @@ on_mode(jem, "markdown", "after-save", "saved-line")
 누를 수 있는 키가 표시됩니다. **Esc**나 **Ctrl+G**로 취소하세요.
 
 모든 모드에서 실행할 훅은 `on(jem, event, name)`으로, 특정 모드에서만 실행할 훅은
-`on_mode`로 등록합니다. 훅에는 이름을 붙여 등록한 확장 명령을 연결합니다.
+`on_mode`로 등록합니다. 훅에는 등록한 확장 명령과 내장 명령
+`show-markdown-preview`, `hide-markdown-preview`, `show-file-explorer`,
+`hide-file-explorer`를 연결할 수 있습니다. 위 설정은 Markdown 파일마다 처음 한 번
+미리보기를 엽니다. 직접 닫은 뒤에는 탭을 전환해도 다시 열리지 않습니다.
 
 | 이벤트 | 실행 시점 |
 | --- | --- |
@@ -118,6 +122,10 @@ on_mode(jem, "markdown", "after-save", "saved-line")
   제목과 항목은 한 줄짜리 UTF-8 문자열이어야 합니다. 빈 문자열과 제어 문자는
   사용할 수 없습니다. 깊이는 0~32이며 위치는 커서를 둘 수 있는 지점이어야
   합니다. 원문이 바뀌면 패널을 갱신한 뒤 이동할 수 있습니다.
+- `show_live(&p)`를 반환하면 자동으로 갱신되는 패널이 됩니다. 마지막 편집에서
+  220ms가 지나면 Jem은 `c.event`를 `"panel-refresh"`로 설정해 같은 명령을
+  다시 실행합니다. 갱신 중에는 원문을 변경하거나 키보드 포커스를 가져가지
+  않습니다. 패널을 닫으면 갱신도 중단됩니다.
 
 ## 단축키 다시 읽기
 

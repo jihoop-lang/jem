@@ -10,12 +10,13 @@ fn side_content(e: *Editor) -> pane.Sidebar {
 
 // The file tree keeps its own scroll position, selection and open folders
 // while the extension temporarily occupies the same space.
-fn install_panel(e: *Editor, command: *u8, data: *u8, size: i64) -> bool {
+fn install_panel(e: *Editor, command: *u8, data: *u8, size: i64, focus: bool) -> bool {
     let b = e.buffers.active
     let open = sidebar_open(e)
     if b == null || !ws.editable(b) ||
         !outline.replace(&e.sides.panel, &b.d, command, data, size, panes(e).rows) { return false }
-    prompt(e, EXPLORER)
+    if focus { prompt(e, EXPLORER) }
+    e.dirty = true
     if !open { resize_terminals(e) }
     true
 }

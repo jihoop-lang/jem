@@ -365,7 +365,7 @@ pub fn sidebar_open(e: *Editor) -> bool { e.tree.shown || e.sides.panel.storage 
 pub fn close_panel(e: *Editor) { drop_panel(e) }
 
 pub fn show_panel(e: *Editor, command: *u8, data: *u8, size: i64) -> bool {
-    install_panel(e, command, data, size)
+    install_panel(e, command, data, size, true)
 }
 
 pub fn open_explorer(e: *Editor, root: *u8, focus: bool) {
@@ -557,6 +557,11 @@ pub fn run(e: *Editor, name: *u8) {
     if equal(name, "switch-buffer") { start_picker(e); return }
     if equal(name, "toggle-file-explorer") { toggle_explorer(e); return }
     if equal(name, "focus-file-explorer") { open_explorer(e, ".", true); return }
+    if equal(name, "show-file-explorer") { open_explorer(e, ".", false); return }
+    if equal(name, "hide-file-explorer") {
+        if e.tree.shown && e.sides.panel.storage == null { toggle_explorer(e) }
+        return
+    }
     if equal(name, "workspace-git") {
         if e.git.root == null { board.init(&e.git, w.arena, e.entries, ".") }
         if e.git.plan == null { board.refresh(&e.git) }
@@ -579,6 +584,10 @@ pub fn run(e: *Editor, name: *u8) {
     if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
     if equal(name, "toggle-markdown-preview") { toggle_preview(e, b); return }
+    if equal(name, "show-markdown-preview") || equal(name, "hide-markdown-preview") {
+        if b.markdown.enabled != equal(name, "show-markdown-preview") { toggle_preview(e, b) }
+        return
+    }
     if equal(name, "go-back") { navigate(e, false); return }
     if equal(name, "go-forward") { navigate(e, true); return }
     let fold = equal(name, "fold-region") || equal(name, "fold-all")
@@ -1354,6 +1363,8 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
 }
 
 include "hooks.jhp"
+
+pub fn panel_wait(e: *Editor, now: i64) -> i64 { refresh_wait(e, now) }
 
 pub fn poll_extension(e: *Editor) -> *u8 {
     let result = extension_reply(e)

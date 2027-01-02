@@ -43,9 +43,10 @@ preview. It ignores headings inside fenced code.
 Use **↑** and **↓** or **J** and **K** to move. **←** selects the parent
 and **→** the first child. **Enter**, **Space** or a click jumps to the
 source. **Alt+Left** goes back. **Esc** or **Tab** returns focus to the text.
-After editing, click the panel title and press **R** to refresh, or run the
-command again. **Q** or **×** restores the previous sidebar. **Alt+E** switches
-to the file tree.
+The list refreshes automatically after a short pause in typing. Dimmed rows
+are waiting for the latest text. For an immediate refresh, click the panel
+title and press **R**. **Q** or **×** restores the previous sidebar.
+**Alt+E** switches to the file tree.
 
 ## File explorer
 
