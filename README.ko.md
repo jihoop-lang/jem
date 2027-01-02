@@ -20,7 +20,7 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 ## Jihoop으로 설치하기
 
 Jem 0.10.0을 설치하거나 빌드하려면 Git과
-[Jihoop 0.26.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
+[Jihoop main](https://github.com/jihoop-lang/jihoop/tree/main)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
 로컬에서 작업한 버전을 설치하려면 Jem 저장소에서 다음 명령을 실행합니다.
@@ -41,7 +41,7 @@ Jihoop Gori와 Gori Mono, 기본 확장이 함께 설치됩니다. 확장과 언
 
 ```sh
 export PATH="$PWD/jihoop/out:$PATH"
-(cd jem && jihoop fetch --locked --local markdown ../markdown --local canvas ../canvas --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
+(cd jem && jihoop fetch --local markdown ../markdown --local canvas ../canvas --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jihoop -C jem build --offline
 jem/out/jem --check-config jem/examples/init.jhp
 jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
@@ -55,9 +55,8 @@ jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
 
 Linux x86-64 또는 AArch64에서 glibc 2.34 이상, libxkbcommon, Vulkan 1.1과
 Wayland 세션을 사용합니다. [project.jhp](project.jhp)에 지정한 Git 의존성은
-[jihoop.lock](jihoop.lock)에 기록한 커밋을 사용합니다.
-이를 공개 저장소에서 받으려면 Jem 디렉터리에서 `jihoop fetch --locked`를
-사용하세요. 개발 빌드는 빌드에 사용한 Jihoop을 실행 파일 옆에 연결합니다.
+각 저장소의 `main` 브랜치를 사용합니다. Jem 디렉터리에서
+`jihoop fetch`를 실행하면 공개 저장소의 최신 커밋을 받습니다. 개발 빌드는 빌드에 사용한 Jihoop을 실행 파일 옆에 연결합니다.
 `JIHOOP`이 우선하며 둘 다 없으면 `PATH`에서 찾습니다.
 화면의 메뉴와 버튼은 Jihoop Gori를 씁니다. 편집기와 내장 터미널은 한글 한 글자를
 두 칸에 그리는 Gori Mono와 내장 컬러 이모지를 공유합니다.
@@ -494,7 +493,7 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기
 Jem 0.10.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
 0.4.0보다 오래된 버전에서 명령을 옮길 때는
 `fn(*Context) -> Reply` 타입의 함수로 작성한 뒤 `command(jem, name, callback)`으로
-등록하세요. 확장 실행에는 Jihoop 0.26.0 이상을 사용하세요.
+등록하세요. 확장 실행에는 Jihoop main을 사용하세요.
 
 `$XDG_CONFIG_HOME/jem/init.jhp`에 신뢰하는 Jihoop 코드를 저장하고 **F5**를
 누르세요. 기본 경로는 `~/.config/jem/init.jhp`입니다. 잠깐 써 볼 코드는
@@ -812,7 +811,7 @@ Jihoop은 한 파일에서 심벌을 최대 8,192개까지 보내며 응답 크�
 찾아갑니다. `i64` 같은 내장 타입에는 이동할 선언이 없습니다.
 
 **Ctrl+F12**를 사용하려면 Jihoop 언어 서버가 `typeDefinitionProvider`를
-지원해야 합니다. Jem을 시작하기 전에 `JIHOOP`을 Jihoop 0.26.0 이상 버전의
+지원해야 합니다. Jem을 시작하기 전에 `JIHOOP`을 Jihoop main의
 실행 파일 경로로 설정하세요. 이 기능이 없는 서버에서는 안내 문구가 나타나고
 커서는 그대로 유지됩니다. **F12**는 계속 쓸 수 있습니다.
 

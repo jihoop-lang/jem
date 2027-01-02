@@ -19,7 +19,7 @@ failed and review the compiler's suggestion before changing it.
 
 ## Install with Jihoop
 
-Put Git and [Jihoop 0.26.0 or later](https://jihoop-lang.github.io/jihoop/#install)
+Put Git and [Jihoop main](https://github.com/jihoop-lang/jihoop/tree/main)
 on `PATH` to install or build Jem 0.10.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
@@ -41,7 +41,7 @@ From the Jihoop Project workspace with the sibling repositories available, run
 
 ```sh
 export PATH="$PWD/jihoop/out:$PATH"
-(cd jem && jihoop fetch --locked --local markdown ../markdown --local canvas ../canvas --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
+(cd jem && jihoop fetch --local markdown ../markdown --local canvas ../canvas --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jihoop -C jem build --offline
 jem/out/jem --check-config jem/examples/init.jhp
 jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
@@ -55,8 +55,7 @@ configuration.
 
 Use Linux x86-64 or AArch64 with glibc 2.34+, libxkbcommon, Vulkan 1.1
 and a Wayland session. The Git dependencies in [project.jhp](project.jhp)
-use the commits in [jihoop.lock](jihoop.lock). To fetch those from the
-published repositories, run `jihoop fetch --locked` from Jem.
+track `main`. To refresh them from GitHub, run `jihoop fetch` from Jem.
 Development builds link the compiler next to Jem. An explicit
 `JIHOOP` takes precedence. If neither is available, Jem searches `PATH`.
 The interface uses Jihoop Gori. The editor and embedded terminals share
@@ -488,7 +487,7 @@ batch after 32,768 changes or 16 MiB of change data.
 Jem 0.10.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
-`command(jem, name, callback)`. Use Jihoop 0.26.0 or later to run them.
+`command(jem, name, callback)`. Use Jihoop main to run them.
 
 Save trusted Jihoop code in `$XDG_CONFIG_HOME/jem/init.jhp` (default
 `~/.config/jem/init.jhp`) and press **F5**. To try a temporary change,
@@ -807,7 +806,7 @@ Jem can follow an inferred struct or enum type into an unsaved import.
 Built-in types such as `i64` have no declaration to visit.
 
 **Ctrl+F12** requires a Jihoop language server that advertises
-`typeDefinitionProvider`. Set `JIHOOP` to the path of Jihoop 0.26.0 or later
+`typeDefinitionProvider`. Set `JIHOOP` to the path of Jihoop main
 before starting Jem. If the server lacks this capability, Jem shows a
 notice and keeps your cursor in place. **F12** still works.
 
