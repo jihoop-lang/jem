@@ -1,4 +1,4 @@
-# Jem 0.10.0
+# Jem 0.11.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [Korean](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
@@ -20,7 +20,7 @@ failed and review the compiler's suggestion before changing it.
 ## Install with Jihoop
 
 Put Git and [Jihoop main](https://github.com/jihoop-lang/jihoop/tree/main)
-on `PATH` to install or build Jem 0.10.0.
+on `PATH` to install or build Jem 0.11.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
 To install your checkout, run these commands inside it.
@@ -504,7 +504,7 @@ batch after 32,768 changes or 16 MiB of change data.
 
 ## Write commands
 
-Jem 0.10.0 keeps the typed callbacks introduced in 0.4.0. If you are
+Jem 0.11.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
 `command(jem, name, callback)`. Use Jihoop main to run them.
