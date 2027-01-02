@@ -1,0 +1,209 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { line, wait_file }
+import "../testing/window.jhp" { desktop, shell, finish }
+import "../testing/pixels.jhp" as px
+import "../src/editor.jhp" as ed
+import "../src/panes.jhp" as pane
+import "../src/tabs.jhp" as tabs
+import std.build { Context, mkdir, write, read, getenv, replace_file, set_env }
+import std.testing { expect_equal }
+import gui.theme as th
+
+fn palette(w: *way.Window, command: str) {
+    way.key(w, "Alt+x")
+    way.type_text(w, command)
+    way.key(w, "Return")
+}
+
+// Replace the layout while a Markdown preview is active and switch to the
+// next tab on the new vertical rail.
+pub fn test_markdown(ctx: *Context) {
+    let notes = read(ctx, "examples/notes.md")
+    let sky = read(ctx, "examples/folding.jhp")
+    let d = desktop(ctx, 1280, 768)
+    mkdir(ctx, "project")
+    write(ctx, "project/notes.md", notes)
+    write(ctx, "project/folding.jhp", sky)
+    write(ctx, "theme.json", `{"base":"light","apps":{"jem":{"palette":"center"}}}`)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--theme", "theme.json", "--markdown-preview",
+                             "project", "project/notes.md", "project/folding.jhp"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 1280, 768)
+    let light = th.light()
+    let iris = th.iris()
+    let left = pane.sidebar_width(1280, 0)
+    let right = 1280 - pane.preview_width(1280 - left, 0)
+    way.wait_pixels(w, fn img => px.worker(img, 1280, 768) == light.green &&
+        px.at(img, 1280, left + ed.LEFT, ed.TOP + 9) == light.style.accent &&
+        px.has(img, 1280, right + 24, 90, right + 300, 136, light.style.text))
+    way.key(w, "Alt+b")
+    way.sync(w)
+    way.key(w, "Escape")
+    way.key(w, "Alt+x")
+    way.wait_pixels(w, fn img => px.has(img, 1280, 385, 140, 850, 184, light.style.selected))
+    replace_file(ctx, "theme.json", `{"base":"iris","apps":{"jem":{
+        "tabs":"left","tab_indicator":"line","sidebar":"right"
+    }}}`)
+    way.type_text(w, "reload-theme")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => px.at(img, 1280, 184 + ed.LEFT, 20) == iris.style.accent &&
+        px.at(img, 1280, 1280 - left, 230) == iris.style.edge)
+    way.key(w, "Ctrl+Tab")
+    way.wait_pixels(w, fn img => px.at(img, 1280, 184 + ed.LEFT, 20) == iris.style.accent &&
+        px.at(img, 1280, 2, tabs.HEIGHT * 2 + 14) == iris.style.accent)
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Keep two shells and a modified buffer alive while the terminal moves
+// from a right split with an independent palette to a bottom split.
+pub fn test_sessions(ctx: *Context) {
+    let project = `{"colors":{"background":"#f2f6ff"},"apps":{"jem":{
+        "tabs":"bottom","terminal_panel":"right","terminal_theme":"iris"
+    }}}`
+    let source = read(ctx, "examples/checkout.jhp")
+    let d = shell(ctx, 1220, 720)
+    write(ctx, "theme.json", project)
+    write(ctx, "checkout.jhp", source)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--theme", "theme.json", "checkout.jhp"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 1220, 720)
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "// notes")
+    way.key(w, "Ctrl+Shift+`")
+    line(w, "token=one; echo ok > first")
+    wait_file("first", "ok\n")
+    let iris = th.iris()
+    way.wait_pixels(w, fn img => px.at(img, 1220, 1080, 554) == iris.style.background &&
+        px.at(img, 1220, 320, 554) == 0xf2f6ff)
+    way.key(w, "Ctrl+Shift+t")
+    line(w, "token=two; echo ok > second")
+    wait_file("second", "ok\n")
+    let light = th.light()
+    replace_file(ctx, "theme.json", `{"base":"light","apps":{"jem":{"tabs":"left","terminal_theme":"inherit"}}}`)
+    palette(w, "reload-theme")
+    way.wait_pixels(w, fn img => px.at(img, 1220, 100, 304) == light.style.surface &&
+        px.at(img, 1220, 1080, 554) == light.style.background)
+    line(w, "echo $token > two")
+    wait_file("two", "two\n")
+    way.key(w, "Ctrl+Shift+Tab")
+    line(w, "echo $token > one")
+    wait_file("one", "one\n")
+    way.key(w, "Ctrl+`")
+    way.key(w, "Ctrl+s")
+    wait_file("checkout.jhp", format(ctx.mem, f"{source}// notes"))
+    // A broken asset must not move a single pane or replace the PTY palette.
+    replace_file(ctx, "theme.json", `{"base":"iris","icons":{"Terminal":"missing.png"}}`)
+    way.key(w, "F5")
+    way.sync(w)
+    way.wait_pixels(w, fn img => px.at(img, 1220, 100, 304) == light.style.surface &&
+        px.at(img, 1220, 1080, 554) == light.style.background &&
+        px.has(img, 1220, 175, 690, 300, 720, light.style.text))
+    replace_file(ctx, "theme.json", project)
+    way.key(w, "F5")
+    way.wait_pixels(w, fn img => px.at(img, 1220, 1080, 554) == iris.style.background &&
+        px.at(img, 1220, 320, 554) == 0xf2f6ff)
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Recover from an invalid launch profile, load a different file in the
+// same window and resize the right-hand explorer on its inner edge.
+pub fn test_choose(ctx: *Context) {
+    let d = desktop(ctx, 1120, 720)
+    mkdir(ctx, "config")
+    mkdir(ctx, "config/jem")
+    mkdir(ctx, "garden")
+    write(ctx, "garden/seed.jhp", "let seed = 6\n")
+    set_env(ctx, "GUI_THEME", "light")
+    write(ctx, "config/jem/theme.json", `{"apps":{"jem":{"row_height":2}}}`)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "garden", "garden/seed.jhp"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 1120, 720)
+    let iris = th.iris()
+    way.wait_pixels(w, fn img => px.at(img, 1120, 720, 550) == iris.style.background)
+    replace_file(ctx, "config/jem/theme.json", `{"base":"iris","apps":{"jem":{"tabs":"left","sidebar":"right"}}}`)
+    way.key(w, "F5")
+    way.wait_pixels(w, fn img => px.at(img, 1120, 184 + ed.LEFT, 20) == iris.style.accent)
+    write(ctx, "selected.json", `{"base":"light","apps":{"jem":{
+        "tabs":"bottom","status":"hidden","sidebar":"right","sidebar_width":220,
+        "toolbar":["commands"],"line_numbers":false,"colors":{"caret":"#c21f6b"}
+    }}}`)
+    palette(w, "load-theme")
+    line(w, "selected.json")
+    let light = th.light()
+    way.wait_pixels(w, fn img => px.at(img, 1120, 26, 20) == 0xc21f6b &&
+        px.at(img, 1120, 900, 500) == light.style.edge)
+    way.drag(w, 900, 130, 830, 130, 5)
+    way.motion(w, 300, 180)
+    way.wait_pixels(w, fn img => px.at(img, 1120, 830, 500) == light.style.edge)
+    way.motion(w, 1050, 702)
+    way.click(w)
+    line(w, "load-theme")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => px.at(img, 1120, 184 + ed.LEFT, 20) == iris.style.accent)
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// A profile can have generous metrics for larger applications. The editor
+// must still offer a usable picker at its minimum supported window size.
+pub fn test_compact(ctx: *Context) {
+    let d = desktop(ctx, 760, 420)
+    write(ctx, "large.json", `{"base":"light","metrics":{
+        "pad":256,"gap":256,"row_height":512,"font_size":96,"radius":512
+    }}`)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--theme", "large.json",
+                              "--buffer-title", "first.jhp", "second.jhp"])
+    let w = way.window(d, "first.jhp — Jem", app)
+    way.resize(w, 360, 180)
+    way.key(w, "Alt+b")
+    way.type_text(w, "second")
+    let light = th.light()
+    way.wait_pixels(w, fn img => px.has(img, 360, 42, 74, 308, 152, light.style.selected))
+    way.key(w, "Return")
+    expect_equal(way.window(d, "second.jhp — Jem", app).id, w.id)
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// Replacing plates and insetting content must preserve the action targets.
+// Confirm that failed edits leave previously installed drawing rules active.
+pub fn test_parts(ctx: *Context) {
+    let d = desktop(ctx, 1120, 720)
+    write(ctx, "theme.json", `{"apps":{"jem":{"toolbar":["commands"],"tab_close":false}},
+        "parts":{
+            "jem.tab":{"ink":{"selected":"#effffd"},"inset":[10,0,4,0],"layers":[
+                {"fill":"#0b2345"},{"fill":"#5b1166","when":"selected"}
+            ]},
+            "jem.tool":{"layers":[{"fill":"#a33322"},{"fill":"#008855","when":"hover"}]},
+            "jem.command":{"layers":[{"fill":"#220b54","when":"selected"}]}
+        }}`)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--theme", "theme.json", "a.txt", "b.txt"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 1120, 720)
+    way.motion(w, 400, 140)
+    way.wait_pixels(w, fn img => px.at(img, 1120, 2, 2) == 0x5b1166 &&
+        px.at(img, 1120, 130, 2) == 0x0b2345 && px.at(img, 1120, 1110, 2) == 0xa33322 &&
+        px.has(img, 1120, 24, 4, 74, 32, 0xeffffd))
+    way.motion(w, 130, 3)
+    way.click(w)
+    way.wait_pixels(w, fn img => px.at(img, 1120, 2, 2) == 0x0b2345 && px.at(img, 1120, 130, 2) == 0x5b1166)
+    way.motion(w, 1110, 2)
+    way.wait_pixels(w, fn img => px.at(img, 1120, 1110, 2) == 0x008855)
+    way.click(w)
+    way.wait_pixels(w, fn img => px.at(img, 1120, 4, 670) == 0x220b54)
+    way.key(w, "Escape")
+    replace_file(ctx, "theme.json", `{"parts":{"jem.tab":{"layers":false}}}`)
+    way.key(w, "F5")
+    way.sync(w)
+    way.wait_pixels(w, fn img => px.at(img, 1120, 130, 2) == 0x5b1166)
+    replace_file(ctx, "theme.json", `{"parts":{"jem.tab":{"layers":[{"fill":"#a2bcde"}],"inset":[256,0,0,0]}},
+        "apps":{"jem":{"column_width":520,"document_padding":30,"palette":"center",
+            "line_numbers":false,"colors":{"caret":"#daa711"}}}}`)
+    way.key(w, "F5")
+    way.wait_pixels(w, fn img => px.at(img, 1120, 130, 2) == 0xa2bcde && px.at(img, 1120, 326, 84) == 0xdaa711)
+    way.key(w, "Ctrl+q")
+    finish(w)
+}

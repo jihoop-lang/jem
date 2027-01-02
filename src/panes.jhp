@@ -11,8 +11,19 @@ pub const TREE_BUTTON = 26
 const TREE_MIN = 164
 const TREE_DEFAULT = 236
 
+pub struct Options {
+    tabs: tabs.Position, rail_width: i64, sidebar_right: bool, sidebar_width: i64
+    row_height: i64, hidden_status: bool, split_right: bool, terminal_percent: i64
+}
+
+pub fn defaults() -> Options {
+    Options { tabs: tabs.Top, rail_width: 184, sidebar_right: false, sidebar_width: TREE_DEFAULT,
+        row_height: TREE_ROW, hidden_status: false, split_right: false, terminal_percent: 45 }
+}
+
 pub struct Panes {
     sidebar: ui.Rect, source: ui.Rect, preview: ui.Rect, terminal: ui.Rect, rows: i64, label_width: i64
+    row_height: i64, sidebar_right: bool, bar: ui.Rect, grip: ui.Rect, split_right: bool
 }
 
 pub type SideAction = Idle | ResizeTree | DragThumb | Browse | Dotfiles | RefreshTree | CloseTree
@@ -43,32 +54,62 @@ pub fn preview_grip(area: ui.Rect) -> ui.Rect {
     ui.rect(area.x - 3, area.y, 7, area.height)
 }
 
-// The lower panel spans everything to the right of the explorer.
-// Reserve a draggable grip between its title and Hide at narrow widths.
-pub fn layout(width: i64, height: i64, left: i64, right: i64, bar: i64, divider: i64) -> Panes {
-    let size = width - left
-    let bottom = height - tabs.FOOTER
-    let cut = if bar > 0 { bar } else { bottom }
-    let shell = if bar > 0 { bar + divider } else { tabs.HEIGHT }
-    let rows = (bottom - tabs.HEIGHT - TREE_HEADER) / TREE_ROW
-    Panes {
-        sidebar: ui.rect(0, tabs.HEIGHT, left, bottom - tabs.HEIGHT),
-        source: ui.rect(left, tabs.HEIGHT, size - right, cut - tabs.HEIGHT),
-        preview: ui.rect(width - right, tabs.HEIGHT, right, cut - tabs.HEIGHT),
-        terminal: ui.rect(left, shell, size, bottom - shell),
-        rows: if rows > 0 { rows } else { 1 },
-        label_width: if size < 272 { size - 112 } else { 160 },
+// Split the content rectangle, in window coordinates, before allocating
+// the document and preview. Narrow windows move the terminal below them.
+pub fn arrange(area: ui.Rect, opts: *Options, side: i64, preview: bool, preferred: i64,
+               cut: i64, divider: i64, terminal_width: i64) -> Panes {
+    var g = zeroed(Panes)
+    let left = area.x + (if opts.sidebar_right { 0 } else { side })
+    let size = area.width - side
+    g.sidebar_right = opts.sidebar_right
+    g.sidebar = ui.rect(if opts.sidebar_right { area.x + size } else { area.x }, area.y, side, area.height)
+    let row = opts.row_height
+    g.row_height = row
+    let rows = if row > 0 { (area.height - TREE_HEADER) / row } else { 0 }
+    g.rows = if rows > 0 { rows } else { 1 }
+    g.terminal = ui.rect(left, area.y, size, area.height)
+    var width = size
+    var height = area.height
+    if cut > 0 {
+        if opts.split_right && size >= 600 {
+            let want = if terminal_width == 0 { size * opts.terminal_percent / 100 } else { terminal_width }
+            let span = if want < 272 { 272 } else if want > size - 280 { size - 280 } else { want }
+            let x = left + size - span
+            g.bar = ui.rect(x, area.y, span, divider)
+            g.grip = ui.rect(x - 3, area.y, 7, area.height)
+            g.terminal = ui.rect(x, area.y + divider, span, area.height - divider)
+            g.split_right = true
+            width = size - span
+        } else {
+            height = cut - area.y
+            g.bar = ui.rect(left, cut, size, divider)
+            g.terminal = ui.rect(left, cut + divider, size, area.height - height - divider)
+        }
+        g.label_width = if g.bar.width < 272 { g.bar.width - 112 } else { 160 }
+        if !g.split_right {
+            g.grip = ui.rect(left + g.label_width, cut, g.bar.width - g.label_width - 72, divider)
+        }
     }
+    let right = if preview { preview_width(width, preferred) } else { 0 }
+    g.source = ui.rect(left, area.y, width - right, height)
+    g.preview = ui.rect(left + width - right, area.y, right, height)
+    g
+}
+
+pub fn side_grip(g: Panes) -> ui.Rect {
+    let r = g.sidebar
+    if r.width == 0 { return zeroed(ui.Rect) }
+    ui.rect(if g.sidebar_right { r.x - 3 } else { r.x + r.width - 4 }, r.y, 7, r.height)
 }
 
 fn scrollbar(g: Panes, top: i64, count: i64) -> ui.Rect {
     let remaining = count - g.rows
     if count <= 0 || remaining <= 0 { return zeroed(ui.Rect) }
-    let track = g.rows * TREE_ROW
+    let track = g.rows * g.row_height
     var height = track * g.rows / count
     if height < 24 { height = 24 }
     let start = top * (track - height) / remaining
-    ui.rect(g.sidebar.width - 10, tabs.HEIGHT + TREE_HEADER + start, 5, height)
+    ui.rect(g.sidebar.x + g.sidebar.width - 10, g.sidebar.y + TREE_HEADER + start, 5, height)
 }
 
 pub fn thumb(g: Panes, t: *explorer.Tree) -> ui.Rect { scrollbar(g, t.top, t.rows.len) }
@@ -85,17 +126,19 @@ pub fn sidebar(g: Panes, s: *Sides, t: *explorer.Tree, d: *doc.Doc) -> Sidebar {
 
 pub fn hit(g: Panes, side: Sidebar, x: i64, y: i64) -> SideHit {
     var result = zeroed(SideHit)
-    if y < g.sidebar.y || y >= g.sidebar.y + g.sidebar.height { return result }
-    let width = g.sidebar.width
-    if width == 0 || x < 0 || x >= width + 3 { return result }
-    if x >= width - 4 { result.action = ResizeTree }
-    else if y < tabs.HEIGHT + TREE_HEADER {
-        if x >= width - 4 - TREE_BUTTON { result.action = CloseTree }
-        else if x >= width - 4 - 2 * TREE_BUTTON { result.action = RefreshTree }
-        else if side.files && x >= width - 4 - 3 * TREE_BUTTON { result.action = Dotfiles }
-    } else if x >= width - 13 && side.thumb.height > 0 { result.action = DragThumb }
+    if ui.contains(side_grip(g), x, y) { result.action = ResizeTree; return result }
+    if !ui.contains(g.sidebar, x, y) { return result }
+    let right = g.sidebar.x + g.sidebar.width
+    let top = g.sidebar.y + TREE_HEADER
+    if y < top {
+        if x >= right - 4 - TREE_BUTTON { result.action = CloseTree }
+        else if x >= right - 4 - 2 * TREE_BUTTON { result.action = RefreshTree }
+        else if side.files && x >= right - 4 - 3 * TREE_BUTTON { result.action = Dotfiles }
+    } else if x >= right - 13 && side.thumb.height > 0 { result.action = DragThumb }
     else {
-        let row = (y - tabs.HEIGHT - TREE_HEADER) / TREE_ROW
+        let h = g.row_height
+        if h <= 0 { return result }
+        let row = (y - top) / h
         let index = side.top + row
         if row < g.rows && index >= 0 && index < side.count {
             result.action = Browse

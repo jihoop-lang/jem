@@ -220,7 +220,7 @@ Jem은 현재 버퍼부터 검색하고 나머지 텍스트 탭은 왼쪽부터 
 | Tab, Shift+Tab | 선택한 줄 들여쓰기, 선택한 줄이나 현재 줄 내어쓰기 |
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
-| Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
+| Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정과 테마 다시 읽기 |
 | Enter, Shift+Enter | Jihoop 코드 들여쓰기와 함께 줄바꿈, 들여쓰기 없이 줄바꿈 |
 | Ctrl+G, Escape | 실행 중인 확장 중단, 입력창 닫기 또는 선택 해제 |
 

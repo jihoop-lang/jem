@@ -1,0 +1,63 @@
+// A value snapshot. Markdown workers can use it after a theme reload
+// without borrowing a pointer into the old profile or its JSON document.
+import gui.theme as th
+import "syntax.jhp" as syntax
+
+pub const ADDED = 0x272e21
+pub const REMOVED = 0x382522
+pub const MATCH = 0x40351e
+
+pub struct Palette {
+    ui: th.Theme, quiet: i64, red: i64, green: i64, yellow: i64, blue: i64, cyan: i64
+    added: i64, removed: i64, found: i64, current: i64, guide: i64, gutter: i64, caret: i64
+    keyword: i64, value: i64, literal: i64, comment: i64, declaration: i64, punctuation: i64
+    heading: i64, link: i64, quote: i64, code: i64, math: i64
+}
+
+pub fn colors(p: th.Profile) -> Palette {
+    let t = p.style
+    Palette {
+        ui: t, quiet: p.quiet, red: p.red, green: p.green, yellow: p.yellow, blue: p.blue, cyan: p.cyan,
+        added: if p.light { 0xd8f2e3 } else { ADDED },
+        removed: if p.light { 0xffe1df } else { REMOVED },
+        found: if p.light { 0xffe79a } else { MATCH },
+        current: t.surface, guide: t.raised, gutter: p.quiet, caret: t.accent,
+        keyword: p.yellow, value: p.blue, literal: p.green, comment: p.quiet, declaration: t.text,
+        punctuation: t.muted, heading: t.text, link: p.blue, quote: t.muted, code: p.cyan, math: p.violet,
+    }
+}
+
+// Fenced Jihoop blocks in the preview share the source editor's colors.
+pub fn foreground(p: *Palette, role: syntax.Role) -> i64 {
+    match role {
+        syntax.Keyword => p.keyword
+        syntax.Value => p.value
+        syntax.Literal => p.literal
+        syntax.Comment => p.comment
+        syntax.Declaration => p.declaration
+        syntax.Punctuation => p.punctuation
+        _ => p.ui.text
+    }
+}
+
+pub fn slot(p: *Palette, name: str) -> *i64 {
+    if name == "added" { return &p.added }
+    if name == "removed" { return &p.removed }
+    if name == "match" { return &p.found }
+    if name == "current_line" { return &p.current }
+    if name == "guide" { return &p.guide }
+    if name == "gutter" { return &p.gutter }
+    if name == "caret" { return &p.caret }
+    if name == "keyword" { return &p.keyword }
+    if name == "value" { return &p.value }
+    if name == "literal" { return &p.literal }
+    if name == "comment" { return &p.comment }
+    if name == "declaration" { return &p.declaration }
+    if name == "punctuation" { return &p.punctuation }
+    if name == "heading" { return &p.heading }
+    if name == "link" { return &p.link }
+    if name == "quote" { return &p.quote }
+    if name == "code" { return &p.code }
+    if name == "math" { return &p.math }
+    null
+}

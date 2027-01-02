@@ -1,4 +1,4 @@
-# Jem 0.11.0
+# Jem 0.12.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhp) · [테스트 계획](tests/main.jhp)
 
@@ -19,7 +19,7 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 
 ## Jihoop으로 설치하기
 
-Jem 0.11.0을 설치하거나 빌드하려면 Git과
+Jem 0.12.0을 설치하거나 빌드하려면 Git과
 [Jihoop main](https://github.com/jihoop-lang/jihoop/tree/main)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
@@ -65,6 +65,20 @@ Wayland 세션을 사용합니다. [project.jhp](project.jhp)에 지정한 Git �
 `JIHOOP_GUI_SYSTEM_EMOJI=1`로 PangoCairo를 통한 시스템 글꼴 사용을 켜세요.
 `jihoop test emoji/terminal`로 전용 jway 화면에서
 이모지 색상과 복사를 확인할 수 있습니다.
+
+## 테마
+
+`--theme 이름|파일`로 창마다 테마를 고르거나 `~/.config/jem/theme.json`에 저장하세요.
+`--check-theme 이름|파일`로 창을 열지 않고 설정을 검사할 수 있습니다.
+공통 테마와 별개로 `apps.jem`에서 배치를 정하고 `parts`에서 탭과 도구 모음,
+명령 목록을 그리는 방식을 지정합니다.
+
+**Alt+X** → `load-theme`으로 이름이나 경로를 선택하고 파일을 고친 뒤
+`reload-theme`으로 다시 적용하세요. 편집기에서
+**F5**를 누르면 신뢰하는 확장도 다시 읽습니다. 테마를 찾는 순서와 아이콘,
+배치 설정은 [Jem 꾸미기](docs/ko/appearance.md)를 참고하세요.
+`jihoop test appearance`로 배치와 재적용을, `jihoop test themes_ui`로
+전용 화면에서의 동작을 검사합니다.
 
 ## Markdown 미리보기
 
@@ -401,7 +415,7 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 | Tab, Shift+Tab | 선택한 줄 들여쓰기, 선택한 줄이나 현재 줄 내어쓰기 |
 | Ctrl+Z, Ctrl+Shift+Z 또는 Ctrl+Y | 실행 취소, 다시 실행 |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | 선택 영역 또는 현재 줄 복제, 대문자 변환, 주석 처리 |
-| Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정 다시 읽기 |
+| Ctrl+Enter, F5 | 선택 영역 또는 현재 줄 실행, 설정과 테마 다시 읽기 |
 | Enter, Shift+Enter | Jihoop 코드 들여쓰기와 함께 줄바꿈, 들여쓰기 없이 줄바꿈 |
 | F12, Ctrl+F12 | [심벌 정의로 이동, 타입 정의로 이동](#jihoop-언어-서버) |
 | Shift+F12 | [검사한 파일에서 참조 찾기](#jihoop-언어-서버) |
@@ -510,7 +524,7 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기
 
 ## 명령 만들기
 
-Jem 0.11.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
+Jem 0.12.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
 0.4.0보다 오래된 버전에서 명령을 옮길 때는
 `fn(*Context) -> Reply` 타입의 함수로 작성한 뒤 `command(jem, name, callback)`으로
 등록하세요. 확장 실행에는 Jihoop main을 사용하세요.

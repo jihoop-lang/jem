@@ -1,7 +1,7 @@
 // Included by markdown.jhp. Draw only visible runs using the editor's
 // existing interface and monospace families, palette and emoji atlas.
 struct Canvas {
-    w: *ui.Window, fonts: *jterm.Fonts, faces: layout.Faces, right: i64
+    w: *ui.Window, fonts: *jterm.Fonts, colors: *ink.Palette, faces: layout.Faces, right: i64
     first: i64, last: i64
 }
 
@@ -18,7 +18,7 @@ fn text(c: *Canvas, box: ui.Rect, s: layout.Style, data: *u8, n: i64, start: i64
     let face = font(c, s)
     let middle = box.y + box.height / 2
     if s.code && !ui.rounded(w, ui.rect(box.x - 3, middle - s.pixels / 2 - 3, box.width + 6, s.pixels + 6),
-                            RADIUS, CONTROL) { return false }
+                            c.colors.ui.radius, c.colors.ui.raised) { return false }
     var i = 0
     var x = box.x
     while i < n {
@@ -27,14 +27,14 @@ fn text(c: *Canvas, box: ui.Rect, s: layout.Style, data: *u8, n: i64, start: i64
         // Keep whole clusters visible while waiting for a narrower reflow.
         if x + dx > c.right { break }
         let cell = ui.rect(x, box.y, dx, box.height)
-        if start >= 0 && start + i >= c.first && start + i < c.last && !ui.fill(w, cell, SELECTION) { return false }
+        if start >= 0 && start + i >= c.first && start + i < c.last && !ui.fill(w, cell, c.colors.ui.selected) { return false }
         if g.safe && g.bytes <= 1024 && data[i] != ' ' &&
            !ui.cell_text(w, face, cell, data + i, g.bytes, s.color) { return false }
         i += g.bytes
         x += dx
     }
     if s.link && !ui.fill(w, ui.rect(box.x, middle + s.pixels / 2 + 1, box.width, 1), s.color) { return false }
-    !s.strike || ui.fill(w, ui.rect(box.x, middle, box.width, 1), SECONDARY)
+    !s.strike || ui.fill(w, ui.rect(box.x, middle, box.width, 1), c.colors.ui.muted)
 }
 
 fn caption(c: *Canvas, x: i64, y: i64, name: *u8, color: i64, bold: bool) -> bool {
@@ -55,10 +55,10 @@ fn paint(c: *Canvas, run: *layout.Run, ox: i64, oy: i64) -> bool {
         layout.Rule => ui.fill(w, box, color)
         layout.Panel => ui.rounded(w, box, 6, color)
         layout.Bullet => ui.rounded(w, box, 3, color)
-        layout.Box => ui.stroke(w, box, 3, 1.5, SECONDARY)
-        layout.Check => ui.rounded(w, box, 3, GREEN) && icons.draw(w, icons.Check, box, ON_ACCENT)
-        layout.ImageLabel => icons.draw(w, icons.Image, box, QUIET)
-        layout.Photo => images.draw(w, run.photo, box) || icons.draw(w, icons.Image, box, QUIET)
+        layout.Box => ui.stroke(w, box, 3, 1.5, c.colors.ui.muted)
+        layout.Check => ui.rounded(w, box, 3, c.colors.green) && icons.draw(w, icons.Check, box, c.colors.ui.on_accent)
+        layout.ImageLabel => icons.draw(w, icons.Image, box, c.colors.quiet)
+        layout.Photo => images.draw(w, run.photo, box) || icons.draw(w, icons.Image, box, c.colors.quiet)
         layout.Words => text(c, box, run.style, run.data, run.bytes, run.start)
     }
 }
@@ -80,7 +80,7 @@ fn content(c: *Canvas, p: *layout.Page, v: *View, area: ui.Rect) -> bool {
                     let left = prior.box.x + prior.box.width
                     let gap = box.x - left
                     if gap > 0 && gap <= p.pixels * 2 &&
-                       !ui.fill(w, ui.rect(area.x + left, area.y + box.y - top, gap, box.height), SELECTION) { return false }
+                       !ui.fill(w, ui.rect(area.x + left, area.y + box.y - top, gap, box.height), c.colors.ui.selected) { return false }
                 }
                 prior = run
             }
@@ -93,7 +93,7 @@ fn content(c: *Canvas, p: *layout.Page, v: *View, area: ui.Rect) -> bool {
         var thumb = area.height * area.height / height
         if thumb < 18 { thumb = 18 }
         let y = area.y + (area.height - thumb) * top / travel
-        if !ui.rounded(w, ui.rect(area.x + area.width - 7, y, 4, thumb), 2, RULE) { return false }
+        if !ui.rounded(w, ui.rect(area.x + area.width - 7, y, 4, thumb), 2, c.colors.ui.edge) { return false }
     }
     true
 }
@@ -106,32 +106,32 @@ fn toolbar(c: *Canvas, s: *State, d: *doc.Doc, p: *layout.Page, area: ui.Rect, t
     let copy = copy_button(s, d, area)
     let over = ui.contains(close, tools.x, tools.y)
     let hot = ui.contains(full, tools.x, tools.y)
-    if !ui.clip(w, bar) || !ui.fill(w, bar, PANEL) ||
-       !ui.fill(w, ui.rect(area.x, area.y + HEADER - 1, area.width, 1), RULE) ||
-       !caption(c, area.x + 16, area.y, "Markdown Preview", TEXT, true) { return false }
-    if over && !ui.rounded(w, close, RADIUS, HOVER) { return false }
-    if !icons.draw(w, icons.Close, close, if over { TEXT } else { SECONDARY }) { return false }
-    if hot && !ui.rounded(w, full, RADIUS, HOVER) { return false }
+    if !ui.clip(w, bar) || !th.paint_fill(w, bar, 0, c.colors.ui, c.colors.ui.surface) ||
+       !ui.fill(w, ui.rect(area.x, area.y + HEADER - 1, area.width, 1), c.colors.ui.edge) ||
+       !caption(c, area.x + 16, area.y, "Markdown Preview", c.colors.ui.text, true) { return false }
+    if over && !ui.rounded(w, close, c.colors.ui.radius, c.colors.ui.hover) { return false }
+    if !icons.draw(w, icons.Close, close, if over { c.colors.ui.text } else { c.colors.ui.muted }) { return false }
+    if hot && !ui.rounded(w, full, c.colors.ui.radius, c.colors.ui.hover) { return false }
     if !icons.draw(w, if tools.fullscreen { icons.Restore } else { icons.Fullscreen },
-                   full, if hot { TEXT } else { SECONDARY }) { return false }
+                   full, if hot { c.colors.ui.text } else { c.colors.ui.muted }) { return false }
     if copy.width > 0 {
         let hover = ui.contains(copy, tools.x, tools.y)
-        if !ui.rounded(w, copy, RADIUS, if hover { HOVER } else { CONTROL }) ||
-           !caption(c, copy.x + 9, area.y, "Copy", TEXT, false) { return false }
+        if !ui.rounded(w, copy, c.colors.ui.radius, if hover { c.colors.ui.hover } else { c.colors.ui.raised }) ||
+           !caption(c, copy.x + 9, area.y, "Copy", c.colors.ui.text, false) { return false }
     }
     if tools.message != null {
         let edge = if copy.width > 0 { copy.x - 8 } else { status_left(s, area) }
         if edge > area.x + 195 {
             c.right = edge
-            if !caption(c, area.x + 158, area.y, tools.message, SECONDARY, false) { return false }
+            if !caption(c, area.x + 158, area.y, tools.message, c.colors.ui.muted, false) { return false }
             c.right = area.x + area.width - 3
         }
     }
     if p != null && area.width >= 258 {
         if p.clipped {
-            if !caption(c, full.x - 59, area.y, "Partial", YELLOW, false) { return false }
+            if !caption(c, full.x - 59, area.y, "Partial", c.colors.yellow, false) { return false }
         } else if !ui.rounded(w, ui.rect(full.x - 16, area.y + 14, 6, 6), 3,
-                             if busy(s) || s.failed { YELLOW } else { GREEN }) { return false }
+                             if busy(s) || s.failed { c.colors.yellow } else { c.colors.green }) { return false }
     }
     ui.unclip(w)
 }

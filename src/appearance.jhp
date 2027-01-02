@@ -1,0 +1,204 @@
+// The static apps.jem document is data only. Validate every key before
+// touching an editor, its current key map, or any terminal session.
+import gui.theme as th
+import std.arena as mem
+import std.json
+import std.text
+import std.string { from_c }
+import "tabs.jhp" as tabs
+import "panes.jhp" as pane
+import "colors.jhp" as colors
+
+pub type Indicator = Block | Line | Plain | Raised
+pub type Item = Mode | File | Position | Encoding | Selection | Zoom | Theme | Modified | Size
+pub struct Items { list: [9]Item, count: i64 }
+pub struct Options {
+    frame: pane.Options, toolbar: tabs.Toolbar, floating: bool, line_numbers: bool, guides: bool, current_line: bool
+    tab_indicator: Indicator, raised_controls: bool, mode_badge: bool
+    font_size: i64, line_gap: i64, column_width: i64, document_padding: i64, terminal_theme: str
+    background_image: str, image_opacity: i64
+    custom_status: bool, left: Items, right: Items
+}
+
+fn push(items: *Items, item: Item) -> bool {
+    let n = items.count
+    if n < 0 || n >= items.list.len { return false }
+    for i in 0..n { if items.list[i] == item { return false } }
+    items.list[n] = item
+    items.count += 1
+    true
+}
+
+fn compact(s: *Options) {
+    s.custom_status = true
+    push(&s.left, File);
+    push(&s.left, Modified);
+    push(&s.right, Mode);
+    push(&s.right, Position);
+}
+
+pub fn defaults() -> Options {
+    var s = zeroed(Options)
+    s.frame = pane.defaults()
+    s.line_numbers = true
+    s.guides = true
+    s.current_line = true
+    s.font_size = 17
+    s.image_opacity = 18
+    s
+}
+
+fn word(v: *json.Value) -> str {
+    let raw = json.text(v)
+    if raw == null { return "" }
+    let value = str(raw)
+    for c in value { if c < 32 || c == 127 { return "" } }
+    value
+}
+
+fn status(items: *Items, field: *json.Value) -> bool {
+    if field.kind != json.ARRAY { return false }
+    for entry in json.children(field) {
+        let name = word(entry)
+        var item = Mode
+        if name == "mode" { item = Mode }
+        else if name == "file" { item = File }
+        else if name == "position" { item = Position }
+        else if name == "encoding" { item = Encoding }
+        else if name == "selection" { item = Selection }
+        else if name == "zoom" { item = Zoom }
+        else if name == "theme" { item = Theme }
+        else if name == "modified" { item = Modified }
+        else if name == "size" { item = Size }
+        else { return false }
+        if !push(items, item) { return false }
+    }
+    true
+}
+
+fn status_bar(s: *Options, field: *json.Value) -> bool {
+    s.left = zeroed(Items)
+    s.right = zeroed(Items)
+    s.custom_status = false
+    if field.kind == json.OBJECT {
+        s.custom_status = true
+        for item in json.children(field) {
+            if item != json.field(field, item.key) { return false }
+            let key = str(from_c(item.key))
+            if key == "left" {
+                if !status(&s.left, item) { return false }
+            } else if key == "right" {
+                if !status(&s.right, item) { return false }
+            } else { return false }
+        }
+        return s.left.count + s.right.count > 0
+    }
+    let name = word(field)
+    if name == "compact" { compact(s) }
+    else if name == "hidden" { s.frame.hidden_status = true }
+    else if name != "classic" { return false }
+    true
+}
+
+fn override_colors(a: *mem.Arena, c: *colors.Palette, field: *json.Value) -> str {
+    if field.kind != json.OBJECT { return "apps.jem.colors must be an object" }
+    for child in json.children(field) {
+        let name = str(from_c(child.key))
+        let target = colors.slot(c, name)
+        if child != json.field(field, child.key) { return format(a, f"duplicate apps.jem.colors.{name}") }
+        if target == null { return format(a, f"unknown Jem color '{name}'") }
+        let value = th.rgb(word(child))
+        if value < 0 { return format(a, f"expected #RGB or #RRGGBB in apps.jem.colors.{name}") }
+        *target = value
+    }
+    ""
+}
+
+fn toolbar(s: *Options, field: *json.Value) -> bool {
+    if field.kind != json.ARRAY { return false }
+    s.toolbar.custom = true
+    for item in json.children(field) {
+        let key = word(item)
+        let action = if key == "new" { tabs.New } else if key == "commands" { tabs.Commands }
+            else if key == "explorer" { tabs.Explorer } else if key == "markdown" { tabs.Markdown }
+            else if key == "terminal" { tabs.Terminal } else if key == "git" { tabs.Git }
+            else if key == "buffers" { tabs.Buffers } else { tabs.None }
+        if action == tabs.None || !tabs.add(&s.toolbar, action) { return false }
+    }
+    true
+}
+
+fn option(s: *Options, field: *json.Value, v: *json.Value) -> bool {
+    let name = str(from_c(v.key))
+    let value = word(v)
+    let n = json.integer(v)
+    let f = &s.frame
+    if name == "toolbar" { return toolbar(s, v) }
+    if name == "tabs" {
+        if value == "top" { f.tabs = tabs.Top }
+        else if value == "bottom" { f.tabs = tabs.Bottom }
+        else if value == "left" { f.tabs = tabs.Left }
+        else if value == "right" { f.tabs = tabs.Right }
+        else if value == "hidden" { f.tabs = tabs.Hidden }
+        else { return false }
+    } else if name == "tab_width" && n >= 160 && n <= 360 { f.rail_width = n }
+    else if name == "tab_height" && n >= 28 && n <= 72 { s.toolbar.tab_height = n }
+    else if name == "tab_indicator" {
+        if value == "block" { s.tab_indicator = Block }
+        else if value == "line" { s.tab_indicator = Line }
+        else if value == "plain" { s.tab_indicator = Plain }
+        else if value == "raised" { s.tab_indicator = Raised }
+        else { return false }
+    } else if name == "sidebar" && (value == "left" || value == "right") { f.sidebar_right = value == "right" }
+    else if name == "sidebar_width" && n >= 164 && n <= 960 { f.sidebar_width = n }
+    else if name == "row_height" && n >= 24 && n <= 60 { f.row_height = n }
+    else if name == "terminal_panel" && (value == "bottom" || value == "right") { f.split_right = value == "right" }
+    else if name == "terminal_percent" && n >= 20 && n <= 75 { f.terminal_percent = n }
+    else if name == "palette" && (value == "center" || value == "bottom") { s.floating = value == "center" }
+    else if name == "font_size" && n >= 10 && n <= 34 { s.font_size = n }
+    else if name == "line_gap" && n >= 0 && n <= 16 { s.line_gap = n }
+    else if name == "column_width" && (n == 0 || (n >= 260 && n <= 2400)) { s.column_width = n }
+    else if name == "document_padding" && n >= 0 && n <= 144 { s.document_padding = n }
+    else if name == "status" { return status_bar(s, v) }
+    else if name == "background_image" && value.len > 0 && value.len <= 4095 { s.background_image = value }
+    else if name == "image_opacity" && n >= 0 && n <= 100 { s.image_opacity = n }
+    else if name == "terminal_theme" && value.len > 0 && value.len <= 4095 {
+        s.terminal_theme = if value == "inherit" { "" } else { value }
+    } else if v.kind == json.BOOLEAN {
+        let on = json.enabled(field, v.key)
+        if name == "line_numbers" { s.line_numbers = on }
+        else if name == "indent_guides" { s.guides = on }
+        else if name == "tab_close" { s.toolbar.hide_close = !on }
+        else if name == "raised_controls" { s.raised_controls = on }
+        else if name == "mode_badge" { s.mode_badge = on }
+        else if name == "highlight_line" { s.current_line = on }
+        else { return false }
+    } else { return false }
+    true
+}
+
+pub fn parse(a: *mem.Arena, p: *th.Profile, opts: *Options, palette: *colors.Palette) -> str {
+    var s = defaults()
+    var c = colors.colors(*p)
+    let field = p.options
+    if field != null && field.kind != json.OBJECT { return "apps.jem must be an object" }
+    for v in json.children(field) {
+        let key = str(from_c(v.key))
+        if v != json.field(field, v.key) { return format(a, f"duplicate apps.jem.{key}") }
+        if key == "colors" {
+            let err = override_colors(a, &c, v)
+            if err.len != 0 { return err }
+        } else if !option(&s, field, v) { return format(a, f"unknown key or invalid value in apps.jem.{key}") }
+    }
+    if s.background_image.len > 0 {
+        s.background_image = th.asset(a, p, s.background_image)
+        if s.background_image.len == 0 || s.background_image.len > 4095 { return "invalid background image path" }
+    }
+    if s.terminal_theme.len > 0 && (text.ends_with(s.terminal_theme, ".json") || text.contains(s.terminal_theme, "/")) {
+        s.terminal_theme = th.asset(a, p, s.terminal_theme)
+        if s.terminal_theme.len == 0 { return "invalid terminal theme path" }
+    }
+    *opts = s
+    *palette = c
+    ""
+}

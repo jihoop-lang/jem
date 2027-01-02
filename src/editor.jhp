@@ -1,4 +1,7 @@
 import gui as ui
+import gui.theme as th
+import "colors.jhp" as ink
+import "appearance.jhp" as appearance
 import tui
 import jterm
 import "buffer.jhp" as doc
@@ -54,6 +57,7 @@ pub const REVIEW_RENAME = 17
 pub const SEARCH_SYMBOLS = 18
 pub const OPEN_SEARCH = 19
 pub const EXPLORER = 20
+pub const LOAD_THEME = 21
 pub const SEARCH_STEP = 65536
 pub const DIVIDER = 28
 const MIN_SPLIT = 330
@@ -64,7 +68,10 @@ pub struct Editor {
     window: ui.Window, fonts: jterm.Fonts, small: ui.CellFont, strong: ui.CellFont
     pixels: i64, text_zoom: ui.ZoomScroll, preview_zoom: ui.ZoomScroll
     regular: *ui.Face, bold: *ui.Face
-    press: tabs.Hit, hovering: bool, clicks: words.Clicks
+    colors: ink.Palette, options: appearance.Options, wallpaper: ui.Image, panel_width: i64
+    theme_name: str, theme_choice: str, theme_memory: *mem.Arena, theme_path: *mem.Buffer
+    terminal_look: jterm.Appearance, theme_notice: *mem.Buffer
+    spring: HeaderMotion, press: tabs.Hit, hovering: bool, clicks: words.Clicks
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
@@ -83,6 +90,11 @@ pub struct Editor {
 }
 
 pub fn init(e: *Editor, a: *mem.Arena) {
+    e.options = appearance.defaults()
+    e.colors = ink.colors(th.iris())
+    e.theme_name = "iris"
+    e.theme_notice = mem.buffer(a)
+    e.theme_path = mem.buffer(a)
     e.pixels = FONT_SIZE
     e.buffers.arena = a
     e.input = mem.buffer(a)
@@ -98,42 +110,81 @@ pub fn init(e: *Editor, a: *mem.Arena) {
     e.diagnostics = -1
 }
 
+// Git temporarily uses the full width and standard header. Its own
+// toolbar and file list have a shared geometry with keyboard navigation.
+fn document_frame(e: *Editor) -> tabs.Frame {
+    let f = &e.options.frame
+    tabs.frame(e.window.width, e.window.height, f.tabs, f.rail_width, if f.hidden_status { 0 } else { tabs.FOOTER })
+}
+
+pub fn frame(e: *Editor) -> tabs.Frame {
+    if e.prompt == GIT || e.prompt == MESSAGE {
+        return tabs.frame(e.window.width, e.window.height, tabs.Top, 0, tabs.FOOTER)
+    }
+    document_frame(e)
+}
+
+pub fn strip(e: *Editor) -> tabs.Layout { tabs.compose(&e.buffers, frame(e).strip, e.options.toolbar) }
+
 fn sidebar_width(e: *Editor) -> i64 {
-    if sidebar_open(e) { pane.sidebar_width(e.window.width, e.sides.width) } else { 0 }
+    if !sidebar_open(e) { return 0 }
+    let desired = if e.sides.width == 0 { e.options.frame.sidebar_width } else { e.sides.width }
+    pane.sidebar_width(document_frame(e).content.width, desired)
 }
 
 pub fn panes(e: *Editor) -> pane.Panes {
+    let b = visible(e, false)
+    let area = document_frame(e).content
+    var g = pane.arrange(area, &e.options.frame, sidebar_width(e), b != null && b.markdown.enabled,
+        e.sides.right, if split(e) { divider(e) } else { 0 }, DIVIDER, e.panel_width)
     if e.reading.active {
         var full = zeroed(pane.Panes)
         full.preview = ui.rect(0, 0, e.window.width, e.window.height)
-        full.rows = pane.layout(e.window.width, e.window.height, 0, 0, 0, 0).rows
+        full.rows = g.rows
         return full
     }
-    let b = visible(e, false)
-    let left = sidebar_width(e)
-    let right = if b != null && b.markdown.enabled { pane.preview_width(e.window.width - left, e.sides.right) } else { 0 }
-    pane.layout(e.window.width, e.window.height, left, right, if split(e) { divider(e) } else { 0 }, DIVIDER)
+    g
 }
+
+// Keep the source pane intact for splitters and images. Text layout,
+// horizontal scrolling and pointer coordinates share this inner box.
+pub fn column(e: *Editor, area: ui.Rect) -> ui.Rect {
+    let width = e.options.column_width
+    let pad = e.options.document_padding
+    var x = if area.width < 260 { 0 } else { (area.width - 260) / 2 }
+    if x > pad { x = pad }
+    var y = if area.height < 120 { 0 } else { (area.height - 120) / 2 }
+    if y > pad { y = pad }
+    var size = area.width - 2 * x
+    if width > 0 && size > width { size = width }
+    ui.rect(area.x + (area.width - size) / 2, area.y + y, size, area.height - 2 * y)
+}
+
+pub fn text_top(e: *Editor) -> i64 { column(e, panes(e).source).y + 10 }
 
 // Chrome stays on its fixed grid. Drawing, hit testing and IME placement
 // all use the same rounded dimensions for the document.
 pub fn cell_width(e: *Editor) -> i64 { (CW * e.pixels + FONT_SIZE / 2) / FONT_SIZE }
-pub fn line_height(e: *Editor) -> i64 { (CH * e.pixels + FONT_SIZE / 2) / FONT_SIZE }
+pub fn line_height(e: *Editor) -> i64 { (CH * e.pixels + FONT_SIZE / 2) / FONT_SIZE + e.options.line_gap }
 
 pub fn rows(e: *Editor) -> i64 {
-    let bottom = if split(e) { divider(e) } else { e.window.height - BOTTOM }
+    let g = panes(e)
+    let area = column(e, g.source)
+    let bottom = area.height - (if g.bar.width > 0 && !g.split_right { 0 } else { 2 })
     let height = line_height(e)
     if height <= 0 { return 1 }
-    let count = (bottom - TOP) / height
+    let count = (bottom - 10) / height
     if count < 1 { 1 } else { count }
 }
 
 // Keep four digits of gutter space. A larger line number grows the
 // gutter for the entire viewport, using the same origin for mouse input.
 pub fn text_left(e: *Editor, b: *ws.Buffer) -> i64 {
+    let area = column(e, panes(e).source)
+    if !e.options.line_numbers { return area.x + 26 }
     let f = &b.d.folds
     var last = folds.source(f, folds.screen(f, b.line) + rows(e) - 1) + 1
-    var left = sidebar_width(e) + LEFT
+    var left = area.x + LEFT
     while last > 9999 { left += tabs.CELL; last = last / 10 }
     left
 }
@@ -161,7 +212,7 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     b.top = doc.start(d, d.point)
     b.line = d.row
     scroll(e, b, top - row)
-    let area = panes(e).source
+    let area = column(e, panes(e).source)
     let cw = cell_width(e)
     if cw <= 0 { return }
     let width = (area.x + area.width - text_left(e, b) - 16) / cw
@@ -218,13 +269,14 @@ fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
     let height = line_height(e)
     let cw = cell_width(e)
     if height <= 0 || cw <= 0 { return }
-    var n = (y - TOP) / height
+    let top = text_top(e)
+    var n = (y - top) / height
     if n >= rows(e) { n = rows(e) - 1 }
     if n > 0 { doc.walk(d, &line, n) }
     let left = text_left(e, b)
     let extend = (ui.modifiers(&e.window) & ui.SHIFT) != 0
-    if press && !extend && b.left == 0 && x >= left - 18 && x < left && y >= TOP &&
-       y < TOP + rows(e) * height && folds.screen(&d.folds, line.row) - folds.screen(&d.folds, b.line) == n {
+    if press && !extend && b.left == 0 && x >= left - 18 && x < left && y >= top &&
+       y < top + rows(e) * height && folds.screen(&d.folds, line.row) - folds.screen(&d.folds, b.line) == n {
         let r = folds.header(&d.folds, line.row)
         if r != null {
             cancel_drag(e)
@@ -245,6 +297,51 @@ fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
 
 include "buffer_picker.jhp"
 include "sessions.jhp"
+include "retheme.jhp"
+
+pub fn check_theme(a: *mem.Arena, entries: **u8, choice: str) -> str {
+    var c = zeroed(Candidate)
+    let error = read_theme(a, entries, choice, &c)
+    if error.len > 0 { return error }
+    check_files(a, &c)
+}
+
+// A bad edit preserves the live theme. Diagnostics outlive the failed
+// candidate arena and are available on stderr as well as in the editor.
+pub fn apply_theme(e: *Editor, choice: str) -> bool {
+    let a = mem.arena()
+    let err = prepare_theme(e, a, choice)
+    e.dirty = true
+    if err.len > 0 {
+        let message = e.theme_notice
+        message.len = 0
+        mem.append_string(message, "Theme • ")
+        append_text(message, err)
+        e.notice = mem.as_c_string(message)
+        put(2, "jem: ")
+        put(2, e.notice)
+        put(2, "\n")
+        mem.release(a)
+        return false
+    }
+    if e.theme_memory != null { mem.release(e.theme_memory) }
+    e.theme_memory = a
+    true
+}
+
+// On startup only, use Iris if the selected profile or a font is missing.
+// Keep the original choice so the next reload retries it.
+pub fn start_theme(e: *Editor) -> bool {
+    apply_theme(e, e.theme_choice) || apply_theme(e, "iris")
+}
+
+pub fn release_theme(e: *Editor) {
+    release_wallpaper(&e.window, &e.wallpaper)
+    jterm.release_appearance(&e.window, &e.terminal_look)
+    if e.theme_memory != null { mem.release(e.theme_memory) }
+    e.theme_memory = null
+}
+
 include "explorer_panel.jhp"
 include "preview_panel.jhp"
 include "git_panel.jhp"
@@ -282,9 +379,12 @@ pub fn split(e: *Editor) -> bool { !e.reading.active && e.panel && e.window.heig
 // and enough space to see a prompt on both sides of the divider.
 pub fn divider(e: *Editor) -> i64 {
     let h = e.window.height
-    let y = if e.panel_height == 0 { h * 11 / 20 } else { h - e.panel_height }
-    if y < TOP + 4 * CH { return TOP + 4 * CH }
-    if y > h - 170 { return h - 170 }
+    let area = document_frame(e).content
+    let y = if e.panel_height == 0 { h * (100 - e.options.frame.terminal_percent) / 100 } else { h - e.panel_height }
+    let low = area.y + 10 + 4 * CH
+    let high = area.y + area.height - 140
+    if y < low { return low }
+    if y > high { return high }
     y
 }
 
@@ -302,8 +402,21 @@ pub fn image_area(e: *Editor) -> ui.Rect {
     ui.rect(box.x + pad, box.y + pad, box.width - pad*2, box.height - pad*2)
 }
 
+// A hidden status bar still presents commands, confirmations and image
+// controls. It overlays those transient views without resizing a live PTY.
+pub fn status_visible(e: *Editor) -> bool {
+    !e.options.frame.hidden_status || (e.prompt != 0 && e.prompt != EXPLORER) || e.prefix[0] != 0 || e.confirm != 0 ||
+        (e.notice != null && !equal(e.notice, "Extensions ready")) ||
+        (e.buffers.active != null && e.buffers.active.image != null)
+}
+
 pub fn status_area(e: *Editor) -> ui.Rect {
-    ui.rect(0, e.window.height - tabs.FOOTER, e.window.width, tabs.FOOTER)
+    var bottom = e.window.height
+    if e.options.frame.hidden_status && (e.prompt == 0 || e.prompt == EXPLORER) {
+        let r = frame(e).strip
+        if r.height > 0 && r.y + r.height == bottom { bottom -= tabs.HEIGHT }
+    }
+    ui.rect(0, bottom - tabs.FOOTER, e.window.width, tabs.FOOTER)
 }
 
 // Only the visible panes advance. An exited PTY may still show a GIF.
@@ -319,7 +432,7 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 
 fn reset_input(e: *Editor, mode: i64) {
     leave_fullscreen(e)
-    if mode != 0 && mode != COMMAND { mdview.clear_selection(&e.preview) }
+    if mode != 0 && mode != COMMAND && mode != LOAD_THEME { mdview.clear_selection(&e.preview) }
     e.prefix[0] = 0
     if e.prompt == SEARCH_SYMBOLS { lsp.dismiss(&e.language) }
     e.open_symbol = false
@@ -529,11 +642,36 @@ pub fn call_picker(e: *Editor) -> bool {
     (e.prompt == SEARCH_SYMBOLS || e.prompt == LOCATIONS) && e.call_kind != 0
 }
 
-// The list grows upward from the footer. Page movement and hit testing
-// use the same visible row count as drawing, even in a short window.
+// The command palette can open below a search field or above the footer.
+// Keep keyboard selection, hit testing and drawing on the same rows.
+pub fn floating_menu(e: *Editor) -> bool { e.prompt == COMMAND && e.options.floating }
+
 pub fn menu_rows(e: *Editor) -> i64 {
+    if floating_menu(e) {
+        let visible = (e.window.height - 104) / 36
+        return if visible < 1 { 1 } else if visible > 7 { 7 } else { visible }
+    }
     let visible = (e.window.height - tabs.FOOTER - TOP) / MENU_ROW
     if visible > 5 { 5 } else { visible }
+}
+
+pub fn command_box(e: *Editor) -> ui.Rect {
+    let w = &e.window
+    let width = if w.width > 636 { 604 } else { w.width - 32 }
+    let height = menu_rows(e) * 36 + 88
+    ui.rect((w.width - width) / 2, (w.height - height) / 4, width, height)
+}
+
+pub fn menu_rect(e: *Editor, row: i64) -> ui.Rect {
+    if !floating_menu(e) { return ui.rect(0, menu_top(e, row), e.window.width, MENU_ROW) }
+    let box = command_box(e)
+    ui.rect(box.x + 12, box.y + 48 + 36 * row, box.width - 24, 36)
+}
+
+pub fn menu_index(e: *Editor, row: i64) -> i64 {
+    if !floating_menu(e) { return e.menu + row }
+    let first = e.menu + 1 - menu_rows(e)
+    if first <= 0 { row } else { first + row }
 }
 
 pub fn menu_top(e: *Editor, row: i64) -> i64 {
@@ -605,7 +743,13 @@ pub fn run(e: *Editor, name: *u8) {
     if equal(name, "terminal") { toggle_terminal(e); return }
     if equal(name, "new-terminal") { start_terminal(e, null); return }
     if equal(name, "toggle-terminal-panel") { toggle_panel(e); return }
+    if equal(name, "load-theme") { prompt(e, LOAD_THEME); return }
+    if theme_command(e, name) { return }
     let config = equal(name, "reload-config")
+    if config && e.theme_memory != null {
+        if !apply_theme(e, theme_source(e)) { return }
+        if e.safe { e.notice = "Theme applied"; return }
+    }
     if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
     if equal(name, "toggle-markdown-fullscreen") { fullscreen_preview(e, b); return }
@@ -770,6 +914,12 @@ fn accept(e: *Editor) {
     let mode = e.prompt
     let text = mem.as_c_string(e.input)
     let n = e.input.len
+    if mode == LOAD_THEME {
+        let choice = mem.substring(e.temp, text, n)
+        prompt(e, 0)
+        choose_theme(e, str(from_c(choice)))
+        return
+    }
     if mode == NEW_NAME {
         let message = if e.safe { "Language server disabled in safe mode" }
             else { lsp.submit_rename(&e.language, &e.buffers, text, n) }
@@ -810,10 +960,13 @@ fn insert(e: *Editor, s: *u8, n: i64) -> bool {
             e.prompt_error = "Name must fit in 256 UTF-8 bytes. Ctrl+U Clear   Esc Cancel"
             return false
         }
-        if e.prompt == MESSAGE {
+        if e.prompt == MESSAGE || e.prompt == LOAD_THEME {
             var i = 0
             while i < n {
-                if s[i] < 32 || s[i] == 127 { return false }
+                if s[i] < 32 || s[i] == 127 {
+                    if e.prompt == LOAD_THEME { e.prompt_error = "Use a single line. Ctrl+U Clear   Esc Cancel" }
+                    return false
+                }
                 i += 1
             }
         }
@@ -871,8 +1024,9 @@ fn prompt_key(e: *Editor, code: i64, mods: i64, c: u8) {
             e.matches.follow_end = false
             if code == ui.UP && e.menu + 1 >= e.matches.count { scan_open_buffers(e); }
         }
-        if code == ui.DOWN && e.menu > 0 { e.menu -= 1 }
-        if code == ui.UP && suggestion(e, e.menu + 1) != null { e.menu += 1 }
+        let down = floating_menu(e)
+        if code == (if down { ui.UP } else { ui.DOWN }) && e.menu > 0 { e.menu -= 1 }
+        if code == (if down { ui.DOWN } else { ui.UP }) && suggestion(e, e.menu + 1) != null { e.menu += 1 }
         if code == 9 && e.prompt != OPEN_SEARCH {
             let name = suggestion(e, e.menu)
             if name != null { e.input.len = 0; mem.append_string(e.input, name); e.menu = 0 }
@@ -1052,8 +1206,22 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
     }
 }
 
+// Animate only the released key. The hit rectangle and the shared tab
+// geometry stay fixed. The last frame settles before the event loop sleeps.
+pub struct HeaderMotion { key: tabs.Hit, tween: widgets.Tween, travel: i64 }
+
+pub fn animate_header(e: *Editor, now: i64) -> bool {
+    let h = &e.spring
+    if h.key.action == tabs.None { return false }
+    h.travel = widgets.sample(&h.tween, now)
+    e.dirty = true
+    if widgets.animating(&h.tween, now) { return true }
+    *h = zeroed(HeaderMotion)
+    false
+}
+
 fn header_hit(e: *Editor, x: i64, y: i64) -> tabs.Hit {
-    let hit = tabs.hit(&e.buffers, tabs.layout(&e.buffers, e.window.width), x, y)
+    let hit = tabs.hit(&e.buffers, strip(e), x, y)
     if e.prompt == GIT && hit.action == tabs.Close {
         return tabs.Hit { action: tabs.Select, id: hit.id }
     }
@@ -1066,6 +1234,12 @@ fn header_release(e: *Editor, x: i64, y: i64) {
     e.dirty = true
     let target = header_hit(e, x, y)
     if button.action != target.action || button.id != target.id { return }
+    let t = e.colors.ui
+    let raised = if button.action == tabs.Select { e.options.tab_indicator == appearance.Raised } else { e.options.raised_controls }
+    if raised && t.motion_ms > 0 && t.depth > 0 && button.action != tabs.Close {
+        e.spring.key = button
+        widgets.start(&e.spring.tween, 1000, 0, os_millis(), t.motion_ms, t.curve)
+    }
     if e.prompt == GIT {
         git_hide(e)
         if button.action == tabs.Git { return }
@@ -1097,33 +1271,39 @@ fn click(e: *Editor, x: i64, y: i64) {
         preview_click(e, area, x, y)
         return
     }
-    if y < tabs.HEIGHT || y >= e.window.height - tabs.FOOTER { cancel_drag(e) }
-    if y < tabs.HEIGHT && (e.prompt == 0 || e.prompt == GIT || e.prompt == EXPLORER) {
+    let header = ui.contains(frame(e).strip, x, y)
+    let footer = status_visible(e) && ui.contains(status_area(e), x, y)
+    if header || footer { cancel_drag(e) }
+    if header && !footer && (e.prompt == 0 || e.prompt == GIT || e.prompt == EXPLORER) {
         if e.prompt == EXPLORER { prompt(e, 0) }
         let target = header_hit(e, x, y)
         if target.action == tabs.Move { ui.begin_move(&e.window); }
-        else { e.press = target; e.dirty = true }
+        else { e.press = target; e.spring = zeroed(HeaderMotion); e.dirty = true }
         return
     }
     if e.prompt == MESSAGE { prompt(e, GIT); return }
     if e.prompt == GIT { git_click(e, x, y); return }
     if e.prompt == 0 || e.prompt == EXPLORER {
-        if sidebar_open(e) && side_click(e, x, y) { e.dirty = true; return }
+        if !footer && sidebar_open(e) && side_click(e, x, y) { e.dirty = true; return }
         if e.prompt == EXPLORER { prompt(e, 0) }
     }
     if e.prompt != 0 {
-        let row = (e.window.height - tabs.FOOTER - 1 - y) / MENU_ROW
-        if lists_choices(e.prompt) && y < e.window.height - tabs.FOOTER &&
-           row >= 0 && row < menu_rows(e) &&
-           suggestion(e, e.menu + row) != null {
-            e.menu += row
-            if e.prompt == OPEN_SEARCH { e.matches.follow_end = false }
-            accept(e)
-        } else { prompt(e, 0) }
+        if lists_choices(e.prompt) && e.prompt_error == null {
+            for row in 0..menu_rows(e) {
+                if !ui.contains(menu_rect(e, row), x, y) { continue }
+                let index = menu_index(e, row)
+                if suggestion(e, index) == null { break }
+                e.menu = index
+                if e.prompt == OPEN_SEARCH { e.matches.follow_end = false }
+                accept(e)
+                return
+            }
+        }
+        if !floating_menu(e) || !ui.contains(command_box(e), x, y) { prompt(e, 0) }
         return
     }
     let p = e.buffers.active.image
-    if p != null && y >= e.window.height - tabs.FOOTER && e.confirm == 0 &&
+    if p != null && footer && e.confirm == 0 &&
        (e.notice == null || equal(e.notice, "Extensions ready")) {
         var i = picture.SMALLER
         while i <= picture.PLAY {
@@ -1138,17 +1318,20 @@ fn click(e: *Editor, x: i64, y: i64) {
     e.confirm = 0
     e.notice = null
     e.dirty = true
-    if y >= e.window.height - tabs.FOOTER { return }
+    if footer { return }
+    let g = panes(e)
+    if split(e) && ui.contains(g.grip, x, y) {
+        e.resizing = true
+        return
+    }
     if preview_click(e, area, x, y) { return }
     if split(e) {
-        let cut = divider(e)
-        if y >= cut && y < cut + DIVIDER {
-            if x >= e.window.width - 72 { toggle_panel(e) }
-            else if x < sidebar_width(e) + panes(e).label_width { select_buffer(e, visible(e, true)) }
-            else { e.resizing = true }
+        if ui.contains(g.bar, x, y) {
+            if x >= g.bar.x + g.bar.width - 72 { toggle_panel(e) }
+            else { select_buffer(e, visible(e, true)) }
             return
         }
-        let target = visible(e, y > cut)
+        let target = visible(e, ui.contains(g.terminal, x, y))
         if target != e.buffers.active { select_buffer(e, target) }
     }
     if e.buffers.active.terminal != null {
@@ -1173,7 +1356,7 @@ fn zoom_key(e: *Editor, b: *ws.Buffer, mods: i64, c: u8) -> bool {
         if c == '0' { mdview.reset_zoom(&b.markdown) } else { mdview.zoom(&b.markdown, steps) }
         e.preview_zoom = zeroed(ui.ZoomScroll)
     } else {
-        zoom_text(e, if c == '0' { FONT_SIZE } else { e.pixels + steps })
+        zoom_text(e, if c == '0' { e.options.font_size } else { e.pixels + steps })
         e.text_zoom = zeroed(ui.ZoomScroll)
     }
     true
@@ -1209,7 +1392,8 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
         e.dirty = true
         return
     }
-    let b = if split(e) { visible(e, e.pointer_y >= divider(e)) } else { e.buffers.active }
+    if ui.contains(frame(e).strip, e.pointer_x, e.pointer_y) { return }
+    let b = if split(e) { visible(e, ui.contains(panes(e).terminal, e.pointer_x, e.pointer_y)) } else { e.buffers.active }
     if b == null { return }
     if b.markdown.enabled && ui.contains(panes(e).preview, e.pointer_x, e.pointer_y) {
         if e.sides.press.action == pane.ClickPreview { e.sides.press = zeroed(pane.SideHit) }
@@ -1254,15 +1438,17 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
 // moving over source text should leave an otherwise idle editor asleep.
 fn interactive(e: *Editor, x: i64, y: i64) -> bool {
     if e.reading.active { return y < mdview.HEADER }
-    if y < tabs.HEIGHT { return false }
+    if floating_menu(e) { return ui.contains(command_box(e), x, y) }
+    if ui.contains(frame(e).strip, x, y) { return false }
     if e.prompt == GIT { return true }
-    if y >= e.window.height - tabs.FOOTER { return true }
-    if sidebar_open(e) && x <= sidebar_width(e) + 3 { return true }
-    let area = panes(e).preview
+    if status_visible(e) && ui.contains(status_area(e), x, y) { return true }
+    let g = panes(e)
+    if ui.contains(g.sidebar, x, y) || ui.contains(pane.side_grip(g), x, y) { return true }
+    let area = g.preview
     if area.width > 0 && (ui.contains(pane.preview_grip(area), x, y) ||
        (ui.contains(area, x, y) && y < area.y + mdview.HEADER)) { return true }
     if lists_choices(e.prompt) { return y >= menu_top(e, menu_rows(e) - 1) }
-    split(e) && y >= divider(e) && y < divider(e) + DIVIDER
+    split(e) && (ui.contains(g.bar, x, y) || ui.contains(g.grip, x, y))
 }
 
 pub fn event(e: *Editor, ev: ui.Event) {
@@ -1347,7 +1533,8 @@ pub fn event(e: *Editor, ev: ui.Event) {
             e.press = zeroed(tabs.Hit)
         }
         ui.Motion(x, y) => {
-            if !e.reading.active && (y < tabs.HEIGHT || e.pointer_y < tabs.HEIGHT) {
+            let header = frame(e).strip
+            if !e.reading.active && (ui.contains(header, x, y) || ui.contains(header, e.pointer_x, e.pointer_y)) {
                 let was = header_hit(e, e.pointer_x, e.pointer_y)
                 let now = header_hit(e, x, y)
                 if !e.hovering || was.action != now.action || was.id != now.id { e.dirty = true }
@@ -1362,7 +1549,11 @@ pub fn event(e: *Editor, ev: ui.Event) {
             }
             else if e.sides.press.action == pane.ResizeTree || e.sides.press.action == pane.DragThumb { side_drag(e, x, y) }
             else if e.resizing && split(e) {
-                e.panel_height = e.window.height - y + DIVIDER / 2
+                let g = panes(e)
+                if g.split_right {
+                    e.panel_width = g.terminal.x + g.terminal.width - x
+                    if e.panel_width < 272 { e.panel_width = 272 }
+                } else { e.panel_height = e.window.height - y + DIVIDER / 2 }
                 resize_terminals(e)
                 e.dirty = true
             } else if term {

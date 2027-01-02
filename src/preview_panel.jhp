@@ -108,9 +108,9 @@ fn preview_click(e: *Editor, area: ui.Rect, x: i64, y: i64) -> bool {
 }
 
 fn resize_preview(e: *Editor, x: i64) {
-    let width = e.window.width
-    let target = width - x + e.sides.grab
-    e.sides.right = pane.preview_width(width - sidebar_width(e), if target == 0 { 1 } else { target })
+    let g = panes(e)
+    let target = g.preview.x + g.preview.width - x + e.sides.grab
+    e.sides.right = pane.preview_width(g.preview.width + g.source.width, if target == 0 { 1 } else { target })
     visible(e, false).follow = true
     e.dirty = true
 }

@@ -17,12 +17,30 @@ struct Picker {
 fn highlight(id: i64) -> PickerAction { Highlight(id) }
 fn choose_buffer(id: i64) -> PickerAction { Choose(id) }
 
+fn fit_metric(value: i64, limit: i64) -> i64 { if value > limit { limit } else { value } }
+
+// A shared profile can target a much larger interface. Preserve room
+// for the filter and at least one selectable result in a 360 × 180 window.
+fn picker_style(e: *Editor) -> th.Theme {
+    var t = e.colors.ui
+    let compact = e.window.height < 340 || e.window.width < 470
+    t.pad = fit_metric(t.pad, if compact { 12 } else { 20 })
+    t.gap = fit_metric(t.gap, if compact { 8 } else { 14 })
+    t.font_size = fit_metric(t.font_size, if compact { 16 } else { 20 })
+    t.row_height = fit_metric(t.row_height, if compact { 36 } else { 52 })
+    t.radius = fit_metric(t.radius, 22)
+    t.depth = fit_metric(t.depth, 5)
+    t.border_width = fit_metric(t.border_width, 3)
+    t.ring_width = fit_metric(t.ring_width, 3)
+    t
+}
+
 fn start_picker(e: *Editor) {
     prompt(e, BUFFERS)
     let p = &e.picker
     if p.query == null { p.query = widgets.field(e.buffers.arena, 4095) }
     let w = if e.window.arena == null { null } else { &e.window }
-    p.host = widgets.host(PickerAction, w, e.regular, e.bold, widgets.dark())
+    p.host = widgets.host(PickerAction, w, e.regular, e.bold, picker_style(e))
     p.selected = 0
     p.refresh = true
     p.error = ""
@@ -40,6 +58,7 @@ fn buffer_id(e: *Editor, id: i64) -> *ws.Buffer {
 fn build_picker(e: *Editor) -> bool {
     let p = &e.picker
     let h = p.host
+    h.theme = picker_style(e)
     widgets.begin(h, os_millis())
     let matches = ws.choices(&e.buffers, mem.as_c_string(p.query.input), h.frame)
     let entries = mem.alloc_slice(widgets.Item, h.frame, matches.len)
@@ -72,7 +91,10 @@ fn build_picker(e: *Editor) -> bool {
     let rows = widgets.list(h, 2, entries, p.selected, highlight)
     widgets.results(input, rows)
     widgets.on_open(h, rows, choose_buffer)
-    widgets.row_height(rows, if e.window.height < 340 { 32 } else { 44 })
+    let t = h.theme
+    let larger = if t.font_size > 16 { t.font_size - 16 } else { 0 }
+    let row = if e.window.height < 340 { 32 } else { 44 + larger * 2 }
+    widgets.row_height(rows, row)
     let title = widgets.font(widgets.heading(h, "Buffers"), 16, true)
     let count = widgets.muted(widgets.label(h, format(h.frame, f"{matches.len} / {e.buffers.count}")))
     let top = widgets.row(h, [title, widgets.space(h), count])
@@ -83,7 +105,8 @@ fn build_picker(e: *Editor) -> bool {
         widgets.column(h, [top, input, widgets.grow(results, 1), widgets.muted(widgets.font(widgets.label(h, hint), 12, false))])
     } else { widgets.column(h, [input, widgets.grow(results, 1)]) }
     let width = if e.window.width >= 592 { 560 } else { e.window.width - 32 }
-    let ideal = 124 + 44 * (if e.buffers.count > 7 { 7 } else { e.buffers.count })
+    let header = 40 + t.row_height + t.pad * 2 + t.gap * 3 + larger
+    let ideal = (if header < 124 { 124 } else { header }) + row * (if e.buffers.count > 7 { 7 } else { e.buffers.count })
     let height = if e.window.height > ideal + 28 { ideal } else { e.window.height - 28 }
     let dialog = widgets.size(widgets.panel(h, body), width, height)
     let root = widgets.dialog(h, 3, widgets.space(h), dialog, Dismiss)

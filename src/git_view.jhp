@@ -3,9 +3,16 @@
 fn git_button(e: *Editor, x: i64, y: i64, width: i64, text: *u8, bg: i64, color: i64) -> bool {
     let left = (width - tui.width(text, length(text)) * CELL) / 2
     let box = ui.rect(x, y, width, layout.BUTTON)
-    let hover = pointed(e, box) && (bg == PANEL || bg == CANVAS || bg == CONTROL)
-    ui.rounded(&e.window, box, RADIUS, if hover { HOVER } else { bg }) &&
-        label(e, x + left, y + 1, text, if hover { TEXT } else { color })
+    let t = e.colors.ui
+    let hover = pointed(e, box) && (bg == t.surface || bg == t.background || bg == t.raised)
+    let fill = if hover { t.hover } else { bg }
+    var top = y + 1
+    if e.options.raised_controls {
+        if !th.plate(&e.window, box, t, fill, false) { return false }
+        let face = th.key_content(box, t, false)
+        top = face.y + (face.height - CH) / 2
+    } else if !th.paint_fill(&e.window, box, t.radius, t, fill) { return false }
+    label(e, x + left, top, text, if hover { t.text } else { color })
 }
 
 fn git_number(e: *Editor, n: i64, suffix: *u8) -> *u8 {
@@ -21,23 +28,23 @@ fn git_heading(e: *Editor, g: layout.Layout) -> bool {
     let start = if w.width >= 780 { 106 } else { 54 }
     let end = if w.width >= 940 { w.width - 670 } else if w.width >= 780 { w.width - 536 } else { w.width - 168 }
     let close = ui.rect(w.width - 50, y, 36, layout.BUTTON)
-    if !cells(e, 14, y, title, TEXT, e.strong) ||
-       !label(e, start, y, tabs.shorten(e.temp, b.name, (end - start) / CELL, true), SECONDARY) ||
-       !icons.draw(w, icons.Close, close, if pointed(e, close) { TEXT } else { SECONDARY }) { return false }
+    if !cells(e, 14, y, title, e.colors.ui.text, e.strong) ||
+       !label(e, start, y, tabs.shorten(e.temp, b.name, (end - start) / CELL, true), e.colors.ui.muted) ||
+       !icons.draw(w, icons.Close, close, if pointed(e, close) { e.colors.ui.text } else { e.colors.ui.muted }) { return false }
     let s = b.snapshot
     if w.width >= 780 && s != null {
-        if !label(e, w.width - 520, y, git_number(e, s.count, if s.count == 1 { " repo" } else { " repos" }), SECONDARY) ||
-           !label(e, w.width - 410, y, git_number(e, s.changed, " changed"), if s.changed > 0 { YELLOW } else { SECONDARY }) ||
-           !label(e, w.width - 286, y, git_number(e, s.ahead, " ahead"), if s.ahead > 0 { BLUE } else { SECONDARY }) { return false }
+        if !label(e, w.width - 520, y, git_number(e, s.count, if s.count == 1 { " repo" } else { " repos" }), e.colors.ui.muted) ||
+           !label(e, w.width - 410, y, git_number(e, s.changed, " changed"), if s.changed > 0 { e.colors.yellow } else { e.colors.ui.muted }) ||
+           !label(e, w.width - 286, y, git_number(e, s.ahead, " ahead"), if s.ahead > 0 { e.colors.blue } else { e.colors.ui.muted }) { return false }
     }
     if b.plan != null { return true }
     if w.width >= 940 && !b.since {
         let ready = b.base != null
         if !git_button(e, w.width - 656, y, 128, if ready { "Since base V" } else { "Checkpoint B" },
-                       CANVAS, if ready { GREEN } else { SECONDARY }) { return false }
+                       e.colors.ui.background, if ready { e.colors.green } else { e.colors.ui.muted }) { return false }
     }
     let busy = board.mode(b) == board.SCAN
-    git_button(e, w.width - 160, y, 102, if busy { "Scanning" } else { "Refresh G" }, CANVAS, if busy { YELLOW } else { SECONDARY })
+    git_button(e, w.width - 160, y, 102, if busy { "Scanning" } else { "Refresh G" }, e.colors.ui.background, if busy { e.colors.yellow } else { e.colors.ui.muted })
 }
 
 fn git_toolbar(e: *Editor, g: layout.Layout) -> bool {
@@ -45,23 +52,23 @@ fn git_toolbar(e: *Editor, g: layout.Layout) -> bool {
     let b = &e.git
     let width = w.width
     let y = g.bar + layout.INSET
-    if !ui.fill(w, ui.rect(0, g.bar, width, layout.TOOL), PANEL) ||
-       !ui.fill(w, ui.rect(0, g.top - 1, width, 1), RULE) { return false }
+    if !surface(e, ui.rect(0, g.bar, width, layout.TOOL)) ||
+       !ui.fill(w, ui.rect(0, g.top - 1, width, 1), e.colors.ui.edge) { return false }
     if e.prompt == MESSAGE {
         return clipped(e, 18, y, width - 24, if b.plan == null { "Commit message for all targets    Enter  Review    Esc  Cancel" }
-                       else { "Edit message    Enter  Save    Ctrl+U  Clear    Esc  Cancel" }, TEXT)
+                       else { "Edit message    Enter  Save    Ctrl+U  Clear    Esc  Cancel" }, e.colors.ui.text)
     }
     if b.full {
-        return icons.draw(w, icons.Left, ui.rect(12, y, 20, layout.BUTTON), SECONDARY) &&
-               label(e, 38, y, "Back", TEXT) && clipped(e, 125, y, width - 140, "Arrows  Scroll    PgUp / PgDn  Page    Home  Start", SECONDARY)
+        return icons.draw(w, icons.Left, ui.rect(12, y, 20, layout.BUTTON), e.colors.ui.muted) &&
+               label(e, 38, y, "Back", e.colors.ui.text) && clipped(e, 125, y, width - 140, "Arrows  Scroll    PgUp / PgDn  Page    Home  Start", e.colors.ui.muted)
     }
     if board.switching(b) {
-        return label(e, 18, y, if board.mode(b) == board.CAPTURE { "Saving checkpoint in memory…" } else { "Refreshing view…" }, YELLOW)
+        return label(e, 18, y, if board.mode(b) == board.CAPTURE { "Saving checkpoint in memory…" } else { "Refreshing view…" }, e.colors.yellow)
     }
     if b.since {
-        return git_button(e, 12, y, 150, "All changes  V", CONTROL, TEXT) &&
-               (width < 660 || label(e, 184, y, "Since checkpoint    Read only", SECONDARY)) &&
-               git_button(e, width - 164, y, 150, "Forget  Shift+B", CONTROL, SECONDARY)
+        return git_button(e, 12, y, 150, "All changes  V", e.colors.ui.raised, e.colors.ui.text) &&
+               (width < 660 || label(e, 184, y, "Since checkpoint    Read only", e.colors.ui.muted)) &&
+               git_button(e, width - 164, y, 150, "Forget  Shift+B", e.colors.ui.raised, e.colors.ui.muted)
     }
     if b.plan != null {
         let plan = b.plan
@@ -69,7 +76,7 @@ fn git_toolbar(e: *Editor, g: layout.Layout) -> bool {
         if board.waiting(b) {
             let text = if board.mode(b) == board.PREPARE { "Checking repositories…" }
                        else { mem.join(e.temp, mem.join(e.temp, action, "    "), git_number(e, b.progress, " processed…")) }
-            return label(e, 18, y, text, YELLOW)
+            return label(e, 18, y, text, e.colors.yellow)
         }
         let back = if plan.done { "Results" } else { "< Cancel" }
         let right = if plan.done { "Done" } else { mem.join(e.temp, action, "  Y") }
@@ -77,11 +84,11 @@ fn git_toolbar(e: *Editor, g: layout.Layout) -> bool {
         let total = if plan.done { plan.ready } else { plan.count }
         let summary = mem.join(e.temp, git_number(e, ready, " / "), git_number(e, total, if plan.done { " succeeded" } else { " ready" }))
         let edit = !plan.done && plan.action == op.COMMIT && width > 620
-        if !label(e, 18, y, back, SECONDARY) ||
-           !clipped(e, 128, y, width - (if edit { 444 } else { 280 }), summary, if ready == total { GREEN } else { YELLOW }) { return false }
-        if edit && !git_button(e, width - 300, y, 144, "Edit message M", CONTROL, TEXT) { return false }
-        if ready == 0 && !plan.done { return label(e, width - 130, y, "No targets", YELLOW) }
-        return git_button(e, width - 142, y, 126, right, if plan.action == op.PUSH && !plan.done { YELLOW } else { ACCENT }, ON_ACCENT)
+        if !label(e, 18, y, back, e.colors.ui.muted) ||
+           !clipped(e, 128, y, width - (if edit { 444 } else { 280 }), summary, if ready == total { e.colors.green } else { e.colors.yellow }) { return false }
+        if edit && !git_button(e, width - 300, y, 144, "Edit message M", e.colors.ui.raised, e.colors.ui.text) { return false }
+        if ready == 0 && !plan.done { return label(e, width - 130, y, "No targets", e.colors.yellow) }
+        return git_button(e, width - 142, y, 126, right, if plan.action == op.PUSH && !plan.done { e.colors.yellow } else { e.colors.ui.accent }, e.colors.ui.on_accent)
     }
     let labels: [4]*u8 = ["All", "Changed", "Ahead", "Conflicts"]
     let actions: [4]*u8 = ["Stage", "Unstage", "Commit", "Push"]
@@ -89,27 +96,27 @@ fn git_toolbar(e: *Editor, g: layout.Layout) -> bool {
     let narrow = width < 780
     let current = b.filter
     if current < 0 || current >= labels.len { return false }
-    if narrow && !git_button(e, 12, y, 124, mem.join(e.temp, labels[current], "  F"), SELECTION, TEXT) { return false }
+    if narrow && !git_button(e, 12, y, 124, mem.join(e.temp, labels[current], "  F"), e.colors.ui.selected, e.colors.ui.text) { return false }
     var i = 0
     while i < board.FILTERS && !narrow {
         let active = current == i
-        let color = if i == board.CONFLICTS && b.snapshot != null && b.snapshot.conflicts > 0 { RED } else if active { TEXT } else { SECONDARY }
+        let color = if i == board.CONFLICTS && b.snapshot != null && b.snapshot.conflicts > 0 { e.colors.red } else if active { e.colors.ui.text } else { e.colors.ui.muted }
         let x = 12 + i * g.filter
-        if !git_button(e, x, y, g.filter - 4, labels[i], PANEL, color) { return false }
-        if active && !ui.fill(w, ui.rect(x, g.top - 2, g.filter - 4, 2), ACCENT) { return false }
+        if !git_button(e, x, y, g.filter - 4, labels[i], e.colors.ui.surface, color) { return false }
+        if active && !ui.fill(w, ui.rect(x, g.top - 2, g.filter - 4, 2), e.colors.ui.accent) { return false }
         i += 1
     }
     i = 0
     while i < 4 {
         let x = if narrow { width - 210 + i * 50 } else { g.actions + i * layout.ACTION }
         if narrow {
-            if !git_button(e, x, y, 44, keys[i], CONTROL, TEXT) { return false }
+            if !git_button(e, x, y, 44, keys[i], e.colors.ui.raised, e.colors.ui.text) { return false }
         } else {
             let box = ui.rect(x, y, layout.ACTION, layout.BUTTON)
             let left = x + (layout.ACTION - (length(actions[i]) + 2) * CELL) / 2
-            if pointed(e, box) && !ui.rounded(w, box, RADIUS, HOVER) { return false }
-            if !label(e, left, y + 1, actions[i], TEXT) ||
-               !label(e, left + (length(actions[i]) + 1) * CELL, y + 1, keys[i], QUIET) { return false }
+            if pointed(e, box) && !ui.rounded(w, box, e.colors.ui.radius, e.colors.ui.hover) { return false }
+            if !label(e, left, y + 1, actions[i], e.colors.ui.text) ||
+               !label(e, left + (length(actions[i]) + 1) * CELL, y + 1, keys[i], e.colors.quiet) { return false }
         }
         i += 1
     }
@@ -127,37 +134,37 @@ fn git_delta(e: *Editor, r: *status.Repo) -> *u8 {
     mem.as_c_string(text)
 }
 
-fn git_state(f: *status.Change) -> i64 {
-    if f.conflict { RED } else if f.xy[0] == '?' { BLUE } else if f.work { YELLOW } else { GREEN }
+fn git_state(e: *Editor, f: *status.Change) -> i64 {
+    if f.conflict { e.colors.red } else if f.xy[0] == '?' { e.colors.blue } else if f.work { e.colors.yellow } else { e.colors.green }
 }
 
 fn git_row(e: *Editor, g: layout.Layout, y: i64, row: board.Row, active: bool) -> bool {
     let r = row.repo
     let w = &e.window
     let right = g.split - 15
-    let color = if active { TEXT } else { SECONDARY }
+    let color = if active { e.colors.ui.text } else { e.colors.ui.muted }
     if row.file != null {
         let f = row.file
-        return label(e, 46, y, f.xy, git_state(f)) &&
+        return label(e, 46, y, f.xy, git_state(e, f)) &&
                label(e, 80, y, tabs.shorten(e.temp, f.label, (right - 80) / CELL, true), color)
     }
     if r.count > 0 && !icons.draw(w, if r.expanded { icons.Down } else { icons.Right },
-        ui.rect(8, y, 24, CH), SECONDARY) { return false }
+        ui.rect(8, y, 24, CH), e.colors.ui.muted) { return false }
     if !e.git.since && r.error == null && (r.count > 0 || r.ahead > 0) && r.conflicts == 0 {
         let box = ui.rect(38, y + 4, 16, 16)
         if r.marked {
-            if !ui.rounded(w, box, 2, TEXT) || !icons.draw(w, icons.Check, box, CANVAS) { return false }
-        } else if !ui.stroke(w, box, 2, 1.0, QUIET) { return false }
+            if !ui.rounded(w, box, 2, e.colors.ui.text) || !icons.draw(w, icons.Check, box, e.colors.ui.background) { return false }
+        } else if !ui.stroke(w, box, 2, 1.0, e.colors.quiet) { return false }
     }
     let mark = if r.error != null { "Error" } else if r.conflicts > 0 { "Conflict" }
                else if r.count > 0 { git_number(e, r.count, "") } else { "" }
-    let ink = if r.error != null || r.conflicts > 0 { RED } else if e.git.since { BLUE } else if r.work > 0 { YELLOW } else { GREEN }
+    let ink = if r.error != null || r.conflicts > 0 { e.colors.red } else if e.git.since { e.colors.blue } else if r.work > 0 { e.colors.yellow } else { e.colors.green }
     let x = right - length(mark) * CELL
     if !label(e, x, y, mark, ink) { return false }
     let delta = git_delta(e, r)
     let cells = tui.width(delta, length(delta))
     var sync = x - (if cells == 0 { 0 } else { cells * CELL + 13 })
-    if !label(e, sync, y, delta, BLUE) { return false }
+    if !label(e, sync, y, delta, e.colors.blue) { return false }
     let branch = if g.split < 410 { 208 } else { g.split * 54 / 100 }
     if r.stats && (r.added > 0 || r.removed > 0) {
         let up = mem.join(e.temp, "+", mem.int_string(e.temp, r.added))
@@ -165,22 +172,22 @@ fn git_row(e: *Editor, g: layout.Layout, y: i64, row: board.Row, active: bool) -
         let minus = sync - length(down) * CELL - 16
         let plus = minus - length(up) * CELL - 9
         if plus >= branch + 58 {
-            if !label(e, plus, y, up, GREEN) || !label(e, minus, y, down, RED) { return false }
+            if !label(e, plus, y, up, e.colors.green) || !label(e, minus, y, down, e.colors.red) { return false }
             sync = plus
         }
     }
     let room = if sync >= branch + 58 { branch } else { sync }
     let title = tabs.shorten(e.temp, r.name, (room - 76) / CELL, false)
-    if !label(e, 66, y, title, if r.count > 0 || active { TEXT } else { SECONDARY }) { return false }
+    if !label(e, 66, y, title, if r.count > 0 || active { e.colors.ui.text } else { e.colors.ui.muted }) { return false }
     r.error != null || room == sync ||
-    label(e, branch, y, tabs.shorten(e.temp, r.branch, (sync - branch - 9) / CELL, false), if active { SECONDARY } else { QUIET })
+    label(e, branch, y, tabs.shorten(e.temp, r.branch, (sync - branch - 9) / CELL, false), if active { e.colors.ui.muted } else { e.colors.quiet })
 }
 
 fn git_target(e: *Editor, g: layout.Layout, y: i64, t: *op.Target) -> bool {
     let label_text = if t.success { "Done" } else if t.skipped { "Skip" } else if t.error != null { "Failed" } else { "Ready" }
     let room = (g.split - 125) / CELL
-    label(e, 22, y, tabs.shorten(e.temp, t.repo.name, room, false), TEXT) &&
-        label(e, g.split - 84, y, label_text, if t.error != null { RED } else { GREEN })
+    label(e, 22, y, tabs.shorten(e.temp, t.repo.name, room, false), e.colors.ui.text) &&
+        label(e, g.split - 84, y, label_text, if t.error != null { e.colors.red } else { e.colors.green })
 }
 
 fn git_list(e: *Editor, g: layout.Layout) -> bool {
@@ -196,24 +203,24 @@ fn git_list(e: *Editor, g: layout.Layout) -> bool {
         let y = g.top + i * layout.ROW
         let active = index == i + top
         let box = ui.rect(0, y, g.split, layout.ROW)
-        if active && (!ui.fill(w, box, SELECTION) ||
-                      !ui.fill(w, ui.rect(0, y, 2, layout.ROW), ACCENT)) { return false }
-        if !active && pointed(e, box) && !ui.fill(w, box, PANEL) { return false }
+        if active && (!ui.fill(w, box, e.colors.ui.selected) ||
+                      !ui.fill(w, ui.rect(0, y, 2, layout.ROW), e.colors.ui.accent)) { return false }
+        if !active && pointed(e, box) && !ui.fill(w, box, e.colors.ui.surface) { return false }
         if plan {
             if !git_target(e, g, y + 2, &b.plan.items[i + top]) { return false }
         } else if !git_row(e, g, y + 2, b.rows[i + top], active) { return false }
         i += 1
     }
-    if !git_scrollbar(w, g.split - 5, g.top, g.bottom, g.rows, count, top) { return false }
-    ui.fill(w, ui.rect(g.split - 1, g.top, 1, g.bottom - g.top), RULE)
+    if !git_scrollbar(e, g.split - 5, g.top, g.bottom, g.rows, count, top) { return false }
+    ui.fill(w, ui.rect(g.split - 1, g.top, 1, g.bottom - g.top), e.colors.ui.edge)
 }
 
-fn git_scrollbar(w: *ui.Window, x: i64, start: i64, end: i64, visible: i64, count: i64, offset: i64) -> bool {
+fn git_scrollbar(e: *Editor, x: i64, start: i64, end: i64, visible: i64, count: i64, offset: i64) -> bool {
     if visible <= 0 || count <= visible { return true }
     let track = end - start
     let thumb = track * visible / count + 3
     let y = start + (track - thumb) * offset / (count - visible)
-    ui.fill(w, ui.rect(x, y, 3, thumb), QUIET)
+    ui.fill(&e.window, ui.rect(x, y, 3, thumb), e.colors.quiet)
 }
 
 fn git_summary(e: *Editor, r: *status.Repo) -> *u8 {
@@ -242,7 +249,7 @@ fn git_caption(e: *Editor, g: layout.Layout, r: *status.Repo, f: *status.Change)
     let y = g.top + (if g.bar == tabs.HEIGHT { 0 } else { 5 })
     var title = r.name
     var subtitle = git_summary(e, r)
-    var color = SECONDARY
+    var color = e.colors.ui.muted
     var room = width
     if b.plan != null {
         let t = &b.plan.items[b.target]
@@ -254,8 +261,8 @@ fn git_caption(e: *Editor, g: layout.Layout, r: *status.Repo, f: *status.Change)
                          else if n == 1 { " file" } else { " files" }
             title = mem.join(e.temp, mem.join(e.temp, title, "    "), git_number(e, n, suffix))
         }
-        if t.error != null { color = RED }
-        else if b.plan.action == op.COMMIT { subtitle = mem.join(e.temp, "Message   ", t.message); color = GREEN }
+        if t.error != null { color = e.colors.red }
+        else if b.plan.action == op.COMMIT { subtitle = mem.join(e.temp, "Message   ", t.message); color = e.colors.green }
         else if b.plan.action == op.PUSH {
             subtitle = mem.join(e.temp, mem.join(e.temp, r.branch, "  ->  "), mem.join(e.temp, mem.join(e.temp, t.remote, "/"), t.ref + 11))
         } else if b.plan.action == op.STAGE { subtitle = "Include these working tree changes in the index" }
@@ -267,30 +274,30 @@ fn git_caption(e: *Editor, g: layout.Layout, r: *status.Repo, f: *status.Change)
                    else if b.since { if f.xy[0] == 'A' { "Added" } else if f.xy[0] == 'D' { "Deleted" } else { "Modified" } }
                    else if f.xy[0] == '?' { "Untracked" } else { "Unstaged" }
         subtitle = mem.join(e.temp, subtitle, if b.full { "      D  Back    O  Open file" } else { "      D  Expand    O  Open file" })
-        color = git_state(f)
+        color = git_state(e, f)
     } else if r.stats && width >= 340 {
         let up = mem.join(e.temp, "+", mem.int_string(e.temp, r.added))
         let down = mem.join(e.temp, "-", mem.int_string(e.temp, r.removed))
         let right = w.width - 22 - length(down) * CELL
         let left = right - 14 - length(up) * CELL
         room = left - x - 12
-        if !label(e, left, y, up, GREEN) || !label(e, right, y, down, RED) { return false }
+        if !label(e, left, y, up, e.colors.green) || !label(e, right, y, down, e.colors.red) { return false }
     }
-    if !cells(e, x, y, tabs.shorten(e.temp, title, room / CELL, f != null), TEXT, e.strong) { return false }
+    if !cells(e, x, y, tabs.shorten(e.temp, title, room / CELL, f != null), e.colors.ui.text, e.strong) { return false }
     if g.bar == tabs.HEIGHT { return true }
     label(e, x, y + 24, tabs.shorten(e.temp, subtitle, width / CELL, false), color) &&
-        ui.fill(w, ui.rect(g.split + 1, g.detail - 4, w.width - g.split - 1, 1), RULE)
+        ui.fill(w, ui.rect(g.split + 1, g.detail - 4, w.width - g.split - 1, 1), e.colors.ui.edge)
 }
 
 fn git_line(e: *Editor, g: layout.Layout, y: i64, line: preview.Line, failed: bool) -> bool {
     let w = &e.window
     let x = g.split + 14
     let k = line.kind
-    let color = if failed || k == preview.REMOVE { RED } else if k == preview.ADD || k == preview.TITLE { GREEN }
-                else if k == preview.DIM { QUIET } else if k == preview.HUNK { BLUE }
-                else if k == preview.WARNING { YELLOW } else { TEXT }
+    let color = if failed || k == preview.REMOVE { e.colors.red } else if k == preview.ADD || k == preview.TITLE { e.colors.green }
+                else if k == preview.DIM { e.colors.quiet } else if k == preview.HUNK { e.colors.blue }
+                else if k == preview.WARNING { e.colors.yellow } else { e.colors.ui.text }
     if k == preview.ADD || k == preview.REMOVE || k == preview.HUNK {
-        let bg = if k == preview.ADD { ADDED } else if k == preview.REMOVE { REMOVED } else { CONTROL }
+        let bg = if k == preview.ADD { e.colors.added } else if k == preview.REMOVE { e.colors.removed } else { e.colors.ui.raised }
         if !ui.fill(w, ui.rect(g.split, y, w.width - g.split, layout.LINE), bg) { return false }
     }
     ui.clip(w, ui.rect(x, y, w.width - x - 4, layout.LINE)) &&
@@ -314,11 +321,11 @@ fn git_details(e: *Editor, g: layout.Layout) -> bool {
     let x = g.split + 18
     let width = w.width - x - 15
     let summary = b.plan == null && row.file == null
-    if summary && r.error != null { return clipped(e, x, g.detail, width, r.error, RED) }
+    if summary && r.error != null { return clipped(e, x, g.detail, width, r.error, e.colors.red) }
     if summary && r.count == 0 && r.ahead == 0 {
-        return label(e, x, g.detail, "Working tree clean", GREEN)
+        return label(e, x, g.detail, "Working tree clean", e.colors.green)
     }
-    if !summary && page == null { return label(e, x, g.detail, "Loading diff…", SECONDARY) }
+    if !summary && page == null { return label(e, x, g.detail, "Loading diff…", e.colors.ui.muted) }
     layout.scroll(b, g, 0)
     var i = 0
     while i < g.lines {
@@ -331,16 +338,16 @@ fn git_details(e: *Editor, g: layout.Layout) -> bool {
                 let note = if b.since { if f.xy[0] == 'A' { "Added" } else if f.xy[0] == 'D' { "Deleted" } else { "Modified" } }
                            else if f.conflict { "Conflict" } else if f.staged && f.work { "Mixed" }
                            else if f.staged { "Staged" } else if f.xy[0] == '?' { "New" } else { "Unstaged" }
-                if !label(e, x, y, f.xy, git_state(f)) ||
-                   !label(e, x + 35, y, tabs.shorten(e.temp, f.label, (width - 130) / CELL, true), TEXT) ||
-                   !label(e, w.width - 90, y, note, git_state(f)) { return false }
+                if !label(e, x, y, f.xy, git_state(e, f)) ||
+                   !label(e, x + 35, y, tabs.shorten(e.temp, f.label, (width - 130) / CELL, true), e.colors.ui.text) ||
+                   !label(e, w.width - 90, y, note, git_state(e, f)) { return false }
                 continue
             }
             if r.ahead == 0 { break }
             pos -= r.count
             if pos == 0 { continue }
             if pos == 1 {
-                if !label(e, x, y, "Outgoing commits", BLUE) { return false }
+                if !label(e, x, y, "Outgoing commits", e.colors.blue) { return false }
                 continue
             }
             pos -= 2
@@ -348,7 +355,7 @@ fn git_details(e: *Editor, g: layout.Layout) -> bool {
         if page == null || pos >= page.count { break }
         if !git_line(e, g, y, page.lines[pos], failed) { return false }
     }
-    git_scrollbar(w, w.width - 5, g.detail, g.bottom, g.lines, layout.detail_count(b), b.offset)
+    git_scrollbar(e, w.width - 5, g.detail, g.bottom, g.lines, layout.detail_count(b), b.offset)
 }
 
 fn git_view(e: *Editor) -> bool {
@@ -362,7 +369,7 @@ fn git_view(e: *Editor) -> bool {
             "No Git worktrees here or in direct child folders"
         } else if b.since { "No file changes since checkpoint" }
         else { "No matching repositories. Press F to switch filters." }
-        return clipped(e, 20, g.top + 12, w.width - 30, message, SECONDARY)
+        return clipped(e, 20, g.top + 12, w.width - 30, message, e.colors.ui.muted)
     }
     if g.split > 0 && !git_list(e, g) { return false }
     g.split == w.width || git_details(e, g)
@@ -371,27 +378,27 @@ fn git_view(e: *Editor) -> bool {
 fn git_footer(e: *Editor, y: i64) -> bool {
     let b = &e.git
     let width = e.window.width
-    if e.notice != null && !equal(e.notice, "Extensions ready") { return label(e, 18, y, e.notice, YELLOW) }
-    if b.error != null { return label(e, 18, y, b.error, RED) }
-    if b.warning != null { return label(e, 18, y, b.warning, YELLOW) }
+    if e.notice != null && !equal(e.notice, "Extensions ready") { return label(e, 18, y, e.notice, e.colors.yellow) }
+    if b.error != null { return label(e, 18, y, b.error, e.colors.red) }
+    if b.warning != null { return label(e, 18, y, b.warning, e.colors.yellow) }
     if b.full {
         let file = b.plan == null && board.current(b).file != null
-        return label(e, 18, y, if file { "Esc  Back    Arrows  Scroll    O  Open file" } else { "Esc  Back    Arrows  Scroll" }, GREEN)
+        return label(e, 18, y, if file { "Esc  Back    Arrows  Scroll    O  Open file" } else { "Esc  Back    Arrows  Scroll" }, e.colors.green)
     }
     if b.plan != null {
-        if board.waiting(b) { return label(e, 18, y, "Git is running    Alt G  Editor", SECONDARY) }
+        if board.waiting(b) { return label(e, 18, y, "Git is running    Alt G  Editor", e.colors.ui.muted) }
         if b.plan.done {
             let failed = b.plan.ready > b.plan.succeeded
-            return label(e, 18, y, if failed { "Enter  Return    Failed repositories stay selected" } else { "Enter  Return to workspace" }, GREEN)
+            return label(e, 18, y, if failed { "Enter  Return    Failed repositories stay selected" } else { "Enter  Return to workspace" }, e.colors.green)
         }
-        if b.plan.ready == 0 { return label(e, 18, y, "Esc  Back    No repositories ready", YELLOW) }
-        return label(e, 18, y, "Y  Confirm ready targets    Esc  Cancel    D  Details", YELLOW)
+        if b.plan.ready == 0 { return label(e, 18, y, "Esc  Back    No repositories ready", e.colors.yellow) }
+        return label(e, 18, y, "Y  Confirm ready targets    Esc  Cancel    D  Details", e.colors.yellow)
     }
-    if b.snapshot != null && b.snapshot.error != null { return label(e, 18, y, b.snapshot.error, YELLOW) }
-    if b.since { return label(e, 18, y, "V  All changes    Enter  View    D  Details    Shift B  Forget checkpoint", GREEN) }
+    if b.snapshot != null && b.snapshot.error != null { return label(e, 18, y, b.snapshot.error, e.colors.yellow) }
+    if b.since { return label(e, 18, y, "V  All changes    Enter  View    D  Details    Shift B  Forget checkpoint", e.colors.green) }
     let n = board.marked(b)
     let prefix = if n == 0 { "Space  Mark" } else { git_number(e, n, " marked") }
     let hint = if width < 780 { "Enter  View   F  Filter   Esc  Back" }
                else { "A  Mark all    Enter  View    D  Details    O  Open    F  Filter    Esc  Back" }
-    label(e, 18, y, prefix, GREEN) && clipped(e, 148, y, width - 158, hint, SECONDARY)
+    label(e, 18, y, prefix, e.colors.green) && clipped(e, 148, y, width - 158, hint, e.colors.ui.muted)
 }

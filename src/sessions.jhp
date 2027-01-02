@@ -33,7 +33,7 @@ fn start_terminal(e: *Editor, program: **u8) {
     if shell == null || shell[0] == 0 { shell = jterm.shell(e.entries) }
     var defaults: [2]*u8 = [shell, null]
     let args = if program == null { &defaults[0] } else { program }
-    let rc = jterm.open_with_fonts(t, &e.window, a, terminal_area(e), e.fonts, args, e.entries)
+    let rc = jterm.open_styled(t, &e.window, a, terminal_area(e), &e.terminal_look, args, e.entries)
     if rc != 0 {
         mem.release(a)
         e.notice = if rc == 127 && program == null { "Check JEM_SHELL or SHELL" }

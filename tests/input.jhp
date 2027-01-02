@@ -37,7 +37,7 @@ pub fn test_usage(ctx: *Context) {
     expect(contains(help.stdout, "Ctrl+Shift+O file symbols or Markdown outline"))
     expect(contains(help.stdout, "Alt+F find in open text buffers"))
     expect_equal(help.stderr, "")
-    for option in ["--unknown", "--lsp-stream", "--check-config"] {
+    for option in ["--unknown", "--lsp-stream", "--check-config", "--check-theme", "--theme"] {
         let bad = output(ctx, [binary, option])
         expect_equal(bad.code, 2)
         expect_equal(bad.stdout, "")
@@ -94,4 +94,28 @@ pub fn test_invalid(ctx: *Context) {
         expect_equal(opened.code, 1)
         expect(contains(opened.stderr, format(ctx.mem, f"cannot open {name}")))
     }
+}
+
+// Static validation is independent of the compositor, language server,
+// extension runtime and user's trusted init file.
+pub fn test_theme(ctx: *Context) {
+    let binary = headless(ctx)
+    set_env(ctx, "JIHOOP", format(ctx.mem, f"{ctx.tmp}/missing"))
+    set_env(ctx, "JEM_THEME", "missing.json")
+    for name in ["iris", "light"] {
+        let out = output(ctx, [binary, "--check-theme", name])
+        expect_equal(out.code, 0)
+        expect_equal(out.stdout, "Theme OK\n")
+    }
+    write(ctx, "theme.json", `{"icons":{"Terminal":"terminal.png"},"apps":{"jem":{"background_image":"terminal.png"}}}`)
+    let missing = output(ctx, [binary, "--check-theme", "theme.json"])
+    expect_equal(missing.code, 1)
+    expect(contains(missing.stderr, "icons.Terminal"))
+    run(ctx, ["cp", format(ctx.mem, f"{ctx.root}/tests/data/rgba.png"), "terminal.png"])
+    expect_equal(output(ctx, [binary, "--check-theme", "theme.json"]).code, 0)
+    write(ctx, "bad.json", `{"apps":{"jem":{"tabs":"top","font_size":123}}}`)
+    let error = output(ctx, [binary, "--check-theme", "bad.json"])
+    expect_equal(error.code, 1)
+    expect(contains(error.stderr, "apps.jem.font_size"))
+    expect_equal(output(ctx, [binary, "--theme", "--safe-mode"]).code, 2)
 }

@@ -4,6 +4,7 @@ import "workspace.jhp" as ws
 import std.arena as mem
 import std.bytes { length }
 import tui
+import gui as ui
 
 pub const HEIGHT = 36
 pub const FOOTER = 30
@@ -11,10 +12,42 @@ pub const BUTTON = 36
 pub const CLOSE = 28
 pub const CELL = 8
 
+pub type Position = Top | Bottom | Left | Right | Hidden
+pub struct Frame { content: ui.Rect, strip: ui.Rect }
+
+// Keep a useful document width on small windows. The preferred position
+// and rail width survive the temporary switch to a horizontal strip.
+pub fn frame(width: i64, height: i64, position: Position, rail: i64, footer: i64) -> Frame {
+    let h = height - footer
+    var f = zeroed(Frame)
+    f.content = ui.rect(0, 0, width, h)
+    if position == Hidden { return f }
+    if (position == Left || position == Right) && rail >= 160 && width >= rail + 520 && h >= HEIGHT * 4 {
+        f.strip = ui.rect(if position == Left { 0 } else { width - rail }, 0, rail, h)
+        f.content = ui.rect(if position == Left { rail } else { 0 }, 0, width - rail, h)
+    } else {
+        f.strip = ui.rect(0, if position == Bottom { h - HEIGHT } else { 0 }, width, HEIGHT)
+        f.content = ui.rect(0, if position == Bottom { 0 } else { HEIGHT }, width, h - HEIGHT)
+    }
+    f
+}
+
 pub type Action = None | Move | Select | Close | New | Explorer | Markdown | Terminal | Git | Buffers | Commands
 pub struct Hit { action: Action, id: i64 }
+pub struct Toolbar { custom: bool, items: [7]Action, count: i64, tab_height: i64, hide_close: bool }
+
+pub fn add(tools: *Toolbar, action: Action) -> bool {
+    let n = tools.count
+    if n < 0 || n >= tools.items.len { return false }
+    for i in 0..n { if tools.items[i] == action { return false } }
+    tools.items[n] = action
+    tools.count += 1
+    true
+}
 
 pub struct Layout {
+    area: ui.Rect, vertical: bool, offset: i64
+    toolbar: Toolbar, slots: [7]ui.Rect
     width: i64, start: i64, count: i64, right: i64
     plus: i64, explorer: i64, markdown: i64, terminal: i64, git: i64, buffers: i64, commands: i64
 }
@@ -45,19 +78,99 @@ pub fn shorten(a: *mem.Arena, text: *u8, cells: i64, path: bool) -> *u8 {
 }
 
 pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
+    arrange(w, ui.rect(0, 0, width, HEIGHT))
+}
+
+pub fn arrange(w: *ws.Workspace, area: ui.Rect) -> Layout {
+    compose(w, area, zeroed(Toolbar))
+}
+
+// A user toolbar follows the declared order, left to right. On a
+// vertical rail, keep up to four targets at either end. The rest of the
+// strip is left to tabs, even when the toolbar is explicitly empty.
+fn actions(r: *Layout, w: *ws.Workspace, tools: Toolbar) -> i64 {
+    r.toolbar.custom = true
+    for i in 0..tools.items.len {
+        if i >= tools.count { break }
+        let action = tools.items[i]
+        if action == Markdown && (w.active == null || !ws.editable(w.active)) { continue }
+        add(&r.toolbar, action);
+    }
+    let n = r.toolbar.count
+    let a = r.area
+    if n <= 0 { return 0 }
+    if r.vertical {
+        let first = if n <= 4 { n } else { (n + 1) / 2 }
+        for i in 0..r.slots.len {
+            if i >= n { break }
+            let column = if i < first { i } else { i - first }
+            let count = if i < first { first } else { n - first }
+            if count <= 0 { break }
+            let x = column * a.width / count
+            let end = (column + 1) * a.width / count
+            let y = if i < first { a.y } else { a.y + a.height - HEIGHT }
+            r.slots[i] = ui.rect(a.x + x, y, end - x, HEIGHT)
+        }
+        r.offset = HEIGHT
+        return if n > 4 { 2 * HEIGHT } else { HEIGHT }
+    }
+    var x = a.x + a.width
+    var i = n
+    while i > 0 {
+        i -= 1
+        if i < 0 || i >= r.slots.len { break }
+        let action = r.toolbar.items[i]
+        let size = if action == Commands && a.width >= 620 { 108 }
+            else if action == Buffers && a.width >= 500 && w.count < 1000 { 58 } else { BUTTON }
+        x -= size
+        r.slots[i] = ui.rect(x, a.y, size, HEIGHT)
+    }
+    a.x + a.width - x
+}
+
+pub fn compose(w: *ws.Workspace, area: ui.Rect, tools: Toolbar) -> Layout {
     var r = zeroed(Layout)
+    if area.width <= 0 || area.height <= 0 { return r }
+    r.area = area
+    r.toolbar.hide_close = tools.hide_close
+    r.toolbar.tab_height = HEIGHT
+    let width = area.width
+    if area.height > HEIGHT {
+        r.vertical = true
+        r.width = width
+        var reserved = HEIGHT * 2
+        if tools.custom { reserved = actions(&r, w, tools) }
+        else {
+            r.offset = HEIGHT
+            r.markdown = if w.active != null && ws.editable(w.active) { 1 } else { -1 }
+        }
+        let space = area.height - reserved - 8
+        if space <= 0 { return r }
+        let requested = if tools.tab_height > 0 { tools.tab_height } else { HEIGHT }
+        r.toolbar.tab_height = if requested > space { space } else { requested }
+        let rows = space / r.toolbar.tab_height
+        r.count = if w.count < rows { w.count } else { rows }
+        let active = ws.index(w, w.active)
+        if active >= r.count { r.start = active - r.count + 1 }
+        return r
+    }
     r.right = width
-    r.commands = width - (if width >= 620 { 108 } else { BUTTON })
-    r.buffers = r.commands - (if width >= 500 && w.count < 1000 { 58 } else { BUTTON })
-    r.git = r.buffers - BUTTON
-    r.terminal = r.git - BUTTON
-    // Leave draggable space between the new tab and the actions, even
-    // when the strip has overflowed. The window has a 360px minimum.
-    let end = r.terminal - 8
-    r.markdown = if width >= 580 && w.active != null && ws.editable(w.active) { end - BUTTON } else { -1 }
-    r.explorer = if r.markdown >= 0 { r.markdown - BUTTON } else if width >= 440 { end - BUTTON } else { -1 }
-    let controls = if r.explorer >= 0 { r.explorer } else { r.terminal }
-    let available = controls - BUTTON - 32
+    var available = 0
+    if tools.custom {
+        available = width - actions(&r, w, tools) - 16
+    } else {
+        r.commands = width - (if width >= 620 { 108 } else { BUTTON })
+        r.buffers = r.commands - (if width >= 500 && w.count < 1000 { 58 } else { BUTTON })
+        r.git = r.buffers - BUTTON
+        r.terminal = r.git - BUTTON
+        // Leave draggable space between the new tab and the actions, even
+        // when the strip has overflowed. The window has a 360px minimum.
+        let end = r.terminal - 8
+        r.markdown = if width >= 580 && w.active != null && ws.editable(w.active) { end - BUTTON } else { -1 }
+        r.explorer = if r.markdown >= 0 { r.markdown - BUTTON } else if width >= 440 { end - BUTTON } else { -1 }
+        let controls = if r.explorer >= 0 { r.explorer } else { r.terminal }
+        available = controls - BUTTON - 32
+    }
     r.count = available / 112
     if r.count < 1 { r.count = 1 }
     if r.count > w.count { r.count = w.count }
@@ -80,20 +193,72 @@ pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
     r
 }
 
+pub fn tab_box(r: Layout, index: i64) -> ui.Rect {
+    let a = r.area
+    if r.vertical { ui.rect(a.x, a.y + r.offset + 4 + index * r.toolbar.tab_height, a.width, r.toolbar.tab_height) }
+    else { ui.rect(a.x + index * r.width, a.y, r.width, HEIGHT) }
+}
+
+pub fn action_box(r: Layout, action: Action) -> ui.Rect {
+    let a = r.area
+    if r.toolbar.custom {
+        for i in 0..r.slots.len {
+            if i >= r.toolbar.count { break }
+            if r.toolbar.items[i] == action { return r.slots[i] }
+        }
+        return zeroed(ui.Rect)
+    }
+    if a.width <= 0 || (action == Markdown && r.markdown < 0) { return zeroed(ui.Rect) }
+    if r.vertical {
+        if action == New { return ui.rect(a.x + a.width - BUTTON, a.y, BUTTON, HEIGHT) }
+        if action == Commands { return ui.rect(a.x, a.y, a.width - BUTTON, HEIGHT) }
+        let n = if r.markdown < 0 { 4 } else { 5 }
+        let i = match action {
+            Explorer => 0
+            Markdown => 1
+            Terminal => n - 3
+            Git => n - 2
+            Buffers => n - 1
+            _ => -1
+        }
+        if i < 0 { return zeroed(ui.Rect) }
+        let start = i * a.width / n
+        return ui.rect(a.x + start, a.y + a.height - HEIGHT, (i + 1) * a.width / n - start, HEIGHT)
+    }
+    let x = match action {
+        New => r.plus
+        Explorer => r.explorer
+        Markdown => r.markdown
+        Terminal => r.terminal
+        Git => r.git
+        Buffers => r.buffers
+        Commands => r.commands
+        _ => -1
+    }
+    if x < 0 { return zeroed(ui.Rect) }
+    let width = if action == Commands { a.width - x } else if action == Buffers { r.commands - x } else { BUTTON }
+    ui.rect(a.x + x, a.y, width, HEIGHT)
+}
+
 // Keep a document ID across press and release. A keyboard command can
 // retire a tab, change the active buffer or resize the strip in between.
 pub fn hit(w: *ws.Workspace, r: Layout, x: i64, y: i64) -> Hit {
-    if x < 0 || x >= r.right || y < 0 || y >= HEIGHT { return zeroed(Hit) }
+    if !ui.contains(r.area, x, y) { return zeroed(Hit) }
     let width = r.width
-    if x < r.plus && width > 0 {
-        let b = w.items[r.start + x / width]
-        let close = b == w.active && x % width >= width - CLOSE
-        return Hit { action: if close { Close } else { Select }, id: b.d.id }
+    let height = r.toolbar.tab_height
+    if width > 0 && height > 0 {
+        let i = if r.vertical { (y - r.area.y - r.offset - 4) / height } else { (x - r.area.x) / width }
+        let box = tab_box(r, i)
+        if i >= 0 && i < r.count && ui.contains(box, x, y) {
+            let b = w.items[r.start + i]
+            let close = !r.toolbar.hide_close && b == w.active && x >= box.x + box.width - CLOSE
+            return Hit { action: if close { Close } else { Select }, id: b.d.id }
+        }
     }
-    let action = if x >= r.commands { Commands } else if x >= r.buffers { Buffers }
-        else if x >= r.git { Git } else if x >= r.terminal { Terminal }
-        else if r.markdown >= 0 && x >= r.markdown && x < r.markdown + BUTTON { Markdown }
-        else if r.explorer >= 0 && x >= r.explorer && x < r.explorer + BUTTON { Explorer }
-        else if x < r.plus + BUTTON { New } else { Move }
-    Hit { action, id: if action == Markdown { w.active.d.id } else { 0 } }
+    for action in [New, Explorer, Markdown, Terminal, Git, Buffers, Commands] {
+        if ui.contains(action_box(r, action), x, y) {
+            return Hit { action, id: if action == Markdown { w.active.d.id } else { 0 } }
+        }
+    }
+    Hit { action: Move, id: 0 }
 }

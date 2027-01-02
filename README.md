@@ -1,4 +1,4 @@
-# Jem 0.11.0
+# Jem 0.12.0
 
 [Manual](https://jihoop-lang.github.io/jem/) · [Korean](README.ko.md) · [Try an extension](examples/init.jhp) · [Test plan](tests/main.jhp)
 
@@ -20,7 +20,7 @@ failed and review the compiler's suggestion before changing it.
 ## Install with Jihoop
 
 Put Git and [Jihoop main](https://github.com/jihoop-lang/jihoop/tree/main)
-on `PATH` to install or build Jem 0.11.0.
+on `PATH` to install or build Jem 0.12.0.
 To install directly from Git, run `jihoop install jem` or
 `jihoop install https://github.com/jihoop-lang/jem.git`.
 To install your checkout, run these commands inside it.
@@ -64,6 +64,19 @@ Set `JEM_FONT` to a monospaced TrueType file to change the primary face.
 For extra emoji, set `JIHOOP_GUI_EMOJI_FONT` to a TrueType outline file or
 enable system fonts through PangoCairo with `JIHOOP_GUI_SYSTEM_EMOJI=1`. Run
 `jihoop test emoji/terminal` on a private jway display to check color and copying.
+
+## Themes
+
+Use `--theme NAME|FILE` for one window or save `~/.config/jem/theme.json`.
+`--check-theme NAME|FILE` validates a profile without a display.
+`apps.jem` controls layout, and `parts` changes how tabs, toolbar buttons and
+commands are drawn. Changing the shared base leaves Jem's layout settings alone.
+
+Use **Alt+X** → `load-theme` to choose a name or file, then `reload-theme`
+to apply edits. **F5** in the editor also
+reloads trusted extensions. [Read the theme guide](docs/appearance.md)
+for profile lookup, icon files and all editor options. Run `jihoop test appearance`
+for layout and reload tests or `jihoop test themes_ui` for private display tests.
 
 ## Markdown preview
 
@@ -395,7 +408,7 @@ paste and the edits queued behind it. The wait ends after five seconds.
 | Tab, Shift+Tab | Indent selected lines, unindent the selection or current line |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
-| Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
+| Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration and theme |
 | Enter, Shift+Enter | Indent a new Jihoop line, insert a plain line break |
 | F12, Ctrl+F12 | [Go to a symbol's definition or its type definition](#jihoop-language-server) |
 | Shift+F12 | [Find references in checked files](#jihoop-language-server) |
@@ -504,7 +517,7 @@ batch after 32,768 changes or 16 MiB of change data.
 
 ## Write commands
 
-Jem 0.11.0 keeps the typed callbacks introduced in 0.4.0. If you are
+Jem 0.12.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
 `command(jem, name, callback)`. Use Jihoop main to run them.

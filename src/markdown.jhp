@@ -3,8 +3,8 @@
 // bounded copy and builds a display list for the latest requested width.
 import gui as ui
 import gui.icons as icons
-import gui.design { CANVAS, PANEL, CONTROL, RULE, TEXT, SECONDARY, QUIET, HOVER, GREEN, SELECTION,
-                    ON_ACCENT, YELLOW, RADIUS }
+import gui.theme as th
+import "colors.jhp" as ink
 import jterm
 import markdown as md
 import tui
@@ -35,10 +35,11 @@ struct Snapshot {
 
 struct Job {
     thread: thread.Thread, source: *Snapshot, old: *images.Gallery
-    width: i64, pixels: i64, faces: layout.Faces, page: *layout.Page
+    width: i64, pixels: i64, faces: layout.Faces, page: *layout.Page, colors: ink.Palette
 }
 
 pub struct State {
+    private colors: ink.Palette
     private window: *ui.Window, private job: Job, private obsolete: bool
     private source: *Snapshot, private page: *layout.Page, private failed: bool
     private area: ui.Rect, private position: i64
@@ -46,6 +47,15 @@ pub struct State {
 }
 
 pub fn busy(s: *State) -> bool { thread.joinable(&s.job.thread) }
+
+// A page owns both its measured faces and the colors used to classify
+// source runs. Keep text selection across recoloring and font reflow.
+pub fn recolor(s: *State, colors: ink.Palette) {
+    if s.colors == colors { return }
+    s.colors = colors
+    s.area = zeroed(ui.Rect)
+    if busy(s) { s.obsolete = true }
+}
 
 pub fn pixels(v: *View) -> i64 { layout.BASE + v.zoom }
 pub fn percent(v: *View) -> i64 { (pixels(v) * 100 + layout.BASE / 2) / layout.BASE }
@@ -71,7 +81,7 @@ fn worker(j: *Job) {
     }
     let a = mem.arena()
     let gallery = images.gallery(a, src.path)
-    j.page = layout.build(a, src.tree, src.data, j.width, j.pixels, j.faces, gallery, j.old)
+    j.page = layout.build(a, src.tree, src.data, j.width, j.pixels, j.faces, &j.colors, gallery, j.old)
     if src.clipped { j.page.clipped = true }
 }
 
@@ -83,14 +93,17 @@ fn matches(src: *Snapshot, d: *doc.Doc, path: *u8) -> bool {
 fn request(s: *State, d: *doc.Doc, path: *u8, width: i64, font_size: i64, faces: layout.Faces) {
     let j = &s.job
     if busy(s) {
-        s.obsolete = !matches(j.source, d, path) || j.width != width || j.pixels != font_size
+        s.obsolete = !matches(j.source, d, path) || j.width != width || j.pixels != font_size ||
+            j.faces != faces || j.colors != s.colors
         return
     }
     let reuse = matches(s.source, d, path)
-    if reuse && s.page.width == width && s.page.pixels == font_size { return }
+    if reuse && s.page.width == width && s.page.pixels == font_size &&
+       s.page.faces == faces && s.page.colors == s.colors { return }
     j.width = width
     j.pixels = font_size
     j.faces = faces
+    j.colors = s.colors
     j.old = if s.page == null { null } else { s.page.gallery }
     if reuse {
         // Zoom and dividers change wrapping without changing the syntax tree.
@@ -250,9 +263,11 @@ fn follow(v: *View, p: *layout.Page, point: i64, height: i64) {
 pub fn prepare(s: *State, v: *View, d: *doc.Doc, path: *u8, area: ui.Rect,
                regular: *ui.Face, bold: *ui.Face) -> *layout.Page {
     if !v.enabled || area.width < 100 || area.height <= HEADER { return null }
-    request(s, d, path, area.width, pixels(v), layout.Faces { regular, bold })
+    if s.colors.ui.font_size == 0 { s.colors = ink.colors(th.iris()) }
+    let faces = layout.Faces { regular, bold }
+    request(s, d, path, area.width, pixels(v), faces)
     s.area = zeroed(ui.Rect)
-    if s.source == null || s.source.id != d.id { return null }
+    if s.source == null || s.source.id != d.id || s.page.colors != s.colors || s.page.faces != faces { return null }
     if matches(s.source, d, path) && s.page.width == area.width && s.page.pixels == pixels(v) {
         v.scroll += s.shift
         s.shift = 0
@@ -381,16 +396,16 @@ pub fn draw(s: *State, v: *View, d: *doc.Doc, path: *u8, w: *ui.Window, area: ui
     if !v.enabled || area.width < 100 || area.height <= HEADER { return true }
     s.window = w
     let p = prepare(s, v, d, path, area, regular, bold)
-    var c = Canvas { w, fonts, faces: layout.Faces { regular, bold }, right: area.x + area.width - 3,
+    var c = Canvas { w, fonts, colors: &s.colors, faces: layout.Faces { regular, bold }, right: area.x + area.width - 3,
                      first: first(s), last: if selected(s, d) { last(s) } else { 0 } }
     if !toolbar(&c, s, d, p, area, tools) { return false }
     let panel = ui.rect(area.x, area.y + HEADER, area.width, area.height - HEADER)
-    if !ui.fill(w, panel, CANVAS) || !ui.clip(w, panel) { return false }
+    if !ui.fill(w, panel, c.colors.ui.background) || !ui.clip(w, panel) { return false }
     var ok = true
     if s.failed || p == null || p.runs.len == 0 {
         let msg = if s.failed { "Preview unavailable" } else if p == null { "Preparing preview…" }
                   else { "Start typing Markdown" }
-        ok = caption(&c, panel.x + 18, panel.y + 14, msg, QUIET, false)
+        ok = caption(&c, panel.x + 18, panel.y + 14, msg, c.colors.quiet, false)
     } else { ok = content(&c, p, v, panel) }
     ui.unclip(w) && ok
 }

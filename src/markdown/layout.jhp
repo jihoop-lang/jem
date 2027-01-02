@@ -2,7 +2,7 @@
 // the Vulkan window, glyph atlas and editor buffer stay on the UI thread.
 import gui as ui
 import gui.font.mod as font
-import gui.design { CANVAS, PANEL, CONTROL, RULE, TEXT, SECONDARY, QUIET, BLUE, ACCENT, VIOLET, CYAN, GREEN, YELLOW }
+import "../colors.jhp" as ink
 import markdown as md
 import tui
 import std.arena as mem
@@ -37,6 +37,7 @@ pub struct Run {
 pub struct Group { first: i64, end: i64, top: i64, bottom: i64 }
 
 pub struct Page {
+    colors: ink.Palette
     a: *mem.Arena, width: i64, height: i64, pixels: i64, faces: Faces
     runs: *vec.Vec(*Run), groups: *vec.Vec(Group), clipped: bool
     plain: *mem.Buffer, text_top: i64, text_bottom: i64, private pending_break: bool
@@ -223,7 +224,7 @@ fn image(f: *Flow, n: *md.Node, s: Style) {
     f.x += 21
     f.space = false
     var label = s
-    label.color = SECONDARY
+    label.color = p.colors.ui.muted
     if n.first != null { inlines(f, n.first, label) }
     else { emit(f, label, "Image", 5, n.start, false) }
 }
@@ -240,7 +241,7 @@ fn inlines(f: *Flow, first: *md.Node, base: Style) {
             s.mono = true
             s.code = true
             s.pixels = max(px(f.page, 13), s.pixels - px(f.page, 1))
-            s.color = if n.kind == md.Math { VIOLET } else { CYAN }
+            s.color = if n.kind == md.Math { f.page.colors.math } else { f.page.colors.code }
             literal(f, n, s)
         } else {
             if n.kind == md.Strong { s.bold = true }
@@ -248,7 +249,7 @@ fn inlines(f: *Flow, first: *md.Node, base: Style) {
             if n.kind == md.Strikethrough { s.strike = true }
             if n.kind == md.Link {
                 s.link = true
-                s.color = BLUE
+                s.color = f.page.colors.link
                 s.fragment = anchors.fragment(f.page.a, n.destination)
             }
             inlines(f, n.first, s)
@@ -264,7 +265,7 @@ fn paragraph(p: *Page, n: *md.Node, x: i64, y: i64, right: i64, color: i64) -> i
         if y > 22 { top += 5 }
         anchors.add(p.a, &p.headings, n, top)
         s.bold = true
-        s.color = TEXT
+        s.color = p.colors.heading
         s.pixels = px(p, if n.level == 1 { 28 } else if n.level == 2 { 23 }
                       else if n.level == 3 { 20 } else if n.level == 4 { 18 } else { BASE })
     }
@@ -272,7 +273,7 @@ fn paragraph(p: *Page, n: *md.Node, x: i64, y: i64, right: i64, color: i64) -> i
     inlines(&f, n.first, s)
     if f.x != x || f.y == top { newline(&f) }
     if n.kind == md.Heading && n.level == 1 {
-        shape(p, Rule, x, f.y + 6, right - x, 1, RULE)
+        shape(p, Rule, x, f.y + 6, right - x, 1, p.colors.ui.edge)
         f.y += 10
     }
     f.y
@@ -281,9 +282,10 @@ fn paragraph(p: *Page, n: *md.Node, x: i64, y: i64, right: i64, color: i64) -> i
 include "blocks.jhp"
 
 pub fn build(a: *mem.Arena, tree: *md.Document, raw: *u8, width: i64, pixels: i64, faces: Faces,
-             gallery: *images.Gallery, old: *images.Gallery) -> *Page {
+             colors: *ink.Palette, gallery: *images.Gallery, old: *images.Gallery) -> *Page {
     let p = mem.alloc_one(Page, a)
     p.a = a
+    p.colors = *colors
     p.width = width
     p.pixels = pixels
     p.plain = mem.buffer(a)
@@ -295,7 +297,7 @@ pub fn build(a: *mem.Arena, tree: *md.Document, raw: *u8, width: i64, pixels: i6
     p.runs = vec.new(*Run, a)
     p.groups = vec.new(Group, a)
     let margin = max((width - px(p, 780)) / 2, if width >= 430 { 26 } else { 18 })
-    p.height = blocks(p, tree.root.first, margin, 18, width - margin, TEXT, px(p, 12)) + 24
+    p.height = blocks(p, tree.root.first, margin, 18, width - margin, p.colors.ui.text, px(p, 12)) + 24
     p.previous = null
     var first = 0
     while first < p.runs.len {

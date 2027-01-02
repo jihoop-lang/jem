@@ -25,6 +25,7 @@ pub fn finish(e: *ed.Editor) {
     mdview.close(&e.preview)
     ed.release_picker(e)
     ws.close(&e.buffers)
+    ed.release_theme(e)
     mem.release(e.temp)
     mem.release(e.buffers.arena)
 }

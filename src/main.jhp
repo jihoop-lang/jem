@@ -14,11 +14,11 @@ import std.arena as mem
 import std.bytes { equal }
 import std.env
 import std.io { put, print, println }
-import std.string { append, view as bytes, to_c }
+import std.string { append, view as bytes, to_c, from_c }
 import libjihoop.linux *
 
 fn usage() -> *u8 {
-    "Usage: jem [--buffer-title] [--explorer] [--markdown-preview] [--git] [--safe-mode] [--lsp] [--lsp-stream FILE|-] [--] [DIR] [FILE ...]\n       jem --check-config FILE  (load trusted Jihoop configuration without a display)\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+E toggle file explorer   --explorer opens the current folder   DIR sets the explorer root\nCtrl+Shift+M toggle Markdown preview   --markdown-preview opens it on the active text tab\nF11 fullscreen Markdown preview   Esc return   Drag to select   Ctrl+C copy\nCtrl+wheel zoom source or preview   Ctrl+0 reset zoom\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+F find in this buffer   Alt+F find in open text buffers\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--lsp checks Jihoop. F12 definition   Ctrl+F12 type definition (if supported)\nAlt+Left back   Alt+Right forward through code locations\nAlt+I callers   Alt+O callees   Enter definition   Shift+Enter call site\nShift+F12 find references   Ctrl+Shift+O file symbols or Markdown outline\nCtrl+T workspace symbols   Ctrl+Shift+F format   F2 rename\nF1 hover   Ctrl+Space completion\nCtrl+Shift+Space show active parameter, repeat to cycle signatures\nCtrl+. quick-fix for the first .jhp error   Enter apply   Esc cancel\n--buffer-title shows the active buffer name and unsaved changes in the window title.\n--safe-mode disables extensions and the live language server. --lsp-stream reads framed JSON-RPC notifications.\n"
+    "Usage: jem [--theme NAME|FILE] [--buffer-title] [--explorer] [--markdown-preview] [--git] [--safe-mode] [--lsp] [--lsp-stream FILE|-] [--] [DIR] [FILE ...]\n       jem --check-theme NAME|FILE  (validate a static profile without a display)\n       jem --check-config FILE  (load trusted Jihoop configuration without a display)\n\nCtrl+O open   Ctrl+S save   Ctrl+Q quit   Alt+X commands\nAlt+E toggle file explorer   --explorer opens the current folder   DIR sets the explorer root\nCtrl+Shift+M toggle Markdown preview   --markdown-preview opens it on the active text tab\nF11 fullscreen Markdown preview   Esc return   Drag to select   Ctrl+C copy\nCtrl+wheel zoom source or preview   Ctrl+0 reset zoom\nAlt+G workspace-git   --git opens Git for the working directory and its children\nCtrl+F find in this buffer   Alt+F find in open text buffers\nCtrl+N new buffer   Alt+B buffers   Ctrl+Tab next   Ctrl+Shift+Tab previous\nCtrl+W close text or image   Ctrl+Shift+W close any buffer\nCtrl+` switch editor/terminal   Ctrl+Shift+` show/hide terminal panel\nCtrl+Shift+T new terminal   Ctrl+Shift+C/V terminal copy/paste\nAlt+X rename-buffer or save-all-buffers   Ctrl+Enter evaluate   F5 reload config and theme\nAlt+X load-theme, reload-theme, theme-iris or theme-light\nImages: +/- zoom   0 fit   1 actual size   Space pause GIF   Drag or arrows pan\n--lsp checks Jihoop. F12 definition   Ctrl+F12 type definition (if supported)\nAlt+Left back   Alt+Right forward through code locations\nAlt+I callers   Alt+O callees   Enter definition   Shift+Enter call site\nShift+F12 find references   Ctrl+Shift+O file symbols or Markdown outline\nCtrl+T workspace symbols   Ctrl+Shift+F format   F2 rename\nF1 hover   Ctrl+Space completion\nCtrl+Shift+Space show active parameter, repeat to cycle signatures\nCtrl+. quick-fix for the first .jhp error   Enter apply   Esc cancel\n--buffer-title shows the active buffer name and unsaved changes in the window title.\n--safe-mode disables extensions and the live language server. --lsp-stream reads framed JSON-RPC notifications.\n"
 }
 
 fn error(s: *u8) -> i64 { put(2, "jem: "); put(2, s); put(2, "\n"); 1 }
@@ -87,7 +87,8 @@ fn loop(e: *ed.Editor, last_title: *mem.Buffer) -> i64 {
         let idle_wait = ed.idle_wait(e, now)
         if notice != null {
             if b.d.version != version { b.follow = true; e.confirm = 0 }
-            if e.confirm == 0 { e.notice = notice; dismiss = 0 }
+            let theme_issue = e.notice != null && e.notice == e.theme_notice.data && equal(notice, "Extensions ready")
+            if e.confirm == 0 && !theme_issue { e.notice = notice; dismiss = 0 }
             e.dirty = true
         }
         if e.notice == null || e.confirm != 0 { dismiss = 0 }
@@ -99,6 +100,7 @@ fn loop(e: *ed.Editor, last_title: *mem.Buffer) -> i64 {
         }
         let searching = ed.scan_open_buffers(e)
         if ed.image_wait(e, now) == 0 || ed.picker_wait(e, now) == 0 { e.dirty = true }
+        let moving = ed.animate_header(e, now)
         if e.dirty && now >= frame {
             if last_title != null {
                 let text = ws.window_title(e.temp, e.buffers.active)
@@ -114,7 +116,7 @@ fn loop(e: *ed.Editor, last_title: *mem.Buffer) -> i64 {
             // Give queued input and PTY output a turn before repainting.
             let shown = os_millis()
             if frame <= shown { frame = shown + 1 }
-            e.dirty = false
+            e.dirty = moving
         }
         var wait = if e.dirty { frame - now } else { ed.image_wait(e, os_millis()) }
         let picker_wait = ed.picker_wait(e, os_millis())
@@ -156,7 +158,7 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
     if !ui.open_app(w, "io.github.jihoop-lang.jem", "Jem", 980, 660, entries) {
         return error("Could not open a Wayland window with Vulkan")
     }
-    if !ui.minimum(w, 360, 180) || !ui.enable_keyboard(w) || !view.fonts(e, entries) {
+    if !ui.minimum(w, 360, 180) || !ui.enable_keyboard(w) {
         return error("Check fonts and libxkbcommon")
     }
     ui.enable_text_input(w, ui.PlainText)
@@ -165,6 +167,7 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
         lsp.init(&e.language, entries, e.host.runtime)
         ed.run(e, "reload-config")
     }
+    if !ed.start_theme(e) { return error("Cannot initialize the editor theme and fonts") }
     if input != null {
         var fd = 0
         if !equal(input, "-") {
@@ -181,12 +184,19 @@ fn open(e: *ed.Editor, a: *mem.Arena, entries: **u8, paths: **u8, count: i64, in
     if folder != null { ed.open_explorer(e, folder, count == 0) }
     if markdown { ed.run(e, "toggle-markdown-preview") }
     if git { ed.run(e, "workspace-git") }
+    if e.notice == null && e.theme_notice.len > 0 { e.notice = mem.as_c_string(e.theme_notice) }
     loop(e, if buffer_title { mem.buffer(a) } else { null })
 }
 
 fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     if argc == 3 && equal(argv[1], "--check-config") {
         return check_config(a, argv + argc + 1, argv[2])
+    }
+    if argc == 3 && equal(argv[1], "--check-theme") && argv[2][0] != 0 && argv[2][0] != '-' {
+        let message = ed.check_theme(a, argv + argc + 1, str(from_c(argv[2])))
+        if message.len > 0 { return error(to_c(a, message)) }
+        println("Theme OK")
+        return 0
     }
     let paths = mem.alloc_array(*u8, a, argc)
     var count = 0
@@ -197,6 +207,7 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     var folder: *u8 = null
     var buffer_title = false
     var language = false
+    var theme: str = ""
     var flags = true
     var i = 1
     while i < argc {
@@ -208,7 +219,11 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
             return 0
         }
         if flags && equal(arg, "--") { flags = false }
-        else if flags && equal(arg, "--safe-mode") { safe = true }
+        else if flags && equal(arg, "--theme") && i + 1 < argc && theme.len == 0 &&
+                argv[i + 1][0] != 0 && argv[i + 1][0] != '-' {
+            i += 1
+            theme = str(from_c(argv[i]))
+        } else if flags && equal(arg, "--safe-mode") { safe = true }
         else if flags && equal(arg, "--buffer-title") { buffer_title = true }
         else if flags && equal(arg, "--git") { git = true }
         else if flags && equal(arg, "--explorer") { folder = "." }
@@ -228,6 +243,7 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     let e = mem.alloc_one(ed.Editor, a)
     ed.init(e, a)
     e.safe = safe
+    e.theme_choice = theme
     e.language.enabled = language && !safe
     let rc = open(e, a, argv + argc + 1, files, count, input, git, buffer_title, folder, markdown)
     ed.close_panel(e)
@@ -242,6 +258,7 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     ext.close(&e.host)
     ed.release_picker(e)
     ws.close(&e.buffers)
+    ed.release_theme(e)
     ui.close(&e.window)
     mem.release(e.temp)
     rc

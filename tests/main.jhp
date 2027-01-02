@@ -26,3 +26,5 @@ pub import "panels.jhp" as panels
 pub import "modes.jhp" as modes
 // Source face transport, validation and alignment through edits.
 pub import "faces.jhp" as faces
+// Theme validation, independent editors and shared input layout.
+pub import "appearance.jhp" as appearance

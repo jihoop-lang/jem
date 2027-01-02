@@ -15,6 +15,9 @@ jihoop run -e 'fn square(n) = n * n; println([for n in 1..=4 => square(n)])'
 `[1, 4, 9, 16]`이 출력됩니다. `4`를 `5`로 바꿔 다시 실행해 보세요.
 수업을 이어 가려면 `jihoop learn --ko`를 입력하세요.
 
+[Jem 테마](appearance.md)에서 `terminal_panel`로 패널을 오른쪽으로
+옮기거나 `terminal_theme`으로 내장 터미널의 테마를 따로 지정할 수 있습니다.
+
 ## 포커스와 세션
 
 | 키 또는 버튼 | 동작 | Alt+X 명령 |

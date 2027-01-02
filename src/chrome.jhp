@@ -1,50 +1,131 @@
-// Included by view.jhp. Tab geometry and input share tabs.layout and tabs.hit.
+// Every button consumes a box from tabs.jhp. The decorative key can move
+// within that box while pointer routing continues to use its full area.
 fn pointed(e: *Editor, box: ui.Rect) -> bool {
     e.hovering && e.focused && ui.contains(box, e.pointer_x, e.pointer_y)
 }
 
-fn tab(e: *Editor, b: *ws.Buffer, x: i64, width: i64, hot: tabs.Hit) -> bool {
-    let w = &e.window
-    let active = e.buffers.active == b && e.prompt != GIT && e.prompt != MESSAGE
-    let hover = hot.id == b.d.id && hot.action == tabs.Select
-    let color = if active || hover { TEXT } else { SECONDARY }
-    let selected = if e.focused { ACCENT } else { QUIET }
-    if active {
-        if !ui.fill(w, ui.rect(x, 0, width, tabs.HEIGHT), CANVAS) ||
-           !ui.fill(w, ui.rect(x, 0, width, 2), selected) { return false }
-        let close = ui.rect(x + width - tabs.CLOSE, 0, tabs.CLOSE, tabs.HEIGHT)
-        let over = hot.action == tabs.Close
-        if over && !ui.rounded(w, ui.rect(close.x + 3, 7, 22, 22), RADIUS, HOVER) { return false }
-        if !icons.draw(w, icons.Close, close, if over { TEXT } else { QUIET }) { return false }
-    } else if hover && !ui.fill(w, ui.rect(x, 0, width, tabs.HEIGHT - 1), CONTROL) { return false }
-    if !ui.fill(w, ui.rect(x + width - 1, 0, 1, tabs.HEIGHT), RULE) { return false }
-    let marked = ws.modified(b) || b.terminal != null
-    if marked {
-        let dot = if b.terminal == null { YELLOW } else if b.terminal.ended { QUIET } else { GREEN }
-        if !ui.rounded(w, ui.rect(x + 12, 15, 6, 6), 3, dot) { return false }
-    }
-    let start = if marked { 26 } else { 14 }
-    let room = width - start - (if active { tabs.CLOSE + 4 } else { 12 })
-    let name = tabs.shorten(e.temp, ws.name(b), room / CELL, false)
-    cells(e, x + start, (tabs.HEIGHT - CH) / 2, name, color, if active { e.strong } else { e.small })
+fn surface(e: *Editor, box: ui.Rect) -> bool {
+    let t = e.colors.ui
+    if t.gradients.surface.enabled { return th.paint_fill(&e.window, box, 0, t, t.surface) }
+    ui.fill(&e.window, box, t.surface)
 }
 
-fn action_button(e: *Editor, x: i64, width: i64, action: tabs.Action, hot: tabs.Hit) -> bool {
+fn inset(r: ui.Rect, n: i64) -> ui.Rect {
+    ui.rect(r.x + n, r.y + n, r.width - 2 * n, r.height - 2 * n)
+}
+
+fn key_travel(e: *Editor, action: tabs.Action, id: i64, pressed: bool) -> i64 {
+    if pressed { return 1000 }
+    let h = &e.spring
+    if h.key.action == action && (id == 0 || h.key.id == id) { h.travel } else { 0 }
+}
+
+fn part_flags(e: *Editor, hover: bool, pressed: bool, selected: bool) -> i64 {
+    var flags = if e.focused { th.FOCUSED } else { 0 }
+    if hover { flags = flags | th.HOVER }
+    if pressed { flags = flags | th.PRESSED }
+    if selected { flags = flags | th.SELECTED }
+    flags
+}
+
+fn tab(e: *Editor, b: *ws.Buffer, box: ui.Rect, hot: tabs.Hit, vertical: bool) -> bool {
     let w = &e.window
+    let t = e.colors.ui
+    let active = e.buffers.active == b && e.prompt != GIT && e.prompt != MESSAGE
+    let hover = hot.id == b.d.id && hot.action == tabs.Select
+    let selected = if e.focused { t.accent } else { e.colors.quiet }
+    let pressed = hover && e.press.action == tabs.Select && e.press.id == b.d.id
+    var color = if active || hover { t.text } else { t.muted }
+    let flags = part_flags(e, hover, pressed, active) | (if ws.modified(b) { th.ACCENT } else { 0 })
+    let paint = th.part(w, "jem.tab", box, t, flags)
+    if !paint.ok { return false }
+    var face = paint.content
+    if paint.styled {
+        if paint.ink >= 0 { color = paint.ink }
+    } else if e.options.tab_indicator == appearance.Raised {
+        let key = inset(box, 2)
+        let fill = if active { t.selected } else if hover { t.hover } else { t.raised }
+        let travel = key_travel(e, tabs.Select, b.d.id, pressed)
+        if !th.draw_plate(w, key, t, fill, travel) { return false }
+        face = th.key_face(key, t, travel)
+    } else if e.options.tab_indicator == appearance.Line {
+        if (hover || active) && !ui.fill(w, box, if active { t.selected } else { t.hover }) { return false }
+        if active {
+            let mark = if vertical { ui.rect(box.x, box.y + 6, 3, box.height - 12) }
+                else { ui.rect(box.x + 6, box.y + box.height - 2, box.width - 12, 2) }
+            if !ui.fill(w, mark, selected) { return false }
+            color = t.accent
+        }
+    } else if e.options.tab_indicator == appearance.Block {
+        if active {
+            let mark = if vertical { ui.rect(box.x, box.y, 2, box.height) }
+                else { ui.rect(box.x, box.y, box.width, 2) }
+            if !ui.fill(w, box, t.background) || !ui.fill(w, mark, selected) { return false }
+        } else if hover && !ui.fill(w, ui.rect(box.x, box.y, box.width, box.height - 1), t.raised) { return false }
+        let edge = if vertical { ui.rect(box.x, box.y + box.height - 1, box.width, 1) }
+            else { ui.rect(box.x + box.width - 1, box.y, 1, box.height) }
+        if !ui.fill(w, edge, t.edge) { return false }
+    }
+    // The close affordance stays in its own hit target even if a custom
+    // content inset changes the available width for the filename.
+    let show_close = active && !e.options.toolbar.hide_close
+    var right = face.x + face.width
+    if show_close {
+        let close = ui.rect(box.x + box.width - tabs.CLOSE, box.y, tabs.CLOSE, box.height)
+        if right > close.x - 4 { right = close.x - 4 }
+        let over = hot.action == tabs.Close
+        if over && !ui.rounded(w, ui.rect(close.x + 3, close.y + (close.height - 22) / 2, 22, 22), t.radius, t.hover) { return false }
+        if !icons.draw(w, icons.Close, close, if over { t.text } else if paint.ink >= 0 { paint.ink } else { e.colors.quiet }) { return false }
+    } else { right -= 12 }
+    if face.height <= 0 || right - face.x < 18 { return true }
+    if paint.styled && !ui.clip(w, face) { return false }
+    let marked = ws.modified(b) || b.terminal != null
+    if marked {
+        let dot = if b.terminal == null { e.colors.yellow } else if b.terminal.ended { e.colors.quiet } else { e.colors.green }
+        if !ui.rounded(w, ui.rect(face.x + 12, face.y + (face.height - 6) / 2, 6, 6), 3, dot) { return false }
+    }
+    let start = if marked { 26 } else { 14 }
+    let room = right - face.x - start
+    let name = tabs.shorten(e.temp, ws.name(b), room / CELL, false)
+    let ok = cells(e, face.x + start, face.y + (face.height - CH) / 2, name, color, if active { e.strong } else { e.small })
+    (!paint.styled || ui.unclip(w)) && ok
+}
+
+fn action_button(e: *Editor, box: ui.Rect, action: tabs.Action, hot: tabs.Hit) -> bool {
+    if box.width <= 0 { return true }
+    let w = &e.window
+    let t = e.colors.ui
     let hover = hot.action == action
     let selected = (action == tabs.Git && (e.prompt == GIT || e.prompt == MESSAGE)) ||
         (action == tabs.Explorer && e.tree.shown && e.sides.panel.storage == null && e.prompt != GIT && e.prompt != MESSAGE) ||
         (action == tabs.Markdown && e.buffers.active.markdown.enabled && e.prompt != GIT && e.prompt != MESSAGE) ||
         (action == tabs.Commands && e.prompt == COMMAND) || (action == tabs.Buffers && e.prompt == BUFFERS)
-    if hover && !ui.rounded(w, ui.rect(x + 3, 4, width - 6, tabs.HEIGHT - 8), RADIUS,
-        if e.press.action == action { HOVER } else { CONTROL }) { return false }
-    if selected && !ui.fill(w, ui.rect(x + 4, 0, width - 8, 2), ACCENT) { return false }
-    let color = if selected { ACCENT } else if hover { TEXT } else { SECONDARY }
+    let pressed = hover && e.press.action == action
+    let paint = th.part(w, "jem.tool", box, t, part_flags(e, hover, pressed, selected))
+    if !paint.ok { return false }
+    var face = paint.content
+    if !paint.styled && e.options.raised_controls {
+        let key = inset(box, 2)
+        let fill = if selected { t.selected } else if hover { t.hover } else { t.surface }
+        let travel = key_travel(e, action, 0, pressed)
+        if !th.draw_plate(w, key, t, fill, travel) { return false }
+        face = th.key_face(key, t, travel)
+    } else if !paint.styled {
+        if hover && !ui.rounded(w, ui.rect(box.x + 3, box.y + 4, box.width - 6, box.height - 8), t.radius,
+            if pressed { t.hover } else { t.raised }) { return false }
+        if selected && !ui.fill(w, ui.rect(box.x + 4, box.y, box.width - 8, 2), t.accent) { return false }
+    }
+    if face.width < 18 || face.height < 16 { return true }
+    let color = if paint.ink >= 0 { paint.ink } else if selected { t.accent } else if hover { t.text } else { t.muted }
+    let caption = (action == tabs.Commands && box.width >= 108 && face.width >= 96) ||
+        (action == tabs.Buffers && box.width >= 58 && face.width >= 46)
+    let x = if caption { face.x } else { face.x + (face.width - tabs.BUTTON) / 2 }
+    let y = face.y + (face.height - tabs.HEIGHT) / 2
     if action == tabs.Markdown {
-        return ui.stroke(w, ui.rect(x + 9, 10, 18, 16), 2, 1.5, color) &&
-            ui.fill(w, ui.rect(x + 17, 11, 2, 14), color) &&
-            ui.fill(w, ui.rect(x + 21, 15, 4, 1), color) &&
-            ui.fill(w, ui.rect(x + 21, 18, 3, 1), color)
+        return ui.stroke(w, ui.rect(x + 9, y + 10, 18, 16), 2, 1.5, color) &&
+            ui.fill(w, ui.rect(x + 17, y + 11, 2, 14), color) &&
+            ui.fill(w, ui.rect(x + 21, y + 15, 4, 1), color) &&
+            ui.fill(w, ui.rect(x + 21, y + 18, 3, 1), color)
     }
     let icon = match action {
         tabs.New => icons.Add
@@ -54,29 +135,34 @@ fn action_button(e: *Editor, x: i64, width: i64, action: tabs.Action, hot: tabs.
         tabs.Buffers => icons.Buffers
         _ => icons.Search
     }
-    if !icons.draw(w, icon, ui.rect(x, 0, tabs.BUTTON, tabs.HEIGHT), color) { return false }
-    if width == tabs.BUTTON { return true }
+    let symbol = if paint.styled && !caption { face } else { ui.rect(x, y, tabs.BUTTON, tabs.HEIGHT) }
+    if !icons.draw(w, icon, symbol, color) { return false }
+    if !caption { return true }
     let text = if action == tabs.Commands { "Commands" } else { mem.int_string(e.temp, e.buffers.count) }
-    label(e, x + 32, (tabs.HEIGHT - CH) / 2, text, color)
+    if paint.styled && !ui.clip(w, face) { return false }
+    let ok = clipped(e, x + 32, y + (tabs.HEIGHT - CH) / 2, face.width - 34, text, color)
+    (!paint.styled || ui.unclip(w)) && ok
 }
 
 fn header(e: *Editor) -> bool {
     let w = &e.window
-    let r = tabs.layout(&e.buffers, w.width)
+    let r = strip(e)
+    let a = r.area
+    if a.width == 0 { return true }
+    let t = e.colors.ui
     let enabled = e.hovering && e.focused && (e.prompt == 0 || e.prompt == GIT || e.prompt == EXPLORER) && !e.dragging && !e.terminal_drag
     let hot = if enabled { tabs.hit(&e.buffers, r, e.pointer_x, e.pointer_y) } else { zeroed(tabs.Hit) }
-    if !ui.fill(w, ui.rect(0, 0, w.width, tabs.HEIGHT), PANEL) ||
-       !ui.fill(w, ui.rect(0, tabs.HEIGHT - 1, w.width, 1), RULE) { return false }
+    let line = if r.vertical { ui.rect(if a.x == 0 { a.width - 1 } else { a.x }, a.y, 1, a.height) }
+        else { ui.rect(a.x, if a.y == 0 { a.height - 1 } else { a.y }, a.width, 1) }
+    if !e.options.raised_controls && !surface(e, a) { return false }
+    if !ui.fill(w, line, t.edge) { return false }
     for i in 0..r.count {
-        if !tab(e, e.buffers.items[r.start + i], i * r.width, r.width, hot) { return false }
+        if !tab(e, e.buffers.items[r.start + i], tabs.tab_box(r, i), hot, r.vertical) { return false }
     }
-    action_button(e, r.plus, tabs.BUTTON, tabs.New, hot) &&
-        (r.explorer < 0 || action_button(e, r.explorer, tabs.BUTTON, tabs.Explorer, hot)) &&
-        (r.markdown < 0 || action_button(e, r.markdown, tabs.BUTTON, tabs.Markdown, hot)) &&
-        action_button(e, r.terminal, tabs.BUTTON, tabs.Terminal, hot) &&
-        action_button(e, r.git, tabs.BUTTON, tabs.Git, hot) &&
-        action_button(e, r.buffers, r.commands - r.buffers, tabs.Buffers, hot) &&
-        action_button(e, r.commands, w.width - r.commands, tabs.Commands, hot)
+    for action in [tabs.New, tabs.Explorer, tabs.Markdown, tabs.Terminal, tabs.Git, tabs.Buffers, tabs.Commands] {
+        if !action_button(e, tabs.action_box(r, action), action, hot) { return false }
+    }
+    true
 }
 
 fn binding(e: *Editor, name: *u8) -> *u8 {
@@ -92,7 +178,7 @@ fn action_hint(e: *Editor, title: *u8, name: *u8) -> *u8 {
 // Show complete filenames and the current keyboard binding on demand.
 fn hint(e: *Editor) -> *u8 {
     if !e.hovering || !e.focused || e.dragging || e.terminal_drag { return null }
-    if e.pointer_y >= e.window.height - tabs.FOOTER && e.pointer_x >= 0 && e.pointer_x < 24 && !e.safe {
+    if status_visible(e) && ui.contains(status_area(e), e.pointer_x, e.pointer_y) && e.pointer_x >= 0 && e.pointer_x < 24 && !e.safe {
         if e.host.busy {
             return if e.buffers.active.terminal != null { "Extension running" } else { "Extension running   Ctrl+G  Cancel" }
         }
@@ -101,7 +187,7 @@ fn hint(e: *Editor) -> *u8 {
         if key[0] == 0 { return mem.join(e.temp, state, "   Alt+X  reload-config") }
         return mem.join(e.temp, mem.join(e.temp, state, "   "), mem.join(e.temp, key, "  Reload"))
     }
-    if e.pointer_y >= tabs.HEIGHT {
+    if !ui.contains(frame(e).strip, e.pointer_x, e.pointer_y) {
         let area = panes(e).preview
         if area.width > 0 && e.prompt != GIT {
             if pointed(e, pane.preview_grip(area)) { return "Drag to resize preview" }
@@ -113,14 +199,12 @@ fn hint(e: *Editor) -> *u8 {
         }
         if sidebar_open(e) { return tree_hint(e) }
     }
-    if e.pointer_y < 0 || e.pointer_y >= tabs.HEIGHT { return null }
-    let r = tabs.layout(&e.buffers, e.window.width)
+    let r = strip(e)
     let hit = tabs.hit(&e.buffers, r, e.pointer_x, e.pointer_y)
     match hit.action {
         tabs.Select => {
-            let width = r.width
-            if width <= 0 { return null }
-            let b = e.buffers.items[r.start + e.pointer_x / width]
+            let b = ws.by_id(&e.buffers, hit.id)
+            if b == null { return null }
             if b.file.path[0] == 0 { ws.name(b) } else { b.file.path }
         }
         tabs.Close => action_hint(e, "Close buffer", "kill-buffer")
@@ -152,8 +236,8 @@ fn image_footer(e: *Editor, p: *picture.Picture, x: i64, y: i64) -> bool {
     let desc = if (tui.width(info, dims.len) + b.len + 3) * CELL <= room {
         mem.join(e.temp, mem.join(e.temp, info, "   "), value)
     } else { value }
-    if !label(e, x, y, desc, SECONDARY) { return false }
-    if p.paused && room >= 256 && !label(e, x + 190, y, "Paused", YELLOW) { return false }
+    if !label(e, x, y, desc, e.colors.ui.muted) { return false }
+    if p.paused && room >= 256 && !label(e, x + 190, y, "Paused", e.colors.yellow) { return false }
     let names: [5]*u8 = ["−", "Fit", "100%", "+", if p.paused { "Play" } else { "Pause" }]
     for i in picture.SMALLER..=picture.PLAY {
         let r = picture.control(p, bar, i)
@@ -161,10 +245,10 @@ fn image_footer(e: *Editor, p: *picture.Picture, x: i64, y: i64) -> bool {
         let active = (i == picture.FIT && p.zoom == 0) || (i == picture.ACTUAL && p.zoom == 100) ||
                      (i == picture.PLAY && p.paused)
         let hover = pointed(e, r)
-        if (active || hover) && !ui.fill(w, ui.rect(r.x, r.y + 1, r.width, r.height - 1), if hover { HOVER } else { CONTROL }) { return false }
+        if (active || hover) && !ui.fill(w, ui.rect(r.x, r.y + 1, r.width, r.height - 1), if hover { e.colors.ui.hover } else { e.colors.ui.raised }) { return false }
         let name = names[i]
         let left = r.x + (r.width - tui.width(name, length(name)) * CELL) / 2
-        if !label(e, left, y, name, if active { ACCENT } else if hover { TEXT } else { SECONDARY }) { return false }
+        if !label(e, left, y, name, if active { e.colors.ui.accent } else if hover { e.colors.ui.text } else { e.colors.ui.muted }) { return false }
     }
     true
 }
@@ -175,7 +259,7 @@ fn terminal_footer(e: *Editor, t: *jterm.Terminal, x: i64, y: i64) -> bool {
         mem.append_string(b, "Exit ")
         mem.append_int(b, t.status)
         mem.append_string(b, "    Enter  Restart")
-        return label(e, x, y, mem.as_c_string(b), YELLOW)
+        return label(e, x, y, mem.as_c_string(b), e.colors.yellow)
     }
     mem.append_int(b, t.grid.cols)
     mem.append_string(b, " × ")
@@ -183,15 +267,15 @@ fn terminal_footer(e: *Editor, t: *jterm.Terminal, x: i64, y: i64) -> bool {
     let dims = mem.as_c_string(b)
     let right = e.window.width - 14 - tui.width(dims, b.len) * CELL
     let title = if e.window.width >= 580 { "Terminal    Ctrl+`  Editor" } else { "Terminal" }
-    label(e, x, y, title, SECONDARY) && label(e, right, y, dims, TEXT)
+    label(e, x, y, title, e.colors.ui.muted) && label(e, right, y, dims, e.colors.ui.text)
 }
 
 fn language_footer(e: *Editor, x: i64, y: i64, room: i64) -> bool {
     let r = lsp.report(&e.language, &e.buffers)
-    if e.language.issue != null { return clipped(e, x, y, room, e.language.issue, YELLOW) }
+    if e.language.issue != null { return clipped(e, x, y, room, e.language.issue, e.colors.yellow) }
     if r != null && !r.ok {
         let error = if r.location_error != null { r.location_error } else { "LSP unavailable. Check JIHOOP and retry with F1." }
-        return clipped(e, x, y, room, error, YELLOW)
+        return clipped(e, x, y, room, error, e.colors.yellow)
     }
     if r != null && r.error[0] != 0 {
         let b = mem.buffer(e.temp)
@@ -200,10 +284,10 @@ fn language_footer(e: *Editor, x: i64, y: i64, room: i64) -> bool {
         mem.append_int(b, r.row + 1)
         mem.append_string(b, "  ")
         mem.append_string(b, r.error)
-        return clipped(e, x, y, room, mem.as_c_string(b), RED)
+        return clipped(e, x, y, room, mem.as_c_string(b), e.colors.red)
     }
     let status = if r == null || e.language.busy { "Jihoop    Checking…" } else { "Jihoop    LSP" }
-    clipped(e, x, y, room, status, SECONDARY)
+    clipped(e, x, y, room, status, e.colors.ui.muted)
 }
 
 fn stream_footer(e: *Editor, x: i64, y: i64, room: i64) -> bool {
@@ -218,50 +302,128 @@ fn stream_footer(e: *Editor, x: i64, y: i64, room: i64) -> bool {
     let failed = e.status < 0 || e.invalid > 0
     if failed { mem.append_string(b, "   Invalid input") }
     else if e.status == 1 { mem.append_string(b, "   EOF") }
-    clipped(e, x, y, room, mem.as_c_string(b), if failed { YELLOW } else { SECONDARY })
+    clipped(e, x, y, room, mem.as_c_string(b), if failed { e.colors.yellow } else { e.colors.ui.muted })
 }
 
-fn text_footer(e: *Editor, b: *ws.Buffer, x: i64, y: i64) -> bool {
-    let d = &b.d
-    let size = e.window.width
-    let cursor = mem.buffer(e.temp)
-    mem.append_string(cursor, "Ln ")
-    mem.append_int(cursor, d.row + 1)
-    mem.append_string(cursor, ", Col ")
-    mem.append_int(cursor, doc.column(d) + 1)
-    var right = size - 14 - cursor.len * CELL
-    if !label(e, right, y, mem.as_c_string(cursor), TEXT) { return false }
-    if e.pixels != FONT_SIZE && right >= 195 {
-        let scale = mem.join(e.temp, mem.int_string(e.temp, (100 * e.pixels + FONT_SIZE / 2) / FONT_SIZE), "%")
-        right -= 20 + length(scale) * CELL
-        if !label(e, right, y, scale, SECONDARY) { return false }
-    }
-    if right >= 428 {
-        let ending = if doc.use_crlf(d) { "UTF-8   CRLF" } else { "UTF-8   LF" }
-        right -= 24 + length(ending) * CELL
-        if !label(e, right, y, ending, SECONDARY) { return false }
-    }
-    if right >= 440 && d.point != d.mark {
-        let n = doc.last(d) - doc.first(d)
-        let selected = mem.join(e.temp, mem.int_string(e.temp, n), if n == 1 { " byte selected" } else { " bytes selected" })
-        right -= 24 + length(selected) * CELL
-        if !label(e, right, y, selected, SECONDARY) { return false }
-    }
-    let room = right - x - 20
-    if e.language.enabled && lsp.supported(b) { return language_footer(e, x, y, room) }
-    if e.watching { return stream_footer(e, x, y, room) }
+fn document_mode(e: *Editor, b: *ws.Buffer) -> *u8 {
     let current = e.host.active.current
     let markdown = (current != null && equal(current, "markdown")) ||
         has_suffix(b.file.path, ".md") || has_suffix(b.file.path, ".markdown") || b.markdown.enabled
-    let mode = if current != null && equal(current, "jihoop") { "Jihoop" }
+    if current != null && equal(current, "jihoop") { "Jihoop" }
         else if current != null && equal(current, "markdown") { "Markdown" }
         else if current != null && !equal(current, "text") { current }
         else if has_suffix(b.file.path, ".jhp") { "Jihoop" }
         else if markdown { "Markdown" }
         else if b.file.path[0] == 0 { "Scratch" } else { "Plain text" }
+}
+
+fn item_text(e: *Editor, b: *ws.Buffer, item: appearance.Item) -> *u8 {
+    let d = &b.d
+    match item {
+        appearance.Mode => {
+            let mode = document_mode(e, b)
+            if e.safe { mem.join(e.temp, mode, " · Safe") } else { mode }
+        }
+        appearance.File => ws.name(b)
+        appearance.Modified => if ws.modified(b) { "Modified" } else { "" }
+        appearance.Encoding => if doc.use_crlf(d) { "UTF-8 CRLF" } else { "UTF-8 LF" }
+        appearance.Position => {
+            let cursor = mem.buffer(e.temp)
+            mem.append_string(cursor, "Ln ")
+            mem.append_int(cursor, d.row + 1)
+            mem.append_string(cursor, ", Col ")
+            mem.append_int(cursor, doc.column(d) + 1)
+            mem.as_c_string(cursor)
+        }
+        appearance.Selection => {
+            let n = doc.last(d) - doc.first(d)
+            if n == 0 { "" }
+            else { mem.join(e.temp, mem.int_string(e.temp, n), if n == 1 { " byte selected" } else { " bytes selected" }) }
+        }
+        appearance.Zoom => {
+            let base = e.options.font_size
+            if base <= 0 { return "" }
+            mem.join(e.temp, mem.int_string(e.temp, (100 * e.pixels + base / 2) / base), "%")
+        }
+        appearance.Size => mem.join(e.temp, mem.int_string(e.temp, d.size), if d.size == 1 { " byte" } else { " bytes" })
+        appearance.Theme => to_c(e.temp, e.theme_name)
+    }
+}
+
+// Place the rightmost item first. A long file name can shrink without
+// moving the cursor position or selection counts off the edge.
+fn item_group(e: *Editor, b: *ws.Buffer, y: i64, items: *appearance.Items, left: *i64, right: *i64, reverse: bool) -> bool {
+    let w = &e.window
+    let t = e.colors.ui
+    for i in 0..items.count {
+        let index = if reverse { items.count - i - 1 } else { i }
+        if index < 0 || index >= items.list.len { return false }
+        let item = items.list[index]
+        let raw = item_text(e, b, item)
+        if raw[0] == 0 { continue }
+        let badge = item == appearance.Mode && e.options.mode_badge
+        let pad = if badge { 10 } else { 0 }
+        let available = (*right - *left - 2 * pad) / CELL
+        if available <= 0 { break }
+        let width = tui.width(raw, length(raw))
+        let elide = item == appearance.File || item == appearance.Mode || item == appearance.Theme
+        if width > available && (!elide || available < 4) { continue }
+        let text = tabs.shorten(e.temp, raw, available, false)
+        let size = tui.width(text, length(text)) * CELL + 2 * pad
+        let x = if reverse { *right - size } else { *left }
+        let color = if badge { t.on_accent } else if item == appearance.Modified { e.colors.yellow }
+            else if item == appearance.Mode || item == appearance.Theme { t.accent }
+            else if item == appearance.Position || item == appearance.File { t.text } else { t.muted }
+        if badge && !ui.rounded(w, ui.rect(x, y + 1, size, CH - 2), t.radius, t.accent) { return false }
+        if !cells(e, x + pad, y, text, color, if item == appearance.Mode { e.strong } else { e.small }) { return false }
+        if reverse { *right -= size + 20 } else { *left += size + 20 }
+    }
+    true
+}
+
+fn custom_footer(e: *Editor, b: *ws.Buffer, x: i64, y: i64) -> bool {
+    var left = x
+    var right = e.window.width - 14
+    if !item_group(e, b, y, &e.options.right, &left, &right, true) { return false }
+    if e.language.enabled && lsp.supported(b) {
+        let report = lsp.report(&e.language, &e.buffers)
+        if e.language.issue != null || (report != null && (!report.ok || report.error[0] != 0)) {
+            return language_footer(e, x, y, right - x)
+        }
+    }
+    if e.watching { return stream_footer(e, x, y, right - x) }
+    item_group(e, b, y, &e.options.left, &left, &right, false)
+}
+
+fn text_footer(e: *Editor, b: *ws.Buffer, x: i64, y: i64) -> bool {
+    let d = &b.d
+    let cursor = item_text(e, b, appearance.Position)
+    var right = e.window.width - 14 - length(cursor) * CELL
+    if !label(e, right, y, cursor, e.colors.ui.text) { return false }
+    let base = e.options.font_size
+    if base > 0 && e.pixels != base && right >= 195 {
+        let scale = mem.join(e.temp, mem.int_string(e.temp, (100 * e.pixels + base / 2) / base), "%")
+        right -= 20 + length(scale) * CELL
+        if !label(e, right, y, scale, e.colors.ui.muted) { return false }
+    }
+    if right >= 428 {
+        let ending = if doc.use_crlf(d) { "UTF-8   CRLF" } else { "UTF-8   LF" }
+        right -= 24 + length(ending) * CELL
+        if !label(e, right, y, ending, e.colors.ui.muted) { return false }
+    }
+    if right >= 440 && d.point != d.mark {
+        let n = doc.last(d) - doc.first(d)
+        let selected = mem.join(e.temp, mem.int_string(e.temp, n), if n == 1 { " byte selected" } else { " bytes selected" })
+        right -= 24 + length(selected) * CELL
+        if !label(e, right, y, selected, e.colors.ui.muted) { return false }
+    }
+    let room = right - x - 20
+    if e.language.enabled && lsp.supported(b) { return language_footer(e, x, y, room) }
+    if e.watching { return stream_footer(e, x, y, room) }
+    let mode = document_mode(e, b)
     var tail: *u8 = ""
     if e.safe { tail = "    Safe mode" }
-    else if markdown && !b.markdown.enabled {
+    else if equal(mode, "Markdown") && !b.markdown.enabled {
         let key = binding(e, "toggle-markdown-preview")
         if key[0] != 0 { tail = mem.join(e.temp, mem.join(e.temp, "    ", key), "  Preview") }
     } else if b.file.path[0] == 0 && d.size == 0 {
@@ -270,34 +432,36 @@ fn text_footer(e: *Editor, b: *ws.Buffer, x: i64, y: i64) -> bool {
                else { mem.join(e.temp, mem.join(e.temp, "    ", key), "  Open a file") }
     }
     let text = if (length(mode) + length(tail)) * CELL <= room { mem.join(e.temp, mode, tail) } else { mode }
-    clipped(e, x, y, room, text, SECONDARY)
+    clipped(e, x, y, room, text, e.colors.ui.muted)
 }
 
 fn footer(e: *Editor) -> bool {
+    if floating_menu(e) { return command_palette(e) }
+    if !status_visible(e) { return true }
     let w = &e.window
     let bar = status_area(e)
     let y = bar.y + (bar.height - CH) / 2
-    if !ui.fill(w, bar, PANEL) || !ui.fill(w, ui.rect(0, bar.y, bar.width, 1), RULE) { return false }
+    if !surface(e, bar) || !ui.fill(w, ui.rect(0, bar.y, bar.width, 1), e.colors.ui.edge) { return false }
     if e.prompt == GIT { return git_footer(e, y) }
     if e.prompt == FIX { return fix_preview(e, y) }
     if e.prompt == BUFFERS { return draw_picker(e) }
     if e.prompt != 0 && e.prompt != EXPLORER { return menu(e, y) }
     let x = if e.safe { 14 } else { 26 }
     if !e.safe {
-        let state = if e.host.busy { YELLOW } else if e.host.active.storage == null { QUIET } else { GREEN }
+        let state = if e.host.busy { e.colors.yellow } else if e.host.active.storage == null { e.colors.quiet } else { e.colors.green }
         if !ui.rounded(w, ui.rect(11, y + 9, 6, 6), 3, state) { return false }
     }
     if e.prefix[0] != 0 {
         let hint = commands.prefix_hint(e.temp, &e.host.active, &e.prefix[0])
-        return clipped(e, x, y, w.width - x - 14, hint, TEXT)
+        return clipped(e, x, y, w.width - x - 14, hint, e.colors.ui.text)
     }
     if e.notice != null && !equal(e.notice, "Extensions ready") {
-        return clipped(e, x, y, w.width - x - 14, e.notice, if e.confirm != 0 { YELLOW } else { TEXT })
+        return clipped(e, x, y, w.width - x - 14, e.notice, if e.confirm != 0 { e.colors.yellow } else { e.colors.ui.text })
     }
     let signature = lsp.signature(&e.language, &e.buffers)
     if e.prompt == 0 && signature != null { return signature_hint(e, x, y, signature) }
     let status = hint(e)
-    if status != null { return label(e, x, y, tabs.shorten(e.temp, status, (w.width - x - 14) / CELL, true), SECONDARY) }
+    if status != null { return label(e, x, y, tabs.shorten(e.temp, status, (w.width - x - 14) / CELL, true), e.colors.ui.muted) }
     if e.prompt == EXPLORER { return tree_footer(e, x, y) }
     let active = e.buffers.active
     if active.image != null { return image_footer(e, active.image, x, y) }
@@ -306,32 +470,36 @@ fn footer(e: *Editor) -> bool {
         let n = mdview.selection(&e.preview, &active.d).len
         let amount = mem.join(e.temp, mem.int_string(e.temp, n), if n == 1 { " byte" } else { " bytes" })
         let help = mem.join(e.temp, amount, " in preview    Ctrl+C  Copy    Esc  Return to source")
-        return clipped(e, x, y, w.width - x - 14, help, SECONDARY)
+        return clipped(e, x, y, w.width - x - 14, help, e.colors.ui.muted)
     }
+    if e.options.custom_status { return custom_footer(e, active, x, y) }
     text_footer(e, active, x, y)
 }
 
 fn panel_bar(e: *Editor, shell: *ws.Buffer) -> bool {
     let w = &e.window
-    let y = divider(e)
     let g = panes(e)
-    let left = g.terminal.x
+    let y = g.bar.y
+    let left = g.bar.x
+    let right = left + g.bar.width
     let active = e.buffers.active == shell && e.prompt != EXPLORER
     let name = tabs.shorten(e.temp, ws.name(shell), (g.label_width - 48) / CELL, false)
     let center = y + (DIVIDER - CH) / 2
-    let handle = ui.rect(left + g.label_width, y, g.terminal.width - g.label_width - 72, DIVIDER)
-    let hide = ui.rect(w.width - 72, y, 72, DIVIDER)
+    let handle = g.grip
+    let hide = ui.rect(right - 72, y, 72, DIVIDER)
     let over = e.resizing || pointed(e, handle)
-    if !ui.fill(w, ui.rect(left, y, g.terminal.width, DIVIDER), PANEL) ||
-       !ui.fill(w, ui.rect(left, y, g.terminal.width, 1), RULE) ||
-       !icons.draw(w, icons.Terminal, ui.rect(left + 5, y, 34, DIVIDER), if active { ACCENT } else { SECONDARY }) ||
-       !label(e, left + 42, center, name, if active { TEXT } else { SECONDARY }) ||
-       !ui.fill(w, ui.rect(handle.x + handle.width / 2 - 16, y + DIVIDER / 2 - 1, 32, 2), if over { ACCENT } else { RULE }) ||
-       !label(e, hide.x + 10, center, "Hide", if pointed(e, hide) { TEXT } else { SECONDARY }) ||
-       !icons.draw(w, icons.Down, ui.rect(w.width - 30, y, 24, DIVIDER), SECONDARY) { return false }
+    let mark = if g.split_right { ui.rect(g.bar.x, y, if over { 3 } else { 1 }, handle.height) }
+        else { ui.rect(handle.x + handle.width / 2 - 16, y + DIVIDER / 2 - 1, 32, 2) }
+    if !surface(e, ui.rect(left, y, g.terminal.width, DIVIDER)) ||
+       !ui.fill(w, ui.rect(left, y, g.terminal.width, 1), e.colors.ui.edge) ||
+       !icons.draw(w, icons.Terminal, ui.rect(left + 5, y, 34, DIVIDER), if active { e.colors.ui.accent } else { e.colors.ui.muted }) ||
+       !label(e, left + 42, center, name, if active { e.colors.ui.text } else { e.colors.ui.muted }) ||
+       !ui.fill(w, mark, if over { e.colors.ui.accent } else { e.colors.ui.edge }) ||
+       !label(e, hide.x + 10, center, "Hide", if pointed(e, hide) { e.colors.ui.text } else { e.colors.ui.muted }) ||
+       !icons.draw(w, if g.split_right { icons.Right } else { icons.Down }, ui.rect(right - 30, y, 24, DIVIDER), e.colors.ui.muted) { return false }
     if shell.terminal.ended && g.terminal.width > 430 {
         let exit = mem.join(e.temp, "Exit ", mem.int_string(e.temp, shell.terminal.status))
-        return label(e, w.width - 154, center, exit, YELLOW)
+        return label(e, right - 154, center, exit, e.colors.yellow)
     }
     true
 }

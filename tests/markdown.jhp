@@ -1,6 +1,8 @@
 // Exercise the same background layout and hit targets used by the private
 // display tests. Null interface faces use deterministic monospace metrics.
 import gui as ui
+import gui.theme as th
+import "../src/colors.jhp" as ink
 import gui.design { CYAN, VIOLET, GREEN, YELLOW }
 import "../src/markdown.jhp" as preview
 import "../src/markdown/layout.jhp" as layout
@@ -441,4 +443,43 @@ pub fn test_escapes(ctx: *Context) {
     expect(*doc.at(&f.d, f.d.size - length("x] Child\r\n")) == 32)
     doc.undo(&f.d)
     expect(contents(&f.d, raw))
+}
+
+// A stale in-flight layout must not publish colors from the old theme.
+// A selection belongs to the source snapshot and survives a repaint.
+pub fn test_recolor(ctx: *Context) {
+    let source = "# Sky\n\n[Venus](guide.md)\n\n~~~jihoop\nlet name = \"Venus\"\n~~~"
+    let f = fixture(ctx.mem, source)
+    defer preview.close(&f.state)
+    let page = ready(f)
+    let word = find(page, layout.Words, "Venus").box
+    expect(select(f, word, 0, false) && select(f, word, word.width, true))
+    expect_equal(preview.selection(&f.state, &f.d), "Venus")
+    f.area.width += 40
+    var c = ink.colors(th.light())
+    c.heading = 0x123456
+    c.link = 0x654321
+    c.keyword = 0x913c88
+    let deadline = millis() + 5000
+    var changed = false
+    while millis() < deadline {
+        let current = request(f)
+        if !changed {
+            expect(current == page && preview.busy(&f.state))
+            preview.recolor(&f.state, c)
+            changed = true
+            continue
+        }
+        if current == null {
+            if !preview.poll(&f.state) { sleep_ms(1) }
+            continue
+        }
+        expect(find(current, layout.Words, "Sky").style.color == c.heading)
+        expect(find(current, layout.Words, "Venus").style.color == c.link)
+        expect(find(current, layout.Words, "let").style.color == c.keyword)
+        expect_equal(preview.selection(&f.state, &f.d), "Venus")
+        expect(contents(&f.d, source) && f.d.index == 0)
+        return
+    }
+    fail("new theme did not reach the preview")
 }

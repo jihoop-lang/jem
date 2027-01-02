@@ -15,6 +15,9 @@ jihoop run -e 'fn square(n) = n * n; println([for n in 1..=4 => square(n)])'
 You should see `[1, 4, 9, 16]`. Change `4` to `5` and run it again.
 For a guided lesson in the panel, enter `jihoop learn`.
 
+To move the panel to the right or use a separate terminal theme,
+set `terminal_panel` or `terminal_theme` in [the editor profile](appearance.md).
+
 ## Focus and sessions
 
 | Keys or control | Action | Alt+X command |

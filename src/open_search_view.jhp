@@ -49,7 +49,7 @@ fn open_row(e: *Editor, index: i64, y: i64, name: *u8, color: i64) -> bool {
         }
     }
     if p > pos.line {
-        if !label(e, x, y, "…", SECONDARY) { return false }
+        if !label(e, x, y, "…", e.colors.ui.muted) { return false }
         x += CELL
         room -= 1
     }
@@ -61,7 +61,7 @@ fn open_row(e: *Editor, index: i64, y: i64, name: *u8, color: i64) -> bool {
         let width = excerpt_cells(g)
         if width > room { break }
         let matched = p >= pos.offset && p < end
-        let ink = if matched { YELLOW } else { color }
+        let ink = if matched { e.colors.yellow } else { color }
         if !g.safe || g.bytes > 1024 {
             let symbol = if ch == '\t' { "→" } else if ch == '\r' || ch == '\n' { "↵" } else { "…" }
             if !label(e, x, y, symbol, ink) { return false }

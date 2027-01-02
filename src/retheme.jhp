@@ -1,0 +1,206 @@
+// Included by editor.jhp. A candidate owns the parsed profile until all
+// its assets have been opened. Nothing in static theme data can run code.
+import std.string { append as append_text, to_c }
+import std.io { put }
+import image as codec
+
+struct Candidate {
+    profile: th.Profile, options: appearance.Options, colors: ink.Palette
+    terminal: th.Profile, look: jterm.Appearance
+    fonts: jterm.Fonts, regular: *ui.Face, bold: *ui.Face
+}
+
+fn read_theme(a: *mem.Arena, entries: **u8, choice: str, c: *Candidate) -> str {
+    let error = th.load(a, entries, "jem", choice, &c.profile)
+    if error.len > 0 { return error }
+    let invalid = appearance.parse(a, &c.profile, &c.options, &c.colors)
+    if invalid.len > 0 { return invalid }
+    let name = c.options.terminal_theme
+    if name.len == 0 { c.terminal = c.profile; return "" }
+    let key = if name == "jterm" { "" } else { name }
+    let missing = th.load(a, entries, "jterm", key, &c.terminal)
+    if missing.len > 0 { return format(a, f"embedded terminal theme • {missing}") }
+    jterm.check_appearance(a, &c.terminal)
+}
+
+fn check_files(a: *mem.Arena, c: *Candidate) -> str {
+    let error = th.check_assets(a, &c.profile)
+    if error.len > 0 { return error }
+    let path = c.options.background_image
+    if path.len > 0 {
+        let image = codec.load(to_c(a, path))
+        if image == null { return format(a, f"Cannot load background image '{path}'") }
+        codec.free(image)
+    }
+    if c.options.terminal_theme.len > 0 { return jterm.check_assets(a, &c.terminal) }
+    ""
+}
+
+fn load_faces(e: *Editor, a: *mem.Arena, c: *Candidate) -> str {
+    let w = &e.window
+    let p = &c.profile
+    let px = c.options.font_size
+    if p.font.len > 0 {
+        c.regular = ui.cached_font(w, to_c(a, p.font))
+        c.bold = c.regular
+    } else {
+        c.regular = ui.interface_font(w, e.entries, false)
+        c.bold = ui.interface_font(w, e.entries, true)
+    }
+    if c.regular == null || c.bold == null { return "Cannot load the interface font" }
+    let path = if p.mono_font.len > 0 { to_c(a, p.mono_font) } else { env.nonempty(e.entries, "JEM_FONT") }
+    c.fonts = jterm.font_family(w, e.entries, px, path)
+    if c.fonts.regular.face == null && path != null && p.mono_font.len == 0 {
+        c.fonts = jterm.font_family(w, e.entries, px, null)
+    }
+    if c.fonts.regular.face == null { return "Cannot load the editor font" }
+    let inherit = c.options.terminal_theme.len == 0
+    let family = if inherit { c.fonts } else { zeroed(jterm.Fonts) }
+    jterm.prepare_appearance(a, w, e.entries, &c.terminal, family, !inherit, &c.look)
+}
+
+// Respect a manual divider drag until the corresponding preference is
+// edited. Unrelated color changes should leave the split where it was.
+fn set_options(e: *Editor, options: appearance.Options) {
+    let before = e.options.frame
+    let after = options.frame
+    if before.sidebar_width != after.sidebar_width { e.sides.width = 0 }
+    if before.terminal_percent != after.terminal_percent {
+        e.panel_width = 0
+        e.panel_height = 0
+    }
+    e.options = options
+}
+
+// All sessions, including hidden ones, borrow the same appearance. Let
+// jterm check every PTY resize before any grid or texture changes hands.
+fn switch_terminals(e: *Editor, c: *Candidate) -> bool {
+    let previous = e.options
+    let side = e.sides.width
+    let width = e.panel_width
+    let height = e.panel_height
+    set_options(e, c.options)
+    let next = terminal_area(e)
+    let apps = mem.alloc_slice(*jterm.Terminal, e.temp, e.buffers.count)
+    let areas = mem.alloc_slice(ui.Rect, e.temp, e.buffers.count)
+    var n = 0
+    for i in 0..e.buffers.count {
+        let t = e.buffers.items[i].terminal
+        if t == null { continue }
+        if n < 0 || n >= apps.len || n >= areas.len { n = -1; break }
+        apps[n] = t
+        areas[n] = next
+        n += 1
+    }
+    if n < 0 || n > apps.len || n > areas.len || !jterm.apply_many(apps[..n], areas[..n], &c.look) {
+        e.options = previous
+        e.sides.width = side
+        e.panel_width = width
+        e.panel_height = height
+        jterm.release_appearance(&e.window, &c.look)
+        return false
+    }
+    jterm.release_appearance(&e.window, &e.terminal_look)
+    e.terminal_look = c.look
+    true
+}
+
+fn release_wallpaper(w: *ui.Window, image: *ui.Image) {
+    if image.width > 0 { ui.free_image(w, *image) }
+    *image = zeroed(ui.Image)
+}
+
+fn chrome_font(mono: ui.CellFont, face: *ui.Face) -> ui.CellFont {
+    var font = mono
+    font.pixels = 13
+    if face != null {
+        if font.fallback[0] == null { font.fallback[0] = mono.face }
+        font.face = face
+    }
+    font
+}
+
+fn keep_caret_visible(e: *Editor, b: *ws.Buffer) -> bool {
+    if b == null || !ws.editable(b) { return false }
+    let f = &b.d.folds
+    let row = folds.screen(f, b.d.row) - folds.screen(f, b.line)
+    b.follow || (row >= 0 && row < rows(e))
+}
+
+fn prepare_theme(e: *Editor, a: *mem.Arena, choice: str) -> str {
+    var c = zeroed(Candidate)
+    let err = read_theme(a, e.entries, choice, &c)
+    if err.len > 0 { return err }
+    let b = visible(e, false)
+    let follow = keep_caret_visible(e, b)
+    let zoom = e.pixels - e.options.font_size
+    if e.window.arena != null {
+        var icons = zeroed(th.IconSet)
+        defer th.release_icons(&e.window, &icons)
+        let icon_error = th.prepare_icons(a, &e.window, &c.profile, &icons)
+        if icon_error.len > 0 { return icon_error }
+        var image = zeroed(ui.Image)
+        defer release_wallpaper(&e.window, &image)
+        let path = c.options.background_image
+        if path.len > 0 {
+            image = ui.load_image(&e.window, to_c(a, path))
+            if image.width == 0 { return format(a, f"Cannot load background image '{path}'") }
+        }
+        let missing = load_faces(e, a, &c)
+        if missing.len > 0 { return missing }
+        if !switch_terminals(e, &c) { return "Cannot resize an embedded terminal" }
+        th.apply_icons(&e.window, &icons)
+        release_wallpaper(&e.window, &e.wallpaper)
+        e.wallpaper = image
+        image = zeroed(ui.Image)
+        e.fonts = c.fonts
+        e.regular = c.regular
+        e.bold = c.bold
+        let custom = c.profile.font.len > 0
+        e.small = chrome_font(c.fonts.regular, if custom { c.regular } else { null })
+        e.strong = chrome_font(c.fonts.bold, if custom { c.bold } else { null })
+    } else { set_options(e, c.options) }
+    e.colors = c.colors
+    mdview.recolor(&e.preview, c.colors)
+    e.theme_name = c.profile.name
+    zoom_text(e, c.options.font_size + zoom)
+    e.press = zeroed(tabs.Hit)
+    e.spring = zeroed(HeaderMotion)
+    e.sides.press = zeroed(pane.SideHit)
+    e.resizing = false
+    if follow && b != null { b.follow = true }
+    if sidebar_open(e) { scroll_side_rows(e, 0) }
+    if e.picker.host != null {
+        e.picker.host.theme = picker_style(e)
+        widgets.set_faces(e.picker.host, e.regular, e.bold)
+        e.picker.refresh = true
+    }
+    ""
+}
+
+// The launch choice stays available. A successful load-theme selects a
+// new file for future reloads. An empty answer returns to the launch choice.
+fn theme_source(e: *Editor) -> str {
+    if e.theme_path.len == 0 { return e.theme_choice }
+    str(from_c(mem.as_c_string(e.theme_path)))
+}
+
+fn choose_theme(e: *Editor, choice: str) {
+    let source = if choice.len == 0 { e.theme_choice } else { choice }
+    if !apply_theme(e, source) { return }
+    e.theme_path.len = 0
+    append_text(e.theme_path, choice)
+    e.notice = "Theme applied"
+}
+
+fn theme_command(e: *Editor, name: *u8) -> bool {
+    var choice: str = ""
+    if equal(name, "theme-iris") { choice = "iris" }
+    else if equal(name, "theme-light") { choice = "light" }
+    else if equal(name, "reload-theme") { choice = theme_source(e) }
+    else { return false }
+    if apply_theme(e, choice) {
+        e.notice = "Theme applied"
+    }
+    true
+}

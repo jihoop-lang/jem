@@ -7,7 +7,7 @@ pub fn ci(ctx: *Context) {
     check(ctx)
     build(ctx)
     test(ctx, "-O0")
-    jihoop(ctx, ["test", "--offline", "-O3", "buffers", "workers", "git/reorder"])
+    jihoop(ctx, ["test", "--offline", "-O3", "appearance", "markdown/recolor", "buffers", "workers", "git/reorder"])
     jihoop(ctx, ["test", "--offline", "lsp", "compile/linux"])
 }
 

@@ -6,10 +6,11 @@ import "extensions.jhp" as ext
 import std.bytes { equal, has_prefix, length }
 
 fn common(i: i64) -> *u8 {
-    var names: [18]*u8 = ["new-buffer", "switch-buffer", "next-buffer", "previous-buffer", "kill-buffer",
+    var names: [22]*u8 = ["new-buffer", "switch-buffer", "next-buffer", "previous-buffer", "kill-buffer",
                  "rename-buffer", "terminal", "new-terminal", "toggle-terminal-panel", "open-file",
                  "quit", "reload-config", "save-all-buffers", "workspace-git",
-                 "toggle-file-explorer", "focus-file-explorer", "show-file-explorer", "hide-file-explorer"]
+                 "toggle-file-explorer", "focus-file-explorer", "show-file-explorer", "hide-file-explorer",
+                 "load-theme", "reload-theme", "theme-iris", "theme-light"]
     if i >= 0 && i < names.len { names[i] } else { null }
 }
 

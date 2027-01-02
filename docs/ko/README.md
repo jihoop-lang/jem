@@ -8,6 +8,7 @@
 ## 가이드
 
 - [파일과 버퍼](editing.md) ![](@/jihoop/folder.svg) 열어 둔 파일과 메모를 오가며 문자열을 찾고 편집하던 위치로 돌아갑니다.
+- [Jem 꾸미기](appearance.md) 탭과 버튼을 원하는 곳에 배치하고 내장 터미널의 테마를 따로 고릅니다.
 - [내장 터미널](terminal.md) ![](@/jihoop/computer.svg) 코드 아래에 셸을 열고 패널을 숨긴 뒤에도 빌드 결과를 확인합니다.
 - [Git 작업공간](git.md) ![](@/jihoop/branch.svg) 여러 저장소를 한눈에 보고 작업 전후의 차이와 커밋할 내용을 확인합니다.
 

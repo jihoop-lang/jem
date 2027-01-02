@@ -8,6 +8,7 @@ Edit code, run it in a terminal and review Git changes in one Linux window.
 ## Guides
 
 - [Files and buffers](editing.md) ![](@/jihoop/folder.svg) Switch between open files, find text and pick up where you left off.
+- [Customize Jem](appearance.md) Move tabs, choose toolbar buttons and give the terminal its own theme.
 - [Terminal sessions](terminal.md) ![](@/jihoop/computer.svg) Keep a shell under your code, switch focus and return to a running build.
 - [Git workspace](git.md) ![](@/jihoop/branch.svg) Compare worktrees, inspect a diff and review what will go into a commit.
 

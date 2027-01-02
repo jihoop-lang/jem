@@ -1,5 +1,4 @@
-// Prompts occupy the status line. Lists grow up from it, with the row
-// Enter would choose nearest the input. Clicks use the same menu_top.
+// Status-line prompts and the optional floating command palette.
 fn prompt_value(e: *Editor) -> *u8 {
     if search_prompt(e.prompt) || e.prompt == LOCATIONS || e.prompt == SEARCH_SYMBOLS ||
        e.prompt == OPEN_SEARCH || e.prompt == NEW_NAME {
@@ -16,6 +15,7 @@ fn prompt_value(e: *Editor) -> *u8 {
 
 fn prompt_title(e: *Editor) -> *u8 {
     if e.prompt == COMMAND { "Command" }
+    else if e.prompt == LOAD_THEME { "Theme" }
     else if workspace_picker(e) { "Workspace" }
     else if call_picker(e) { if e.call_kind == lsp.CALLERS { "Callers" } else { "Callees" } }
     else if e.prompt == NEW_NAME { "New name" }
@@ -62,6 +62,9 @@ fn prompt_hint(e: *Editor, room: i64) -> *u8 {
         return if e.open_symbol { "Opening first match..." }
             else if call_picker(e) { "Checking direct calls..." } else { "Searching open files..." }
     }
+    if e.prompt == LOAD_THEME {
+        return if room >= 48 { "Name or JSON path    Empty restores launch theme" } else { "Name or JSON path" }
+    }
     if e.prompt == NEW_NAME { return if room >= 34 { "Ctrl+U  Clear    Enter  Preview" } else { "Enter  Preview" } }
     if e.prompt == OPEN_SEARCH { return open_hint(e, room) }
     if e.prompt == LOCATIONS { return location_hint(e, room) }
@@ -94,18 +97,103 @@ fn choice_hint(e: *Editor, item: *lsp.Choice) -> *u8 {
     mem.as_c_string(b)
 }
 
+fn command_row(e: *Editor, row: i64, index: i64, name: *u8) -> bool {
+    let w = &e.window
+    let t = e.colors.ui
+    let box = menu_rect(e, row)
+    let active = index == e.menu
+    let hover = pointed(e, box)
+    var paint = th.part(w, "jem.command", box, t, part_flags(e, hover, false, active))
+    if !paint.ok { return false }
+    if !paint.styled && (active || hover) {
+        let bg = if active { t.selected } else { t.hover }
+        if active && e.options.raised_controls {
+            if !th.plate(w, box, t, bg, false) { return false }
+            paint.content = th.key_content(box, t, false)
+        } else if !ui.rounded(w, box, t.radius, bg) { return false }
+    }
+    command_text(e, paint, active, index, name)
+}
+
+fn command_text(e: *Editor, paint: th.PartPaint, active: bool, index: i64, name: *u8) -> bool {
+    let t = e.colors.ui
+    let face = paint.content
+    if face.width <= 0 || face.height <= 0 { return true }
+    let centered = floating_menu(e)
+    let y = face.y + (face.height - CH) / 2
+    let number = mem.int_string(e.temp, index + 1)
+    let mark = if paint.ink >= 0 { paint.ink } else if !active { e.colors.quiet } else if centered { t.accent } else { t.text }
+    let x = face.x + (if centered { 50 } else { 70 })
+    let max_hint = if centered { (face.width - 62) / (CELL * 3) } else { (face.width / 2 - 18) / CELL }
+    let hint = tabs.shorten(e.temp, binding(e, name), max_hint, true)
+    let pad = if centered { 18 } else { 14 }
+    let right = face.x + face.width - pad - tui.width(hint, length(hint)) * CELL
+    let title = tabs.shorten(e.temp, name, (right - x - pad) / CELL, false)
+    let color = if paint.ink >= 0 { paint.ink } else if centered || active { t.text } else { t.muted }
+    let quiet = if paint.ink >= 0 { paint.ink } else if centered || active { t.muted } else { e.colors.quiet }
+    if paint.styled && !ui.clip(&e.window, face) { return false }
+    let ok = label(e, x - 16 - length(number) * CELL, y, number, mark) &&
+        cells(e, x, y, title, color, if active { e.strong } else { e.small }) &&
+        label(e, right, y, hint, quiet)
+    (!paint.styled || ui.unclip(&e.window)) && ok
+}
+
+fn command_palette(e: *Editor) -> bool {
+    let w = &e.window
+    let t = e.colors.ui
+    var shade = ui.solid(t.shadow)
+    shade.top = ui.rgba(t.shadow, 0.34)
+    shade.bottom = shade.top
+    let box = command_box(e)
+    let x = box.x + 54
+    let y = box.y + 12
+    let width = box.width - 80
+    if !ui.paint(w, ui.rect(0, 0, w.width, w.height), 0.0, shade) ||
+       !th.card(w, box, t) ||
+       !icons.draw(w, icons.Search, ui.rect(box.x + 14, y - 4, 32, 32), t.accent) ||
+       !ui.fill(w, ui.rect(box.x + 16, box.y + 43, box.width - 32, 1), t.edge) { return false }
+    if e.prompt_error != null { return clipped(e, x, y, width, e.prompt_error, e.colors.red) }
+    let text = prompt_value(e)
+    let size = tui.width(text, length(text)) * CELL
+    let total = size + tui.width(e.pending.data, e.pending.len) * CELL
+    let left = if total < width { x } else { x + width - total - 3 }
+    if !ui.clip(w, ui.rect(x, y, width, CH)) ||
+       !cells(e, left, y, text, t.text, e.strong) ||
+       !cursor(e, left + size, y, CELL, CH, e.small) || !ui.unclip(w) { return false }
+    if total == 0 && !label(e, x + 8, y, "Find a command", t.muted) { return false }
+    var matches = false
+    for i in 0..menu_rows(e) {
+        let index = menu_index(e, i)
+        let name = suggestion(e, index)
+        if name == null { break }
+        if !command_row(e, i, index, name) { return false }
+        matches = true
+    }
+    if !matches && !label(e, x, y + 42, "No matching commands", t.muted) { return false }
+    let help = if !matches { "Ctrl+U  Clear    Esc  Cancel" }
+        else if width > 398 { "↑ ↓  Move    Tab  Complete    Enter  Run    Esc  Cancel" }
+        else if width >= 306 { "↑ ↓  Move    Enter  Run    Esc  Cancel" }
+        else { "↑ ↓  Move    Enter  Run" }
+    clipped(e, box.x + 26, box.y + box.height - 36, box.width - 52, help, t.muted)
+}
+
 fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
     let w = &e.window
     let top = menu_top(e, row)
     let y = top + (MENU_ROW - CH) / 2
     let area = ui.rect(0, top, w.width, MENU_ROW)
     let active = row == 0
-    let bg = if active { SELECTION } else if pointed(e, area) { CONTROL } else { PANEL }
-    let color = if active { TEXT } else { SECONDARY }
-    if !ui.fill(w, area, bg) || (active && !ui.fill(w, ui.rect(0, top, 2, MENU_ROW), ACCENT)) { return false }
+    if e.prompt == COMMAND {
+        let paint = th.part(w, "jem.command", area, e.colors.ui, part_flags(e, pointed(e, area), false, active))
+        if !paint.ok { return false }
+        if paint.styled { return command_text(e, paint, active, e.menu + row, name) }
+    }
+    let bg = if active { e.colors.ui.selected } else if pointed(e, area) { e.colors.ui.raised } else { e.colors.ui.surface }
+    let color = if active { e.colors.ui.text } else { e.colors.ui.muted }
+    if !ui.fill(w, area, bg) || (active && !ui.fill(w, ui.rect(0, top, 2, MENU_ROW), e.colors.ui.accent)) { return false }
     let index = e.menu + row
     let number = mem.int_string(e.temp, index + 1)
-    if !label(e, 54 - length(number) * CELL, y, number, if active { TEXT } else { QUIET }) { return false }
+    if !label(e, 54 - length(number) * CELL, y, number, if active { e.colors.ui.text } else { e.colors.quiet }) { return false }
     if e.prompt == OPEN_SEARCH { return open_row(e, index, y, name, color) }
     let path = e.prompt == LOCATIONS && !symbol_picker(e) && !call_picker(e)
     let detail = if e.prompt == COMMAND { binding(e, name) } else if path { "" }
@@ -114,7 +202,7 @@ fn menu_row(e: *Editor, row: i64, name: *u8) -> bool {
     let right = w.width - 14 - tui.width(hint, length(hint)) * CELL
     let title = tabs.shorten(e.temp, name, (right - 84) / CELL, path || e.prompt == DEFINITIONS)
     cells(e, 70, y, title, color, if active { e.strong } else { e.small }) &&
-        label(e, right, y, hint, if active { SECONDARY } else { QUIET })
+        label(e, right, y, hint, if active { e.colors.ui.muted } else { e.colors.quiet })
 }
 
 fn menu(e: *Editor, y: i64) -> bool {
@@ -123,13 +211,13 @@ fn menu(e: *Editor, y: i64) -> bool {
     if e.prompt == NEW_NAME {
         let plan = lsp.rename_plan(&e.language, &e.buffers, lsp.PREPARE_RENAME)
         let row = menu_top(e, 0)
-        if plan == null { return label(e, 14, y, "Rename expired. Esc  Close", YELLOW) }
-        if !ui.fill(w, ui.rect(0, row - 1, w.width, 1), RULE) ||
-            !ui.fill(w, ui.rect(0, row, w.width, MENU_ROW), PANEL) ||
-            !label(e, 14, row + 2, "Rename", BLUE) ||
-            !clipped(e, 96, row + 2, w.width - 112, plan.before, TEXT) { return false }
+        if plan == null { return label(e, 14, y, "Rename expired. Esc  Close", e.colors.yellow) }
+        if !ui.fill(w, ui.rect(0, row - 1, w.width, 1), e.colors.ui.edge) ||
+            !ui.fill(w, ui.rect(0, row, w.width, MENU_ROW), e.colors.ui.surface) ||
+            !label(e, 14, row + 2, "Rename", e.colors.blue) ||
+            !clipped(e, 96, row + 2, w.width - 112, plan.before, e.colors.ui.text) { return false }
     }
-    if e.prompt_error != null { return clipped(e, 14, y, w.width - 28, e.prompt_error, YELLOW) }
+    if e.prompt_error != null { return clipped(e, 14, y, w.width - 28, e.prompt_error, e.colors.yellow) }
     let title = prompt_title(e)
     let text = prompt_value(e)
     let cols = tui.width(text, length(text))
@@ -137,13 +225,13 @@ fn menu(e: *Editor, y: i64) -> bool {
         e.prompt == SEARCH_SYMBOLS || e.prompt == OPEN_SEARCH { 120 } else { 96 }
     let full = (cols + tui.width(e.pending.data, e.pending.len)) * CELL
     let offset = if left + 18 + full > w.width { w.width - 18 - full } else { left }
-    if !cells(e, 14, y, title, TEXT, e.strong) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
-       !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * CELL, y, CELL, CH, e.small) || !ui.unclip(w) { return false }
+    if !cells(e, 14, y, title, e.colors.ui.text, e.strong) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
+       !label(e, offset, y, text, e.colors.ui.text) || !cursor(e, offset + cols * CELL, y, CELL, CH, e.small) || !ui.unclip(w) { return false }
     if e.pending.len == 0 {
         let room = (w.width - offset - 42) / CELL - cols
         let help = prompt_hint(e, room)
         let x = w.width - 14 - length(help) * CELL
-        if x >= offset + cols * CELL + 24 && !label(e, x, y, help, SECONDARY) { return false }
+        if x >= offset + cols * CELL + 24 && !label(e, x, y, help, e.colors.ui.muted) { return false }
     }
     if !lists_choices(e.prompt) { return true }
     var i = 0
@@ -153,7 +241,7 @@ fn menu(e: *Editor, y: i64) -> bool {
         if !menu_row(e, i, name) { return false }
         i += 1
     }
-    i == 0 || ui.fill(w, ui.rect(0, menu_top(e, i - 1) - 1, w.width, 1), RULE)
+    i == 0 || ui.fill(w, ui.rect(0, menu_top(e, i - 1) - 1, w.width, 1), e.colors.ui.edge)
 }
 
 // Draw only the selected occurrence's line. A reviewed plan has already
@@ -177,19 +265,19 @@ fn rename_source(e: *Editor, y: i64, site: lsp.RenameSite, name: *u8) -> bool {
     }
     var x = 96
     if start > line && before < space {
-        if !label(e, x, y, "…", QUIET) { return false }
+        if !label(e, x, y, "…", e.colors.quiet) { return false }
         x += CELL
     }
     var p = start
     while p < d.size && *doc.at(d, p) != '\n' && *doc.at(d, p) != '\r' {
         let g = doc.glyph(d, p, 0)
         let width = g.cells * CELL
-        if p >= end && x + width + CELL > right { return x + CELL > right || label(e, x, y, "…", QUIET) }
+        if p >= end && x + width + CELL > right { return x + CELL > right || label(e, x, y, "…", e.colors.quiet) }
         let box = ui.rect(x, y, width, CH)
         if p >= site.start && p < end {
-            if !ui.fill(&e.window, box, SELECTION) ||
-                !ui.cell_text(&e.window, e.strong, box, doc.at(d, p), g.bytes, TEXT) { return false }
-        } else if g.safe && !ui.cell_text(&e.window, e.small, box, doc.at(d, p), g.bytes, SECONDARY) {
+            if !ui.fill(&e.window, box, e.colors.ui.selected) ||
+                !ui.cell_text(&e.window, e.strong, box, doc.at(d, p), g.bytes, e.colors.ui.text) { return false }
+        } else if g.safe && !ui.cell_text(&e.window, e.small, box, doc.at(d, p), g.bytes, e.colors.ui.muted) {
             return false
         }
         p += g.bytes
@@ -201,8 +289,8 @@ fn rename_source(e: *Editor, y: i64, site: lsp.RenameSite, name: *u8) -> bool {
 fn rename_preview(e: *Editor, y: i64) -> bool {
     let w = &e.window
     let plan = lsp.rename_plan(&e.language, &e.buffers, lsp.RENAME)
-    if plan == null { return label(e, 14, y, "Rename expired. Esc  Close", YELLOW) }
-    if !rename_fits(e, plan) { return label(e, 14, y, "Enlarge window to review. Esc  Cancel", YELLOW) }
+    if plan == null { return label(e, 14, y, "Rename expired. Esc  Close", e.colors.yellow) }
+    if !rename_fits(e, plan) { return label(e, 14, y, "Enlarge window to review. Esc  Cancel", e.colors.yellow) }
     let sites = plan.sites
     let index = e.menu
     if index < 0 || index >= sites.len { return false }
@@ -228,24 +316,24 @@ fn rename_preview(e: *Editor, y: i64) -> bool {
     let source = menu_top(e, 2)
     let before = menu_top(e, 1)
     let after = menu_top(e, 0)
-    ui.fill(w, ui.rect(0, top - 1, w.width, 1), RULE) &&
-        ui.fill(w, ui.rect(0, top, w.width, MENU_ROW), PANEL) &&
-        ui.fill(w, ui.rect(0, source, w.width, MENU_ROW), CANVAS) &&
-        ui.fill(w, ui.rect(0, before, w.width, MENU_ROW), REMOVED) &&
-        ui.fill(w, ui.rect(0, after, w.width, MENU_ROW), ADDED) &&
-        label(e, 14, top + 2, "Location", BLUE) && label(e, 96, top + 2, name, TEXT) &&
-        label(e, 14, source + 2, "Source", SECONDARY) && rename_source(e, source + 2, site, plan.before) &&
-        label(e, 14, before + 2, "Before", RED) && label(e, 96, before + 2, plan.before, TEXT) &&
-        label(e, 14, after + 2, "After", GREEN) && label(e, 96, after + 2, site.text, TEXT) &&
-        cells(e, 14, y, mem.as_c_string(counter), TEXT, e.strong) &&
-        label(e, w.width - 14 - length(help) * CELL, y, help, SECONDARY)
+    ui.fill(w, ui.rect(0, top - 1, w.width, 1), e.colors.ui.edge) &&
+        ui.fill(w, ui.rect(0, top, w.width, MENU_ROW), e.colors.ui.surface) &&
+        ui.fill(w, ui.rect(0, source, w.width, MENU_ROW), e.colors.ui.background) &&
+        ui.fill(w, ui.rect(0, before, w.width, MENU_ROW), e.colors.removed) &&
+        ui.fill(w, ui.rect(0, after, w.width, MENU_ROW), e.colors.added) &&
+        label(e, 14, top + 2, "Location", e.colors.blue) && label(e, 96, top + 2, name, e.colors.ui.text) &&
+        label(e, 14, source + 2, "Source", e.colors.ui.muted) && rename_source(e, source + 2, site, plan.before) &&
+        label(e, 14, before + 2, "Before", e.colors.red) && label(e, 96, before + 2, plan.before, e.colors.ui.text) &&
+        label(e, 14, after + 2, "After", e.colors.green) && label(e, 96, after + 2, site.text, e.colors.ui.text) &&
+        cells(e, 14, y, mem.as_c_string(counter), e.colors.ui.text, e.strong) &&
+        label(e, w.width - 14 - length(help) * CELL, y, help, e.colors.ui.muted)
 }
 
 fn fix_preview(e: *Editor, y: i64) -> bool {
     let w = &e.window
     let fix = lsp.preview(&e.language, &e.buffers)
-    if fix == null { return label(e, 14, y, "Quick fix expired. Esc  Close", YELLOW) }
-    if !fix_fits(e, fix) { return label(e, 14, y, "Enlarge window to review. Esc  Cancel", YELLOW) }
+    if fix == null { return label(e, 14, y, "Quick fix expired. Esc  Close", e.colors.yellow) }
+    if !fix_fits(e, fix) { return label(e, 14, y, "Enlarge window to review. Esc  Cancel", e.colors.yellow) }
     let line = mem.join(e.temp, "Line ", mem.int_string(e.temp, fix.row + 1))
     let insert = fix.end == 0
     let description = if !insert { fix.before }
@@ -253,18 +341,18 @@ fn fix_preview(e: *Editor, y: i64) -> bool {
     let why = menu_top(e, 2)
     let before = menu_top(e, 1)
     let after = menu_top(e, 0)
-    ui.fill(w, ui.rect(0, why - 1, w.width, 1), RULE) &&
-        ui.fill(w, ui.rect(0, why, w.width, MENU_ROW), PANEL) &&
-        ui.fill(w, ui.rect(0, before, w.width, MENU_ROW), if insert { CONTROL } else { REMOVED }) &&
-        ui.fill(w, ui.rect(0, after, w.width, MENU_ROW), ADDED) &&
-        label(e, 14, why + 2, "Why", YELLOW) &&
-        clipped(e, 96, why + 2, w.width - 112, e.language.last.error, TEXT) &&
-        label(e, 14, before + 2, if insert { "Action" } else { "Before" }, if insert { BLUE } else { RED }) &&
-        label(e, 96, before + 2, description, TEXT) &&
-        label(e, 14, after + 2, if insert { "Add" } else { "After" }, GREEN) &&
-        label(e, 96, after + 2, fix.after, TEXT) &&
-        cells(e, 14, y, "Quick fix", TEXT, e.strong) && label(e, 96, y, line, SECONDARY) &&
-        label(e, w.width - 230, y, "Enter  Apply    Esc  Cancel", TEXT)
+    ui.fill(w, ui.rect(0, why - 1, w.width, 1), e.colors.ui.edge) &&
+        ui.fill(w, ui.rect(0, why, w.width, MENU_ROW), e.colors.ui.surface) &&
+        ui.fill(w, ui.rect(0, before, w.width, MENU_ROW), if insert { e.colors.ui.raised } else { e.colors.removed }) &&
+        ui.fill(w, ui.rect(0, after, w.width, MENU_ROW), e.colors.added) &&
+        label(e, 14, why + 2, "Why", e.colors.yellow) &&
+        clipped(e, 96, why + 2, w.width - 112, e.language.last.error, e.colors.ui.text) &&
+        label(e, 14, before + 2, if insert { "Action" } else { "Before" }, if insert { e.colors.blue } else { e.colors.red }) &&
+        label(e, 96, before + 2, description, e.colors.ui.text) &&
+        label(e, 14, after + 2, if insert { "Add" } else { "After" }, e.colors.green) &&
+        label(e, 96, after + 2, fix.after, e.colors.ui.text) &&
+        cells(e, 14, y, "Quick fix", e.colors.ui.text, e.strong) && label(e, 96, y, line, e.colors.ui.muted) &&
+        label(e, w.width - 230, y, "Enter  Apply    Esc  Cancel", e.colors.ui.text)
 }
 
 fn signature_hint(e: *Editor, left: i64, y: i64, hint: *lsp.Choice) -> bool {
@@ -277,15 +365,15 @@ fn signature_hint(e: *Editor, left: i64, y: i64, hint: *lsp.Choice) -> bool {
         mem.append_string(b, " of ")
         mem.append_int(b, e.language.last.offered)
         right -= b.len * CELL
-        if !label(e, right, y, mem.as_c_string(b), BLUE) { return false }
+        if !label(e, right, y, mem.as_c_string(b), e.colors.blue) { return false }
         right -= 18
     }
     if hint.detail[0] != 0 {
         let param = tabs.shorten(e.temp, hint.detail, (right - x) / (2 * CELL), false)
         let width = tui.width(param, length(param)) * CELL
-        if !ui.fill(w, ui.rect(x, y + CH, width, 2), ACCENT) ||
-           !cells(e, x, y, param, TEXT, e.strong) { return false }
+        if !ui.fill(w, ui.rect(x, y + CH, width, 2), e.colors.ui.accent) ||
+           !cells(e, x, y, param, e.colors.ui.text, e.strong) { return false }
         x += width + 20
     }
-    label(e, x, y, tabs.shorten(e.temp, hint.label, (right - x) / CELL, false), SECONDARY)
+    label(e, x, y, tabs.shorten(e.temp, hint.label, (right - x) / CELL, false), e.colors.ui.muted)
 }

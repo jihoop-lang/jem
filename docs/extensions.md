@@ -2,7 +2,7 @@
 
 ## Set up the commands
 
-Jem 0.11.0 keeps the typed callbacks introduced in 0.4.0. If you are
+Jem 0.12.0 keeps the typed callbacks introduced in 0.4.0. If you are
 upgrading from an earlier version, port your commands to
 `fn(*Context) -> Reply` and register them with
 `command(jem, name, callback)`. Use Jihoop main to run them.
@@ -11,6 +11,9 @@ Save trusted Jihoop code in `$XDG_CONFIG_HOME/jem/init.jhp` (default
 `~/.config/jem/init.jhp`) and press **F5**. To try a temporary change,
 select the code and press **Ctrl+Enter**. With no selection, Jem evaluates
 the current line. It never looks for a project-local init file.
+
+**F5** also reloads the [editor theme](appearance.md). Use **Alt+X** →
+`reload-theme` to update only the static layout and colors.
 
 Jem imports its [extension API](../extensions/api.jhp) and supplies `jem`,
 the registry of commands and key bindings. Try this configuration.

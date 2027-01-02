@@ -40,27 +40,28 @@ fn tree_footer(e: *Editor, x: i64, y: i64) -> bool {
         } else if w >= 690 {
             "↑ ↓  Move    ← →  Parent / child    Enter  Jump    R  Refresh    Q  Close    Esc  Editor"
         } else { "Enter  Jump    R  Refresh    Q  Close    Esc  Editor" }
-        return clipped(e, x, y, w - x - 14, hint, SECONDARY)
+        return clipped(e, x, y, w - x - 14, hint, e.colors.ui.muted)
     }
     if e.tree.warning != null && e.tree.rows.len != 0 {
-        return clipped(e, x, y, w - x - 14, e.tree.warning, YELLOW)
+        return clipped(e, x, y, w - x - 14, e.tree.warning, e.colors.yellow)
     }
     let text = if w >= 710 { "↑ ↓  Move    ← →  Folders    Enter  Open    N  New    .  Hidden    R  Refresh    Esc  Editor" }
         else if w >= 500 { "← →  Folders    Enter  Open    N  New    R  Refresh    Esc  Editor" }
         else { "Enter  Open    R  Refresh    Esc  Editor" }
-    clipped(e, x, y, w - x - 14, text, SECONDARY)
+    clipped(e, x, y, w - x - 14, text, e.colors.ui.muted)
 }
 
-fn tree_control(e: *Editor, x: i64, icon: icons.Icon, hot: bool, active: bool) -> bool {
+fn tree_control(e: *Editor, x: i64, y: i64, icon: icons.Icon, hot: bool, active: bool) -> bool {
     let w = &e.window
-    let box = ui.rect(x, tabs.HEIGHT + 4, pane.TREE_BUTTON, pane.TREE_BUTTON)
-    if hot && !ui.rounded(w, box, RADIUS, HOVER) { return false }
-    icons.draw(w, icon, box, if active { ACCENT } else if hot { TEXT } else { SECONDARY })
+    let box = ui.rect(x, y + 4, pane.TREE_BUTTON, pane.TREE_BUTTON)
+    if hot && !ui.rounded(w, box, e.colors.ui.radius, e.colors.ui.hover) { return false }
+    icons.draw(w, icon, box, if active { e.colors.ui.accent } else if hot { e.colors.ui.text } else { e.colors.ui.muted })
 }
 
-fn tree_header(e: *Editor, width: i64, hot: pane.SideHit) -> bool {
+fn tree_header(e: *Editor, area: ui.Rect, hot: pane.SideHit) -> bool {
     let w = &e.window
-    let y = tabs.HEIGHT
+    let y = area.y
+    let width = area.width
     let size = pane.TREE_BUTTON
     let p = &e.sides.panel
     let files = p.storage == null
@@ -68,78 +69,95 @@ fn tree_header(e: *Editor, width: i64, hot: pane.SideHit) -> bool {
     let end = if files { refresh - size } else { refresh }
     let title = tabs.shorten(e.temp, if files { e.tree.title } else { p.title }, (end - 20) / CELL, false)
     let busy = if files { explorer.busy(&e.tree) } else { !outline.current(p, &e.buffers.active.d) }
-    cells(e, 12, y + (pane.TREE_HEADER - CH) / 2, title, TEXT, e.strong) &&
-        (!files || tree_control(e, end, icons.More, hot.action == pane.Dotfiles, e.tree.hidden)) &&
-        tree_control(e, refresh, icons.Refresh, hot.action == pane.RefreshTree, busy) &&
-        tree_control(e, refresh + size, icons.Close, hot.action == pane.CloseTree, false) &&
-        ui.fill(w, ui.rect(0, y + pane.TREE_HEADER - 1, width, 1), RULE)
+    cells(e, area.x + 12, y + (pane.TREE_HEADER - CH) / 2, title, e.colors.ui.text, e.strong) &&
+        (!files || tree_control(e, area.x + end, y, icons.More, hot.action == pane.Dotfiles, e.tree.hidden)) &&
+        tree_control(e, area.x + refresh, y, icons.Refresh, hot.action == pane.RefreshTree, busy) &&
+        tree_control(e, area.x + refresh + size, y, icons.Close, hot.action == pane.CloseTree, false) &&
+        ui.fill(w, ui.rect(area.x, y + pane.TREE_HEADER - 1, width, 1), e.colors.ui.edge)
 }
 
-fn side_row(e: *Editor, width: i64, y: i64, depth: i64, selected: bool, hot: bool, current: bool) -> bool {
+fn side_row(e: *Editor, area: ui.Rect, y: i64, depth: i64, selected: bool, hot: bool, current: bool) -> bool {
     let w = &e.window
-    let h = pane.TREE_ROW
+    let h = e.options.frame.row_height
+    let t = e.colors.ui
     if selected || hot || current {
-        let bg = if selected { SELECTION } else if hot { HOVER } else { CONTROL }
-        if !ui.fill(w, ui.rect(0, y, width - 1, h), bg) { return false }
-        if selected && !ui.fill(w, ui.rect(0, y, 2, h), if e.focused { ACCENT } else { QUIET }) { return false }
+        let bg = if selected { t.selected } else if hot { t.hover } else { t.raised }
+        if e.options.raised_controls {
+            let key = ui.rect(area.x + 4, y + 1, area.width - 14, h - 2)
+            if selected || current {
+                var style = t
+                style.depth = 0
+                style.ring_width = 0
+                style.border_width = if selected { 2 } else { 1 }
+                style.outline = if selected { t.outline } else { t.accent }
+                if !th.plate(w, key, style, bg, false) { return false }
+            } else if !ui.rounded(w, key, t.radius, bg) { return false }
+        } else {
+            if !ui.fill(w, ui.rect(area.x, y, area.width - 1, h), bg) { return false }
+            let accent = if e.focused { t.accent } else { e.colors.quiet }
+            if selected && !ui.fill(w, ui.rect(area.x, y, 2, h), accent) { return false }
+        }
     }
     for i in 0..depth {
-        if !ui.fill(w, ui.rect(15 + i * 14, y, 1, h), RULE) { return false }
+        let pad = if e.options.raised_controls { 5 } else { 0 }
+        if !ui.fill(w, ui.rect(area.x + 15 + i * 14, y + pad, 1, h - 2 * pad), t.edge) { return false }
     }
     true
 }
 
-fn panel_row(e: *Editor, row: outline.Row, width: i64, y: i64, index: i64, hot: bool, current: bool, stale: bool) -> bool {
+fn panel_row(e: *Editor, row: outline.Row, area: ui.Rect, y: i64, index: i64, hot: bool, current: bool, stale: bool) -> bool {
     let selected = !stale && e.prompt == EXPLORER && index == e.sides.panel.index
+    let width = area.width
     let depth = if row.depth * 14 > width - 110 { (width - 110) / 14 } else { row.depth }
-    if !side_row(e, width, y, depth, selected, hot, current) { return false }
-    let x = 15 + depth * 14
-    let color = if current { ACCENT } else if selected || hot { TEXT } else if depth == 0 { BLUE } else { QUIET }
+    if !side_row(e, area, y, depth, selected, hot, current) { return false }
+    let x = area.x + 15 + depth * 14
+    let color = if current { e.colors.ui.accent } else if selected || hot { e.colors.ui.text } else if depth == 0 { e.colors.blue } else { e.colors.quiet }
     let r = if current || depth == 0 { 3 } else { 2 }
-    if !ui.rounded(&e.window, ui.rect(x - r, y + pane.TREE_ROW / 2 - r, r * 2, r * 2), r, color) { return false }
-    let title = tabs.shorten(e.temp, row.label, (width - x - 27) / CELL, false)
-    let ink = if stale { QUIET } else if selected || current || hot || depth == 0 { TEXT } else { SECONDARY }
-    cells(e, x + 11, y + (pane.TREE_ROW - CH) / 2, title, ink, if current || depth == 0 { e.strong } else { e.small })
+    if !ui.rounded(&e.window, ui.rect(x - r, y + e.options.frame.row_height / 2 - r, r * 2, r * 2), r, color) { return false }
+    let title = tabs.shorten(e.temp, row.label, (area.x + width - x - 27) / CELL, false)
+    let ink = if stale { e.colors.quiet } else if selected || current || hot || depth == 0 { e.colors.ui.text } else { e.colors.ui.muted }
+    cells(e, x + 11, y + (e.options.frame.row_height - CH) / 2, title, ink, if current || depth == 0 { e.strong } else { e.small })
 }
 
-fn tree_row(e: *Editor, row: *explorer.Row, width: i64, y: i64, index: i64, hot: bool) -> bool {
+fn tree_row(e: *Editor, row: *explorer.Row, area: ui.Rect, y: i64, index: i64, hot: bool) -> bool {
     let w = &e.window
-    let h = pane.TREE_ROW
+    let h = e.options.frame.row_height
     let current = index == e.tree.current
     let selected = e.prompt == EXPLORER && index == e.tree.index
     // Keep a readable basename even in a deep, narrow tree.
+    let width = area.width
     let depth = if row.depth * 14 > width - 124 { (width - 124) / 14 } else { row.depth }
-    if !side_row(e, width, y, depth, selected, hot, current) { return false }
-    let x = 6 + depth * 14
+    if !side_row(e, area, y, depth, selected, hot, current) { return false }
+    let x = area.x + 6 + depth * 14
     if row.directory {
         let arrow = if row.expanded { icons.Down } else { icons.Right }
-        if !icons.draw(w, arrow, ui.rect(x, y, 18, h), SECONDARY) { return false }
+        if !icons.draw(w, arrow, ui.rect(x, y, 18, h), e.colors.ui.muted) { return false }
     }
     let key = row.key
     let image = has_suffix(key, ".png") || has_suffix(key, ".jpg") || has_suffix(key, ".jpeg") ||
         has_suffix(key, ".webp") || has_suffix(key, ".gif") || has_suffix(key, ".bmp") || has_suffix(key, ".qoi")
     let icon = if row.directory { icons.Folder } else if image { icons.Image } else { icons.File }
-    let color = if row.directory { YELLOW } else if !row.file { QUIET } else if image { GREEN }
-        else if has_suffix(key, ".jhp") { ACCENT } else if has_suffix(key, ".md") || has_suffix(key, ".markdown") { BLUE }
-        else { SECONDARY }
+    let color = if row.directory { e.colors.yellow } else if !row.file { e.colors.quiet } else if image { e.colors.green }
+        else if has_suffix(key, ".jhp") { e.colors.ui.accent } else if has_suffix(key, ".md") || has_suffix(key, ".markdown") { e.colors.blue }
+        else { e.colors.ui.muted }
     if !icons.draw(w, icon, ui.rect(x + 18, y, 20, h), color) { return false }
     let start = x + 44
-    var end = width - 16
+    var end = area.x + width - 16
     let center = y + (h - CH) / 2
     if current {
         let b = visible(e, false)
-        let dot = if b != null && ws.modified(b) { YELLOW } else { ACCENT }
-        if !ui.rounded(w, ui.rect(end - 7, y + 10, 6, 6), 3, dot) { return false }
+        let dot = if b != null && ws.modified(b) { e.colors.yellow } else { e.colors.ui.accent }
+        if !ui.rounded(w, ui.rect(end - 7, y + (h - 6) / 2, 6, 6), 3, dot) { return false }
         end -= 12
     } else if row.note != null {
         let size = length(row.note) * CELL
         if end - start > size + 40 {
-            if !label(e, end - size, center, row.note, QUIET) { return false }
+            if !label(e, end - size, center, row.note, e.colors.quiet) { return false }
             end -= size + 8
         }
     }
     let title = tabs.shorten(e.temp, row.title, (end - start) / CELL, false)
-    let ink = if selected || current || hot || row.directory { TEXT } else if !row.file { QUIET } else { SECONDARY }
+    let ink = if selected || current || hot || row.directory { e.colors.ui.text } else if !row.file { e.colors.quiet } else { e.colors.ui.muted }
     cells(e, start, center, title, ink, if current { e.strong } else { e.small })
 }
 
@@ -153,8 +171,8 @@ fn file_explorer(e: *Editor) -> bool {
     let width = g.sidebar.width
     let enabled = e.hovering && e.focused && !e.dragging && !e.terminal_drag && (e.prompt == 0 || e.prompt == EXPLORER)
     let hot = if enabled { pane.hit(g, side, e.pointer_x, e.pointer_y) } else { zeroed(pane.SideHit) }
-    if !ui.fill(w, g.sidebar, PANEL) || !tree_header(e, width, hot) { return false }
-    let top = tabs.HEIGHT + pane.TREE_HEADER
+    if !surface(e, g.sidebar) || !tree_header(e, g.sidebar, hot) { return false }
+    let top = g.sidebar.y + pane.TREE_HEADER
     // While waiting for fresh rows, keep the previous list dimmed.
     // Hit testing still sees zero targets until the new version arrives.
     let stale = !side.files && !outline.current(p, d)
@@ -163,10 +181,10 @@ fn file_explorer(e: *Editor) -> bool {
         let message = if stale { "Buffer changed" } else if !side.files { "No entries" }
             else if t.warning != null { t.warning } else { "Loading…" }
         let title = tabs.shorten(e.temp, message, (width - 24) / CELL, false)
-        if !label(e, 12, top + 6, title, if stale { YELLOW } else { QUIET }) { return false }
+        if !label(e, g.sidebar.x + 12, top + 6, title, if stale { e.colors.yellow } else { e.colors.quiet }) { return false }
         if stale && g.rows > 1 {
             let hint = if e.prompt == EXPLORER { "R  Refresh" } else { "Click refresh" }
-            if !label(e, 12, top + 6 + pane.TREE_ROW, hint, SECONDARY) { return false }
+            if !label(e, g.sidebar.x + 12, top + 6 + e.options.frame.row_height, hint, e.colors.ui.muted) { return false }
         }
     }
     let items = t.rows
@@ -176,15 +194,15 @@ fn file_explorer(e: *Editor) -> bool {
         let i = side.top + line
         if i < 0 || i >= count { break }
         let hover = hot.action == pane.Browse && hot.index == i
-        let y = top + line * pane.TREE_ROW
+        let y = top + line * e.options.frame.row_height
         if side.files {
-            if i >= items.len || !tree_row(e, items[i], width, y, i, hover) { return false }
-        } else if i >= targets.len || !panel_row(e, targets[i], width, y, i, hover, i == current, stale) { return false }
+            if i >= items.len || !tree_row(e, items[i], g.sidebar, y, i, hover) { return false }
+        } else if i >= targets.len || !panel_row(e, targets[i], g.sidebar, y, i, hover, i == current, stale) { return false }
     }
     let thumb = side.thumb
     let scroll = hot.action == pane.DragThumb || e.sides.press.action == pane.DragThumb
-    if thumb.height > 0 && !ui.rounded(w, thumb, 2, if scroll { SECONDARY } else { RULE }) { return false }
+    if thumb.height > 0 && !ui.rounded(w, thumb, 2, if scroll { e.colors.ui.muted } else { e.colors.ui.edge }) { return false }
     let active = e.sides.press.action == pane.ResizeTree || hot.action == pane.ResizeTree
     let size = if active { 2 } else { 1 }
-    ui.fill(w, ui.rect(width - size, g.sidebar.y, size, g.sidebar.height), if active { ACCENT } else { RULE })
+    ui.fill(w, ui.rect(g.sidebar.x + (if g.sidebar_right { 0 } else { width - size }), g.sidebar.y, size, g.sidebar.height), if active { e.colors.ui.accent } else { e.colors.ui.edge })
 }

@@ -219,7 +219,7 @@ paste and the edits queued behind it. The wait ends after five seconds.
 | Tab, Shift+Tab | Indent selected lines, unindent the selection or current line |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D, Ctrl+U, Ctrl+Shift+C | Duplicate, uppercase, comment the selection or line |
-| Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration |
+| Ctrl+Enter, F5 | Evaluate the selected region or current line, reload configuration and theme |
 | Enter, Shift+Enter | Indent a new Jihoop line, insert a plain line break |
 | Ctrl+G, Escape | Stop a busy extension, dismiss a prompt or selection |
 

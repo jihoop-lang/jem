@@ -1,7 +1,7 @@
 // Each image buffer owns its playback and viewport. Zoom is a percentage,
 // or zero for a live fit that follows window and split-panel resizes.
 import gui as ui
-import gui.design { PANEL, CONTROL }
+import gui.theme { Theme }
 import image as codec
 import std.arena as mem
 import "files.jhp" as files
@@ -122,7 +122,7 @@ pub fn adjust(p: *Picture, box: ui.Rect, action: i64) {
     else { zoom(p, box, box.x + box.width/2, box.y + box.height/2, action == LARGER) }
 }
 
-pub fn draw(w: *ui.Window, p: *Picture, box: ui.Rect, now: i64) -> bool {
+pub fn draw(w: *ui.Window, p: *Picture, box: ui.Rect, now: i64, t: *Theme) -> bool {
     p.window = w
     if !p.failed && (!p.paused || p.player.current.width == 0) {
         if !ui.play_frame(w, &p.player, now) { p.failed = true }
@@ -131,9 +131,9 @@ pub fn draw(w: *ui.Window, p: *Picture, box: ui.Rect, now: i64) -> bool {
     let r = bounds(p, box)
     if !ui.clip(w, box) { return false }
     let visible = ui.intersect(r, box)
-    // Keep transparency legible on the dark editor background. Only
+    // Keep transparency legible on the editor background. Only
     // generate tiles that intersect the viewport, even at high zoom.
-    var ok = ui.fill(w, visible, PANEL)
+    var ok = ui.fill(w, visible, t.surface)
     let step = limit((box.width + box.height) / 160, 14, 96)
     var y = visible.y
     var row = 0
@@ -141,7 +141,7 @@ pub fn draw(w: *ui.Window, p: *Picture, box: ui.Rect, now: i64) -> bool {
         var x = visible.x + (row%2)*step
         while x < visible.x + visible.width {
             let tile = ui.intersect(visible, ui.rect(x,y,step,step))
-            if !ui.fill(w, tile, CONTROL) { ok = false; break }
+            if !ui.fill(w, tile, t.raised) { ok = false; break }
             x += 2*step
         }
         row += 1

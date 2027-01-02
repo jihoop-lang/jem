@@ -174,16 +174,18 @@ fn explorer_key(e: *Editor, code: i64, c: u8, mods: i64) {
 fn side_drag(e: *Editor, x: i64, y: i64) {
     let p = &e.sides
     if p.press.action == pane.ResizeTree {
-        let target = x - p.grab
-        p.width = pane.sidebar_width(e.window.width, if target == 0 { 1 } else { target })
+        let area = frame(e).content
+        let dx = if e.options.frame.sidebar_right { area.x + area.width - x } else { x - area.x }
+        let target = dx - p.grab
+        p.width = pane.sidebar_width(area.width, if target == 0 { 1 } else { target })
         resize_terminals(e)
     } else {
         let rows = panes(e).rows
         let side = side_content(e)
         let thumb = side.thumb
-        let range = rows * pane.TREE_ROW - thumb.height
+        let range = rows * e.options.frame.row_height - thumb.height
         if thumb.height == 0 || range <= 0 { return }
-        let pos = y - tabs.HEIGHT - pane.TREE_HEADER - p.grab
+        let pos = y - panes(e).sidebar.y - pane.TREE_HEADER - p.grab
         let start = (pos * (side.count - rows) + range / 2) / range
         scroll_side_rows(e, start - side.top)
     }
@@ -198,7 +200,11 @@ fn side_click(e: *Editor, x: i64, y: i64) -> bool {
     if hit.action != pane.ResizeTree && hit.action != pane.CloseTree { prompt(e, EXPLORER) }
     p.press = hit
     p.generation = e.tree.generation
-    if hit.action == pane.ResizeTree { p.grab = x - sidebar_width(e) }
+    if hit.action == pane.ResizeTree {
+        let area = frame(e).content
+        let dx = if e.options.frame.sidebar_right { area.x + area.width - x } else { x - area.x }
+        p.grab = dx - sidebar_width(e)
+    }
     else if hit.action == pane.DragThumb {
         let thumb = side.thumb
         p.grab = if y >= thumb.y && y < thumb.y + thumb.height { y - thumb.y } else { thumb.height / 2 }

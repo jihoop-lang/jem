@@ -1,0 +1,350 @@
+import std.string { view, to_c }
+import gui as ui
+import gui.theme as th
+import "../src/appearance.jhp" as look
+import "../src/colors.jhp" as ink
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/workspace.jhp" as ws
+import "../src/panes.jhp" as pane
+import "../src/tabs.jhp" as tabs
+import "../testing/editing.jhp" { editor, finish, text, contents }
+import std.task { Context, replace_file }
+import std.testing { expect, expect_equal }
+import std.text { repeat }
+import std.arena as mem
+
+// Preserve the exact default layout and fonts. Theme resources are local
+// to each instance, including the name and terminal override strings.
+pub fn test_instances(ctx: *Context) {
+    let a = editor(mem.arena())
+    defer finish(a)
+    let b = editor(mem.arena())
+    defer finish(b)
+    var empty: [1]*u8 = [null]
+    a.entries = &empty[0]
+    b.entries = &empty[0]
+    expect(ed.start_theme(a) && ed.start_theme(b))
+    expect(a.colors == ink.colors(th.iris()))
+    expect(a.options.frame == pane.defaults())
+    expect(ed.cell_width(a) == ed.CW && ed.line_height(a) == ed.CH)
+    expect(ed.text_top(a) == ed.TOP && ed.text_left(a, a.buffers.active) == ed.LEFT)
+    let name = format(ctx.mem, f"{ctx.tmp}/leaf.json")
+    replace_file(ctx, name, `{"base":"light","name":"Leaf","colors":{"accent":"#abc"},"apps":{"jem":{
+        "tabs":"right","tab_width":196,"sidebar":"left","sidebar_width":280,"row_height":38,
+        "status":{"left":["mode","file","modified"],"right":["size","zoom","position"]},
+        "line_numbers":false,"indent_guides":false,"highlight_line":false,"font_size":22,"line_gap":6,
+        "terminal_theme":"iris","terminal_panel":"right","terminal_percent":40,
+        "colors":{"added":"#010203","heading":"#FFb","keyword":"#a05","caret":"#123456"}
+    }}}`)
+    a.theme_choice = name
+    expect(ed.start_theme(a))
+    expect_equal(a.theme_name, "Leaf")
+    expect_equal(a.options.terminal_theme, "iris")
+    expect(a.options.frame.tabs == tabs.Right && a.options.frame.rail_width == 196)
+    expect(a.options.frame.split_right && a.options.frame.terminal_percent == 40)
+    expect(a.options.frame.row_height == 38 && a.options.frame.sidebar_width == 280)
+    expect(a.options.custom_status && a.options.left.count == 3 && a.options.right.count == 3)
+    expect(a.options.left.list[2] == look.Modified && a.options.right.list[2] == look.Position)
+    expect(!a.options.line_numbers && !a.options.guides && !a.options.current_line)
+    expect(a.pixels == 22 && ed.line_height(a) == 37 && ed.text_left(a, a.buffers.active) == 26)
+    expect(a.colors.ui.accent == 0xaabbcc && a.colors.added == 0x010203 && a.colors.heading == 0xffffbb)
+    expect(a.colors.keyword == 0xaa0055 && a.colors.caret == 0x123456)
+    expect(b.colors == ink.colors(th.iris()) && b.options.frame == pane.defaults())
+    ed.run(b, "theme-light")
+    expect(b.colors == ink.colors(th.light()) && a.colors.ui.accent == 0xaabbcc)
+}
+
+// The parser does not execute content in profiles. Invalid edits cannot
+// partially modify an already constructed appearance.
+pub fn test_reject(ctx: *Context) {
+    let invalid = [
+        `{"tabs":"floating"}`, `{"tabs":"left","tabs":"right"}`, `{"tab_width":80}`, `{"sidebar":"top"}`,
+        `{"sidebar_width":99999}`, `{"row_height":3}`, `{"palette":"top"}`, `{"terminal_panel":false}`,
+        `{"terminal_percent":100}`, `{"line_numbers":"off"}`, `{"line_gap":-1}`, `{"font_size":35}`,
+        `{"status":{}}`, `{"status":{"left":["file","file"]}}`, `{"status":{"right":["missing"]}}`,
+        `{"colors":{"keyword":"#1234"}}`, `{"colors":{"caret":null}}`, `{"colors":{"typo":"#fff"}}`,
+        `{"toolbar":["new","new"]}`, `{"toolbar":["typo"]}`, `{"toolbar":null}`, `{"image_opacity":101}`,
+        `{"tab_height":27}`, `{"tab_height":73}`, `{"tab_close":1}`, `{"tab_indicator":"invalid"}`,
+        `{"column_width":259}`, `{"column_width":2401}`, `{"document_padding":145}`, `{"raised_controls":"yes"}`,
+        `{"background_image":""}`, `{"background_image":"missing.png"}`,
+        `{"terminal_theme":""}`, `{"run":"something"}`, `{"init":"extension.jhp"}`,
+    ]
+    for raw in invalid {
+        let name = format(ctx.mem, f"{ctx.tmp}/bad.json")
+        var entries: [1]*u8 = [null]
+        let buf = mem.buffer(ctx.mem)
+        mem.append_string(buf, `{"apps":{"jem":`)
+        for c in raw { mem.push(buf, c as i64) }
+        mem.append_string(buf, "}}")
+        replace_file(ctx, name, str(view(buf)))
+        expect(ed.check_theme(ctx.mem, &entries[0], name).len != 0)
+    }
+}
+
+pub fn test_reload(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    var empty: [1]*u8 = [null]
+    e.entries = &empty[0]
+    let selected = format(ctx.mem, f"{ctx.tmp}/editor.json")
+    let terminal = format(ctx.mem, f"{ctx.tmp}/term.json")
+    e.theme_choice = selected
+    replace_file(ctx, selected, `{"base":"iris","apps":{"jem":{"terminal_theme":"term.json"}}}`)
+    replace_file(ctx, terminal, `{"base":"light"}`)
+    expect(ed.start_theme(e))
+    expect_equal(e.options.terminal_theme, terminal)
+    text(e, "새 글")
+    let b = e.buffers.active
+    let d = &b.d
+    doc.move(d, 0, true)
+    ed.key(e, '+' as i64, ui.CTRL)
+    let zoom = e.pixels - ed.FONT_SIZE
+    expect(zoom > 0)
+    let old = e.theme_memory
+    replace_file(ctx, terminal, `{"apps":{"jterm":{"not_a_key":true}}}`)
+    ed.key(e, ui.F1 + 4, 0)
+    expect(e.notice != null && e.theme_memory == old && e.colors == ink.colors(th.iris()))
+    replace_file(ctx, selected, `{"base":"light","apps":{"jem":{"terminal_theme":"inherit","font_size":20}}}`)
+    ed.key(e, ui.F1 + 4, 0)
+    expect(e.theme_memory != old && e.colors == ink.colors(th.light()) && e.options.terminal_theme.len == 0)
+    expect(e.pixels == 20 + zoom && d.point == 0 && d.mark == d.size && contents(d, "새 글"))
+    expect(e.safe && e.host.active.storage == null && ws.modified(b))
+    ed.run(e, "theme-iris")
+    expect(e.colors == ink.colors(th.iris()))
+    ed.run(e, "reload-theme")
+    expect(e.colors == ink.colors(th.light()))
+    ed.run(e, "undo")
+    expect(contents(d, ""))
+}
+
+fn tap(e: *ed.Editor, box: ui.Rect) {
+    let x = box.x + box.width / 2
+    let y = box.y + box.height / 2
+    ed.event(e, ui.Click(x, y))
+    ed.event(e, ui.Release(x, y))
+}
+
+// Reuse exact drawing rectangles, including on narrow windows and after
+// the vertical tab rail has scrolled far enough to hide older buffers.
+pub fn test_rails() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    for i in 0..18 { ed.run(e, "new-buffer") }
+    e.window.width = 1024
+    e.window.height = 460
+    for position in [tabs.Top, tabs.Bottom, tabs.Left, tabs.Right] {
+        e.options.frame.tabs = position
+        ed.select_buffer(e, e.buffers.items[e.buffers.count - 1])
+        let r = ed.strip(e)
+        expect(r.start > 0 && r.start + r.count == e.buffers.count)
+        let box = tabs.tab_box(r, 0)
+        let target = e.buffers.items[r.start]
+        expect(tabs.hit(&e.buffers, r, box.x + 10, box.y + 10).id == target.d.id)
+        tap(e, box)
+        expect(e.buffers.active == target)
+        tap(e, tabs.action_box(ed.strip(e), tabs.Commands))
+        expect(e.prompt == ed.COMMAND)
+        ed.key(e, 27, 0)
+        let before = e.buffers.count
+        tap(e, tabs.action_box(ed.strip(e), tabs.New))
+        expect(e.buffers.count == before + 1)
+        expect(ed.text_top(e) == (if position == tabs.Top { ed.TOP } else { 10 }))
+    }
+    e.window.width = 360
+    expect(!ed.strip(e).vertical && ed.text_top(e) == ed.TOP)
+    e.window.width = 1024
+    expect(ed.strip(e).vertical && ed.panes(e).source.width == 840)
+    e.options.frame.tabs = tabs.Hidden
+    e.options.frame.hidden_status = true
+    expect(ed.panes(e).source == ui.rect(0, 0, 1024, 460) && !ed.status_visible(e))
+    ed.run(e, "open-file")
+    expect(ed.status_visible(e))
+    ed.key(e, 27, 0)
+    expect(!ed.status_visible(e))
+}
+
+pub fn test_panes() {
+    var options = pane.defaults()
+    options.split_right = true
+    options.sidebar_right = true
+    options.row_height = 44
+    options.terminal_percent = 30
+    let g = pane.arrange(ui.rect(196, 0, 1240, 680), &options, 240, true, 0, 380, ed.DIVIDER, 0)
+    expect(g.sidebar == ui.rect(1196, 0, 240, 680))
+    expect(g.split_right && g.terminal == ui.rect(896, 28, 300, 652))
+    expect(g.source.width == 350 && g.preview.width == 350 && g.preview.x == 546)
+    expect(ui.contains(g.grip, g.terminal.x, 50))
+    var side = zeroed(pane.Sidebar)
+    side.files = true
+    side.count = 100
+    side.top = 7
+    expect(pane.hit(g, side, g.sidebar.x, 140).action == pane.ResizeTree)
+    expect(pane.hit(g, side, g.sidebar.x + 60, pane.TREE_HEADER + 2 * 44).index == 9)
+    let small = pane.arrange(ui.rect(0, 36, 760, 540), &options, 240, true, 0, 320, ed.DIVIDER, 0)
+    expect(!small.split_right && small.preview.width == 0 && small.terminal == ui.rect(0, 348, 520, 228))
+}
+
+pub fn test_floating() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    var empty: [1]*u8 = [null]
+    e.entries = &empty[0]
+    e.options.floating = true
+    ed.key(e, 'x' as i64, ui.ALT)
+    expect(ed.floating_menu(e) && ed.menu_rows(e) == 2)
+    let box = ed.command_box(e)
+    expect(box.x > 0 && box.y > 0 && box.y + box.height <= 180)
+    text(e, "show-")
+    ed.key(e, ui.DOWN, 0)
+    ed.key(e, ui.DOWN, 0)
+    expect(e.menu == 2 && ed.menu_index(e, 0) == 1)
+    ed.key(e, ui.UP, 0)
+    expect(e.menu == 1)
+    ed.key(e, 27, 0)
+    ed.key(e, 'x' as i64, ui.ALT)
+    text(e, "theme-")
+    tap(e, ed.menu_rect(e, 1))
+    expect(e.prompt == 0 && e.colors == ink.colors(th.light()))
+    ed.key(e, 'x' as i64, ui.ALT)
+    text(e, "theme-")
+    expect(!ed.floating_menu(e))
+    ed.key(e, ui.UP, 0)
+    expect(e.menu == 1)
+    ed.key(e, ui.DOWN, 0)
+    tap(e, ed.menu_rect(e, 0))
+    expect(e.prompt == 0 && e.colors == ink.colors(th.iris()))
+}
+
+// Keep all seven hit targets usable at the minimum window size and obey
+// the same custom order after the layout changes to a vertical rail.
+pub fn test_toolbar(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    var entries: [1]*u8 = [null]
+    e.entries = &entries[0]
+    let name = format(ctx.mem, f"{ctx.tmp}/tools.json")
+    replace_file(ctx, name, `{"base":"light","metrics":{"depth":3,"motion_ms":180},"apps":{"jem":{
+        "tabs":"left","tab_width":160,"raised_controls":true,"toolbar":["commands","buffers","markdown","terminal","git","new","explorer"]
+    }}}`)
+    expect(ed.apply_theme(e, name))
+    for width in [360, 1000] {
+        e.window.width = width
+        let r = ed.strip(e)
+        let first = tabs.action_box(r, tabs.Commands)
+        let second = tabs.action_box(r, tabs.Buffers)
+        expect(first.x + first.width == second.x)
+        for action in [tabs.New, tabs.Explorer, tabs.Markdown, tabs.Terminal, tabs.Git, tabs.Buffers, tabs.Commands] {
+            let box = tabs.action_box(r, action)
+            expect(box.width >= 36 && box.height == tabs.HEIGHT)
+            expect(tabs.hit(&e.buffers, r, box.x + 15, box.y + 15).action == action)
+        }
+        expect(tabs.hit(&e.buffers, r, tabs.tab_box(r, 0).x + 10, tabs.tab_box(r, 0).y + 10).action == tabs.Select)
+        let before = e.buffers.count
+        tap(e, tabs.action_box(r, tabs.New))
+        expect(e.buffers.count == before + 1)
+        expect(!ed.animate_header(e, e.spring.tween.start_ms + 1000))
+    }
+    replace_file(ctx, name, `{"apps":{"jem":{"toolbar":[]}}}`)
+    expect(ed.apply_theme(e, name))
+    let hidden = ed.strip(e)
+    expect(tabs.action_box(hidden, tabs.Commands).width == 0)
+    expect(tabs.hit(&e.buffers, hidden, 982, 14).action == tabs.Move)
+    ed.key(e, 'x' as i64, ui.ALT)
+    expect(e.prompt == ed.COMMAND)
+}
+
+// A failed prompt preserves both the current UI and the reload target.
+// Temporary presets never overwrite the selected file or launch choice.
+pub fn test_choose(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    var entries: [1]*u8 = [null]
+    e.entries = &entries[0]
+    e.theme_choice = "iris"
+    expect(ed.start_theme(e))
+    let file = format(ctx.mem, f"{ctx.tmp}/choice.json")
+    replace_file(ctx, file, `{"base":"light","name":"Picked"}`)
+    ed.run(e, "load-theme")
+    expect(e.prompt == ed.LOAD_THEME)
+    let name = to_c(ctx.mem, file)
+    text(e, name)
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && e.theme_name == "Picked")
+    mem.reset_arena(e.temp)
+    ed.run(e, "load-theme")
+    text(e, "missing-file.json")
+    ed.key(e, 13, 0)
+    expect(e.theme_name == "Picked" && e.notice != null)
+    replace_file(ctx, file, `{"base":"light","name":"Updated"}`)
+    ed.run(e, "theme-iris")
+    ed.run(e, "reload-theme")
+    expect(e.theme_name == "Updated" && e.colors == ink.colors(th.light()))
+    ed.run(e, "load-theme")
+    ed.key(e, 13, 0)
+    expect(e.theme_name == "iris" && e.theme_path.len == 0)
+}
+
+// Reload while reading well below the cursor. A theme change should not
+// snap the source viewport back to the beginning of the file.
+pub fn test_scroll(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let source = repeat(ctx.mem, "one line\n", 80)
+    let b = e.buffers.active
+    expect(doc.load(&b.d, to_c(ctx.mem, source), source.len))
+    ed.scroll(e, b, 50)
+    expect(b.line == 50 && b.d.row == 0)
+    let top = b.top
+    ed.run(e, "theme-light")
+    ed.reveal(e, b)
+    expect(b.line == 50 && b.top == top && b.d.point == 0)
+}
+
+
+// A shared palette never relocates editor controls or changes their behavior.
+pub fn test_layout_independence(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    var empty: [1]*u8 = [null]
+    e.entries = &empty[0]
+    for name in ["iris", "light"] {
+        expect(ed.apply_theme(e, name))
+        expect(e.options == look.defaults())
+    }
+    let path = format(ctx.mem, f"{ctx.tmp}/layout.json")
+    replace_file(ctx, path, `{"base":"light","controls":{
+        "field":"plate","underline":true,"flat_panels":true,"raised_tabs":true,
+        "accent_thumb":true,"highlight":true
+    }}`)
+    expect(ed.apply_theme(e, path))
+    expect(e.colors.ui.controls.raised_tabs && e.colors.ui.controls.underline)
+    expect(e.options == look.defaults())
+    replace_file(ctx, path, `{"base":"iris","apps":{"jem":{
+        "tabs":"left","tab_height":72,"tab_close":false,"tab_indicator":"plain",
+        "raised_controls":true,"mode_badge":true,"palette":"center",
+        "column_width":500,"document_padding":30
+    }}}`)
+    expect(ed.apply_theme(e, path))
+    expect(e.options.raised_controls && e.options.mode_badge && e.options.floating)
+    expect(e.options.tab_indicator == look.Plain)
+    e.window.width = 1184
+    e.window.height = 630
+    let r = ed.strip(e)
+    let first = tabs.tab_box(r, 0)
+    expect(first.height == 72)
+    expect(tabs.hit(&e.buffers, r, first.x + first.width - 1, first.y + 70).action == tabs.Select)
+    let b = e.buffers.active
+    let source = ed.panes(e).source
+    expect(ed.column(e, source) == ui.rect(434, 30, 500, 540))
+    expect(ed.text_left(e, b) == 434 + ed.LEFT && ed.text_top(e) == 40)
+    text(e, "abcdef")
+    tap(e, ui.rect(ed.text_left(e, b) + 2 * ed.cell_width(e), ed.text_top(e), 2, 2))
+    expect(b.d.point == 2 && b.d.mark == 2)
+    e.window.height = 180
+    let compact = ed.strip(e)
+    expect(compact.count == 1 && tabs.tab_box(compact, 0).height <= 70)
+    e.window.width = 360
+    expect(!ed.strip(e).vertical && ed.text_top(e) == ed.TOP)
+    expect(ed.rows(e) >= 1)
+}

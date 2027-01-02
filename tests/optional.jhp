@@ -28,3 +28,5 @@ pub import "markdown_ui.jhp" as markdown_ui
 pub import "outline_ui.jhp" as outline_ui
 // Packaged Markdown source styles and live editing.
 pub import "faces_ui.jhp" as faces_ui
+// Theme changes on a private display, including live terminal sessions.
+pub import "themes_ui.jhp" as themes_ui
