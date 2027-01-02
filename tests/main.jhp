@@ -24,3 +24,5 @@ pub import "markdown.jhp" as markdown
 pub import "panels.jhp" as panels
 // Buffer commands, mode-local key sequences and lifecycle hooks.
 pub import "modes.jhp" as modes
+// Source face transport, validation and alignment through edits.
+pub import "faces.jhp" as faces

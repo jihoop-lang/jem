@@ -3,15 +3,25 @@
 // event retains text, a worker pointer or a reference to a retired buffer.
 import "../extensions/views.jhp" as views
 
+struct Deferred {
+    pending: bool, name: [81]u8, version: i64, point: i64, mark: i64
+}
+
 struct Hooks {
-    opened: bool, entered: bool, saved: bool, version: i64
-    event: *u8, index: i64
+    opened: bool, entered: bool, saved: bool, saved_version: i64
+    event: *u8, index: i64, version: i64
+    watching: bool, changed: bool, seen: i64, due: i64
+    request: Deferred
 }
 
 fn active_mode(e: *Editor) {
     let b = e.buffers.active
     let m = &e.host.active
     m.current = if b != null && ws.editable(b) && m.extended { ext.mode_for(m, b.file.path) } else { null }
+    if e.safe || m.current == null { return }
+    var i = 0
+    e.hooks.watching = ext.next_hook(m, "after-change", &i) != null
+    e.hooks.seen = b.d.version
 }
 
 fn enter_buffer(e: *Editor) {
@@ -28,14 +38,16 @@ fn saved_buffer(e: *Editor, changed: bool) {
     if changed {
         close_panel(e)
         ext.retire(&e.host)
+        doc.clear_faces(&e.buffers.active.d)
         e.hooks = zeroed(Hooks)
         active_mode(e)
+        e.hooks.entered = true
     }
     if e.safe || e.host.active.current == null { return }
     let b = e.buffers.active
     if changed { b.opened = true }
     e.hooks.saved = true
-    e.hooks.version = b.d.version
+    e.hooks.saved_version = b.d.version
 }
 
 // Once the first callback for an event has been scheduled, finish its
@@ -45,7 +57,11 @@ fn next_event(q: *Hooks, b: *ws.Buffer) -> *u8 {
     if q.entered { q.entered = false; return "buffer-enter" }
     if q.saved {
         q.saved = false
-        if b.d.version == q.version { return "after-save" }
+        if b.d.version == q.saved_version { return "after-save" }
+    }
+    if q.changed {
+        q.changed = false
+        if b.d.version == q.seen { return "after-change" }
     }
     null
 }
@@ -77,6 +93,53 @@ fn refresh_wait(e: *Editor, now: i64) -> i64 {
     -1
 }
 
+// Allow a single explicit command to follow background work. Keep no
+// pointers into a registry. Buffer and path changes retire the request
+// by resetting Hooks, and a changed selection or edit also invalidates it.
+fn defer_command(e: *Editor, name: *u8) -> bool {
+    let r = &e.hooks.request
+    let d = &e.buffers.active.d
+    if e.host.reload || e.host.event == null || e.host.event[0] == 0 || r.pending || length(name) > 80 { return false }
+    copy_bytes(&r.name[0], name, length(name) + 1)
+    r.pending = true
+    r.version = d.version
+    r.point = d.point
+    r.mark = d.mark
+    true
+}
+
+fn dispatch_request(e: *Editor) {
+    let r = &e.hooks.request
+    if e.host.busy || !r.pending { return }
+    r.pending = false
+    let d = &e.buffers.active.d
+    if !ready_for_work(e, false) || d.version != r.version || d.point != r.point || d.mark != r.mark {
+        e.notice = "Skipped outdated command"
+        e.dirty = true
+        return
+    }
+    run(e, &r.name[0])
+}
+
+// Do not keep a polling timer alive for modes with no change listeners.
+// One quiet interval delivers the latest complete revision after a burst.
+fn change_wait(e: *Editor, now: i64) -> i64 {
+    let q = &e.hooks
+    if !q.watching { return -1 }
+    let version = e.buffers.active.d.version
+    if q.seen != version {
+        q.seen = version
+        q.changed = false
+        q.due = now + 150
+    }
+    if q.due == 0 || e.host.busy || !ready_for_work(e, false) { return -1 }
+    if q.due > now { return q.due - now }
+    q.due = 0
+    q.changed = true
+    dispatch_hooks(e)
+    -1
+}
+
 fn dispatch_hooks(e: *Editor) {
     let h = &e.host
     if h.busy || h.active.current == null || !ready_for_work(e, false) { return }
@@ -86,13 +149,17 @@ fn dispatch_hooks(e: *Editor) {
         if q.event == null {
             q.event = next_event(q, b)
             q.index = 0
+            q.version = b.d.version
             if q.event == null { return }
         }
-        if equal(q.event, "after-save") && q.version != b.d.version { q.event = null; continue }
+        if q.version != b.d.version && (equal(q.event, "after-save") || equal(q.event, "after-change")) {
+            q.event = null
+            continue
+        }
         let name = ext.next_hook(&h.active, q.event, &q.index)
         if name == null { q.event = null; continue }
         if views.automatic(str(name)) { run(e, name); continue }
-        if ext.submit_event(h, &b.d, name, b.file.path, q.event) { return }
+        if ext.submit_event(h, &b.d, name, b.file.path, q.event) { e.dirty = true; return }
         e.notice = "Hook unavailable or selection over 64 KiB"
         e.dirty = true
     }
@@ -107,6 +174,9 @@ fn extension_reply(e: *Editor) -> *u8 {
     if automatic && !ready_for_work(e, refresh) { ext.retire(h) }
     let result = ext.poll_buffer(h, &b.d, b.file.path)
     if result == null { return null }
+    if h.loaded || h.child.pid == 0 {
+        for i in 0..e.buffers.count { doc.clear_faces(&e.buffers.items[i].d) }
+    }
     if h.loaded {
         close_panel(e)
         enter_buffer(e)
@@ -117,6 +187,17 @@ fn extension_reply(e: *Editor) -> *u8 {
         e.hooks = zeroed(Hooks)
         close_panel(e)
         return result
+    }
+    if h.face_size >= 0 {
+        e.dirty = true
+        if automatic && equal(result, "Styles applied") { return null }
+        return result
+    }
+    if automatic && equal(result, "Skipped outdated styles") {
+        // Retry after a prompt or pending preedit has finished.
+        if h.retired && h.buffer_id == b.d.id && e.hooks.watching { e.hooks.seen = -1 }
+        e.dirty = true
+        return null
     }
     let p = &e.sides.panel
     if refresh {

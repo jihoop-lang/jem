@@ -1,0 +1,54 @@
+// Source styling uses the editor's palette. A span covers [start, end)
+// in the original buffer, including the two bytes of each CRLF.
+import std.arena as mem
+import std.string { view }
+import "panel.jhp" { Reply }
+import "packet.jhp" { field }
+import "request.jhp" { BUFFER_LIMIT }
+
+pub const Title = 1
+pub const Strong = 2
+pub const Emphasis = 3
+pub const Muted = 4
+pub const Keyword = 5
+pub const Literal = 6
+pub const Link = 7
+pub const Strike = 8
+pub const Quote = 9
+pub const Task = 10
+pub const Checked = 11
+
+// Two little-endian u32 offsets followed by a one-byte face.
+pub const RECORD = 9
+pub const LIMIT = 65536 / RECORD
+pub fn valid(face: i64) -> bool { face >= Title && face <= Checked }
+
+pub struct Styles { private data: *mem.Buffer, private end: i64, private invalid: bool }
+
+pub fn styles(a: *mem.Arena) -> Styles {
+    Styles { data: mem.buffer(a), end: 0, invalid: false }
+}
+
+// Stop when full to submit the styled prefix of a large document.
+pub fn full(s: *Styles) -> bool {
+    s.invalid || s.data == null || s.data.len >= LIMIT * RECORD
+}
+
+// Submit disjoint ranges in source order. An invalid entry rejects the
+// entire reply, leaving the editor's previous styles in place.
+pub fn span(s: *Styles, start: i64, end: i64, face: i64) {
+    if full(s) || start < s.end || end <= start || end > BUFFER_LIMIT || !valid(face) {
+        s.invalid = true
+        return
+    }
+    field(s.data, start)
+    field(s.data, end)
+    mem.push(s.data, face)
+    s.end = end
+}
+
+// An empty list clears previously applied faces.
+pub fn apply(s: *Styles) -> Reply {
+    if s.invalid || s.data == null { return Reply { kind: 'X', text: "" } }
+    Reply { kind: 'H', text: str(view(s.data)) }
+}

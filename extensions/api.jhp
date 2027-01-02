@@ -5,6 +5,7 @@ import std.io { fatal }
 import std.string { append, view }
 import std.text { contains }
 pub import "panel.jhp" *
+pub import "faces.jhp" as faces
 
 pub struct Context {
     compiler: str
@@ -138,8 +139,8 @@ pub fn bind(j: *Editor, key: str, name: str) { bind_mode(j, "*", key, name) }
 pub fn on_mode(j: *Editor, scope: str, event: str, name: str) {
     validate(scope)
     validate(name)
-    if event != "file-opened" && event != "buffer-enter" && event != "after-save" {
-        fatal("expected file-opened, buffer-enter or after-save")
+    if event != "file-opened" && event != "buffer-enter" && event != "after-save" && event != "after-change" {
+        fatal("expected file-opened, buffer-enter, after-save or after-change")
     }
     for i in 0..j.hooks.len {
         if i == j.events {
@@ -155,6 +156,23 @@ pub fn on_mode(j: *Editor, scope: str, event: str, name: str) {
 }
 
 pub fn on(j: *Editor, event: str, name: str) { on_mode(j, "*", event, name) }
+
+// A configuration can remove an individual default hook while keeping
+// the registered command available from the palette.
+pub fn off_mode(j: *Editor, scope: str, event: str, name: str) {
+    var kept = 0
+    for i in 0..j.hooks.len {
+        if i >= j.events { break }
+        let h = j.hooks[i]
+        if h.scope == scope && h.event == event && h.name == name { continue }
+        if kept < 0 || kept >= j.hooks.len { fatal("too many hooks") }
+        j.hooks[kept] = h
+        kept += 1
+    }
+    j.events = kept
+}
+
+pub fn off(j: *Editor, event: str, name: str) { off_mode(j, "*", event, name) }
 
 pub fn edit(text: str) -> Reply { Reply { kind: 'E', text } }
 pub fn insert(text: str) -> Reply { Reply { kind: 'I', text } }

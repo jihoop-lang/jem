@@ -1,6 +1,6 @@
 import gui as ui
 import gui.design { CANVAS, PANEL, CONTROL, HOVER, SELECTION, TEXT, SECONDARY, QUIET,
-                    RULE, ACCENT, ON_ACCENT, RED, GREEN, YELLOW, BLUE, RADIUS }
+                    RULE, ACCENT, ON_ACCENT, RED, GREEN, YELLOW, BLUE, CYAN, RADIUS }
 import gui.icons as icons
 import tui
 import jterm
@@ -12,6 +12,7 @@ import "tabs.jhp" as tabs
 import "tabs.jhp" { CELL }
 import "commands.jhp" as commands
 import "syntax.jhp" as syntax
+import "../extensions/faces.jhp" as faces
 import std.bytes *
 import std.arena as mem
 import std.env
@@ -102,7 +103,25 @@ fn cursor(e: *Editor, x: i64, y: i64, width: i64, font: ui.CellFont) -> bool {
     b.len > 0 && e.caret < 0 || ui.fill(w, box, ACCENT)
 }
 
-fn glyph(e: *Editor, box: ui.Rect, bytes: *u8, n: i64, role: syntax.Role) -> bool {
+// Extensions choose semantic faces. The editor owns fonts, foregrounds
+// and decorations, leaving selection, search and diagnostics independent.
+fn styled_glyph(e: *Editor, box: ui.Rect, bytes: *u8, n: i64, face: i64) -> bool {
+    let color = if face == faces.Title || face == faces.Link { BLUE }
+        else if face == faces.Keyword || face == faces.Task { YELLOW }
+        else if face == faces.Checked { GREEN } else if face == faces.Literal { CYAN }
+        else if face == faces.Strike || face == faces.Quote { SECONDARY }
+        else if face == faces.Muted { QUIET } else { TEXT }
+    let strong = face == faces.Title || face == faces.Strong || face == faces.Task || face == faces.Checked
+    let font = if strong { e.fonts.bold } else if face == faces.Emphasis || face == faces.Quote { e.fonts.italic }
+               else { e.fonts.regular }
+    if !ui.cell_text(&e.window, font, box, bytes, n, color) { return false }
+    if box.width <= 0 || (face != faces.Link && face != faces.Strike) { return true }
+    let y = box.y + (if face == faces.Link { CH - 3 } else { CH / 2 })
+    ui.fill(&e.window, ui.rect(box.x, y, box.width, 1), color)
+}
+
+fn glyph(e: *Editor, box: ui.Rect, bytes: *u8, n: i64, role: syntax.Role, face: i64) -> bool {
+    if face != 0 && role == syntax.Plain { return styled_glyph(e, box, bytes, n, face) }
     let color = match role {
         syntax.Keyword => YELLOW
         syntax.Value => BLUE
@@ -176,7 +195,7 @@ fn line(e: *Editor, b: *ws.Buffer, area: ui.Rect, y: i64, row: i64, start: i64, 
             } else if found {
                 if !ui.fill(w, box, MATCH) { return false }
             } else if indent && col % 4 == 0 && !ui.fill(w, ui.rect(box.x + 1, y, 1, CH), CONTROL) { return false }
-            if g.safe && g.bytes < 4096 && !glyph(e, box, doc.at(d, p), g.bytes, role) { return false }
+            if g.safe && g.bytes < 4096 && !glyph(e, box, doc.at(d, p), g.bytes, role, doc.face_at(d, p)) { return false }
             if error && p + g.bytes > start + result.start && p < start + result.end &&
                !ui.fill(w, ui.rect(box.x, y + CH - 2, box.width, 2), RED) { return false }
         }

@@ -93,6 +93,12 @@ fall back to labels, as do images in scratch buffers and safe mode.
 Each file is limited to 4 MiB and 2,097,152 pixels, with a combined limit of
 4,194,304 pixels. Animated images show their first frame.
 
+With extensions enabled, a [Jihoop command](extensions/markdown_faces.jhp)
+also highlights headings, links, code and tasks in the source. It runs on
+entry and after a short pause in typing. It skips buffers over 1 MiB and
+stops after 7,281 ranges. Safe mode keeps the preview, with source colors
+and the outline disabled for Markdown.
+
 ### Document outline
 
 Try [the coffee recipe](examples/outline.md) with `jem --markdown-preview examples/outline.md`.
@@ -433,10 +439,10 @@ to extend the selection by words or lines. Use the wheel to scroll.
 
 IME preedit stays outside undo history. The editor uses tui's common cluster
 boundaries for Hangul, accents and joined emoji. Font coverage and complex shaping
-follow gui. Only Jihoop (`.jhp`) files receive
-syntax highlighting by default. Highlighting includes `for` and `in`, proof
-keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
-`ensures`. Other text files open as plain text.
+follow gui. Jihoop (`.jhp`) highlighting is built in. It covers `for` and `in`,
+proof keywords such as `def`, `theorem` and `by`, and the contracts `requires`
+and `ensures`. Markdown uses the bundled extension. Other text files open
+as plain text unless you add a highlighter.
 
 Jem tracks nested block comments and multiline raw strings across
 scrolls and edits. In [snippet.jhp](examples/snippet.jhp), only line 6
@@ -563,13 +569,53 @@ preview once per Markdown file. If you close it, switching tabs keeps it closed.
 | Event | When it runs |
 | --- | --- |
 | `file-opened` | The first time a named text buffer is active with extensions ready |
-| `buffer-enter` | After selecting a text tab or successfully loading the configuration |
+| `buffer-enter` | After selecting a text tab, changing the file path with Save As or loading a configuration successfully |
 | `after-save` | After a successful write of the active text tab, including Save As and Save All |
+| `after-change` | Once the active text buffer has gone 150 ms without another edit, including undo and redo |
 
 Jem coalesces pending events for the active tab and runs handlers in order
-when the editor is ready. Switching tabs retires pending work. A hook can
-return an edit, message or navigation panel. Jem rejects terminal requests
-from hooks. The configuration itself runs with your user permissions.
+when the editor is ready. Switching tabs retires pending work. Hooks can
+return messages, styles and panels. Only `file-opened`, `buffer-enter` and
+`after-save` can also return edits. Jem rejects terminal requests from hooks.
+The configuration itself runs with your user permissions.
+
+Use `off` or `off_mode` with the same arguments as `on` or `on_mode` to remove
+a hook. To turn off automatic Markdown colors, remove `"markdown-highlight"`
+from both `"buffer-enter"` and `"after-change"` in the `"markdown"` mode.
+
+### Mark text in a custom mode
+
+This example highlights each `TODO` in a `.memo` file. Try typing
+`한글 TODO`, then undo. Styles leave the text, cursor and undo history intact.
+
+```jihoop
+import std.text as memo_text
+fn mark_tasks(c: *Context) -> Reply {
+    var marks = faces.styles(c.mem)
+    let source = c.text
+    for i, ch in source {
+        if faces.full(&marks) { break }
+        if ch == 'T' && memo_text.starts_with(source[i..], "TODO") {
+            faces.span(&marks, i, i + 4, faces.Task)
+        }
+    }
+    faces.apply(&marks)
+}
+mode(jem, "memo", [".memo"])
+buffer_command(jem, "mark-tasks", mark_tasks)
+on_mode(jem, "memo", "buffer-enter", "mark-tasks")
+on_mode(jem, "memo", "after-change", "mark-tasks")
+```
+
+A reply replaces the previous styles for that buffer. An empty reply clears
+them. Use ordered, non-overlapping UTF-8 byte ranges with an exclusive end.
+Keep CRLF together. Jem draws the whole character cluster using the style
+at its first byte. Built-in Jihoop token colors take precedence.
+
+Use `faces.full` to stop at 7,281 ranges. The available styles are `Title`,
+`Strong`, `Emphasis`, `Muted`, `Keyword`, `Literal`, `Link`, `Strike`, `Quote`,
+`Task` and `Checked`. For an example that walks a syntax tree, see the
+[Markdown highlighter](extensions/markdown_faces.jhp).
 
 ### Whole buffers and navigation panels
 
@@ -605,8 +651,10 @@ Jem runs one command at a time and accepts 128 registrations in total,
 including defaults, keys, suffixes and hooks. Names contain 1 to 80 printable
 non-space ASCII bytes. The init file, ordinary command input and replies
 each fit in 64 KiB. Whole-buffer commands can receive and return up to
-8 MiB of editable text. Panels, messages and terminal arguments keep the
-64 KiB limit. **Ctrl+G** cancels
+8 MiB of editable text. Panels, styles, messages and terminal arguments
+keep the 64 KiB limit. Jem can queue one explicit command behind a
+background hook or panel refresh. It drops the command if the tab, path,
+text or selection changes before it runs. **Ctrl+G** cancels
 a busy command. After cancellation or a three-second timeout, reload with
 **F5**.
 
@@ -846,8 +894,8 @@ method and field names.
 
 ## Focused verification
 
-Use `jihoop test --offline modes panels extensions` for user settings and
-`jihoop test --offline outline_ui` for the packaged outline on private jway.
+Use `jihoop test --offline modes panels extensions faces` for user settings and
+`jihoop test --offline outline_ui faces_ui` for the packaged Markdown extensions on private jway.
 
 Run `jihoop test --offline markdown` for layout and navigation. On a private
 jway display, run `jihoop test --offline markdown_ui explorer_ui/preview`.

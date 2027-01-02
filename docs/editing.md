@@ -29,6 +29,12 @@ fall back to labels, as do images in scratch buffers and safe mode.
 Each file is limited to 4 MiB and 2,097,152 pixels, with a combined limit of
 4,194,304 pixels. Animated images show their first frame.
 
+With extensions enabled, a [Jihoop command](../extensions/markdown_faces.jhp)
+also highlights headings, links, code and tasks in the source. It runs on
+entry and after a short pause in typing. It skips buffers over 1 MiB and
+stops after 7,281 ranges. Safe mode keeps the preview, with source colors
+and the outline disabled for Markdown.
+
 ### Document outline
 
 Try [the coffee recipe](@/outline.md) with `jem --markdown-preview examples/outline.md`.
@@ -226,10 +232,10 @@ to extend the selection by words or lines. Use the wheel to scroll.
 
 IME preedit stays outside undo history. The editor uses tui's common cluster
 boundaries for Hangul, accents and joined emoji. Font coverage and complex shaping
-follow gui. Only Jihoop (`.jhp`) files receive
-syntax highlighting by default. Highlighting includes `for` and `in`, proof
-keywords such as `def`, `theorem` and `by`, and the contracts `requires` and
-`ensures`. Other text files open as plain text.
+follow gui. Jihoop (`.jhp`) highlighting is built in. It covers `for` and `in`,
+proof keywords such as `def`, `theorem` and `by`, and the contracts `requires`
+and `ensures`. Markdown uses the bundled extension. Other text files open
+as plain text unless you add a highlighter.
 
 ### Make room for a function body
 

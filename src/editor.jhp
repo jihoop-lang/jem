@@ -646,7 +646,9 @@ pub fn run(e: *Editor, name: *u8) {
     let reload = config || equal(name, "eval-region")
     if reload || ext.has(&e.host.active, name) {
         if e.safe { e.notice = "Extensions disabled in safe mode" }
-        else if e.host.busy { e.notice = "Extension busy" }
+        else if e.host.busy {
+            if !defer_command(e, name) { e.notice = "Extension busy" }
+        }
         else if !ext.submit(&e.host, d, name, b.file.path, reload, equal(name, "eval-region")) {
             e.notice = "Extension unavailable or region over 64 KiB"
         }
@@ -1364,10 +1366,15 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
 
 include "hooks.jhp"
 
-pub fn panel_wait(e: *Editor, now: i64) -> i64 { refresh_wait(e, now) }
+pub fn idle_wait(e: *Editor, now: i64) -> i64 {
+    let change = change_wait(e, now)
+    let panel = refresh_wait(e, now)
+    if change < 0 || (panel >= 0 && panel < change) { panel } else { change }
+}
 
 pub fn poll_extension(e: *Editor) -> *u8 {
     let result = extension_reply(e)
+    dispatch_request(e)
     dispatch_hooks(e)
     result
 }

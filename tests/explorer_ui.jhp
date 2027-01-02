@@ -49,7 +49,8 @@ pub fn test_project(ctx: *Context) {
 }
 
 // An editor, file tree and live Markdown preview share a private desktop.
-// Drag the preview split without changing the tree or the PTY width.
+// Show the source extension alongside the tree and preview. Drag the
+// preview split without changing the tree or the PTY width.
 pub fn test_preview(ctx: *Context) {
     let notes = read(ctx, "examples/notes.md")
     let hello = read(ctx, "examples/hello.jhp")
@@ -61,13 +62,15 @@ pub fn test_preview(ctx: *Context) {
     write(ctx, "night-garden/hello.jhp", hello)
     write(ctx, "night-garden/README.md", "# Night garden")
     write(ctx, "night-garden/project.jhp", "")
-    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--markdown-preview",
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--markdown-preview",
                              "night-garden", "night-garden/notes.md", "night-garden/hello.jhp"])
     let w = way.window(d, "Jem", app)
     way.resize(w, 1280, 768)
     let left = pane.sidebar_width(1280, 0)
     let right = 1280 - pane.preview_width(1280 - left, 0)
-    way.wait_pixels(w, fn img => px.at(img, 1280, 1235, 53) == design.GREEN &&
+    way.wait_pixels(w, fn img => px.worker(img, 1280, 768) == design.GREEN &&
+        px.has(img, 1280, left + ed.LEFT, ed.TOP, left + ed.LEFT + 140, ed.TOP + ed.CH, design.BLUE) &&
+        px.at(img, 1280, 1235, 53) == design.GREEN &&
         px.at(img, 1280, right, 250) == design.RULE && px.at(img, 1280, left - 20, 161) == design.ACCENT &&
         px.at(img, 1280, left + ed.LEFT, ed.TOP + 8) == design.ACCENT)
     screenshot(d, "markdown-preview")

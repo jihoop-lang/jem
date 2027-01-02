@@ -50,6 +50,8 @@ code without opening a window. Use this only for trusted configuration.
 | Clusters, search, undo and saves | `editor/unicode`, `editor/search`, `editor/history`, `editor/disk` |
 | Buffer identity and files | `buffers/state`, `buffers/paths`, `buffers/close`, `buffers/picker`, `buffers/identity`, `buffers/save` |
 | Commands and replies | `input/config`, `extensions/evaluate`, `extensions/buffers`, `extensions/terminal` |
+| Modes, hooks, live panels and source styles | `modes`, `panels`, `faces` |
+| File tree and rendered Markdown | `explorer`, `markdown` |
 | Stale edits, reload and cancellation | `extensions/live`, `extensions/limits` |
 | LSP navigation and edits | `lsp/navigation`, `lsp/selection_changes`, `rename/stale`, `extensions/quickfix` |
 | Git discovery and comparisons | `git/discover`, `git/preview`, `git/checkpoint`, `git/index` |
@@ -65,6 +67,8 @@ Send automated input only to a private jway display. Check the
   for IME, clipboard, saving, highlighting and command changes. Use
   `stress/responsive` with both workers busy. The `git_ui` group covers
   review, message editing, publishing and background refresh.
+- Use `explorer_ui`, `markdown_ui`, `outline_ui` and `faces_ui` for the
+  sidebar, preview, live document outline and source styles.
 - Use `workspace/files`, `workspace/terminal`, `workspace/panel` and
   `workspace/example` for visible workflows. Select `workspace/program`,
   `workspace/sessions`, `workspace/limit` or `workspace/unavailable` for

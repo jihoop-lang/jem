@@ -97,13 +97,53 @@ preview once per Markdown file. If you close it, switching tabs keeps it closed.
 | Event | When it runs |
 | --- | --- |
 | `file-opened` | The first time a named text buffer is active with extensions ready |
-| `buffer-enter` | After selecting a text tab or successfully loading the configuration |
+| `buffer-enter` | After selecting a text tab, changing the file path with Save As or loading a configuration successfully |
 | `after-save` | After a successful write of the active text tab, including Save As and Save All |
+| `after-change` | Once the active text buffer has gone 150 ms without another edit, including undo and redo |
 
 Jem coalesces pending events for the active tab and runs handlers in order
-when the editor is ready. Switching tabs retires pending work. A hook can
-return an edit, message or navigation panel. Jem rejects terminal requests
-from hooks. The configuration itself runs with your user permissions.
+when the editor is ready. Switching tabs retires pending work. Hooks can
+return messages, styles and panels. Only `file-opened`, `buffer-enter` and
+`after-save` can also return edits. Jem rejects terminal requests from hooks.
+The configuration itself runs with your user permissions.
+
+Use `off` or `off_mode` with the same arguments as `on` or `on_mode` to remove
+a hook. To turn off automatic Markdown colors, remove `"markdown-highlight"`
+from both `"buffer-enter"` and `"after-change"` in the `"markdown"` mode.
+
+## Mark text in a custom mode
+
+This example highlights each `TODO` in a `.memo` file. Try typing
+`한글 TODO`, then undo. Styles leave the text, cursor and undo history intact.
+
+```jihoop
+import std.text as memo_text
+fn mark_tasks(c: *Context) -> Reply {
+    var marks = faces.styles(c.mem)
+    let source = c.text
+    for i, ch in source {
+        if faces.full(&marks) { break }
+        if ch == 'T' && memo_text.starts_with(source[i..], "TODO") {
+            faces.span(&marks, i, i + 4, faces.Task)
+        }
+    }
+    faces.apply(&marks)
+}
+mode(jem, "memo", [".memo"])
+buffer_command(jem, "mark-tasks", mark_tasks)
+on_mode(jem, "memo", "buffer-enter", "mark-tasks")
+on_mode(jem, "memo", "after-change", "mark-tasks")
+```
+
+A reply replaces the previous styles for that buffer. An empty reply clears
+them. Use ordered, non-overlapping UTF-8 byte ranges with an exclusive end.
+Keep CRLF together. Jem draws the whole character cluster using the style
+at its first byte. Built-in Jihoop token colors take precedence.
+
+Use `faces.full` to stop at 7,281 ranges. The available styles are `Title`,
+`Strong`, `Emphasis`, `Muted`, `Keyword`, `Literal`, `Link`, `Strike`, `Quote`,
+`Task` and `Checked`. For an example that walks a syntax tree, see the
+[Markdown highlighter](../extensions/markdown_faces.jhp).
 
 ## Whole buffers and navigation panels
 
@@ -139,7 +179,9 @@ Jem runs one command at a time and accepts 128 registrations in total,
 including defaults, keys, suffixes and hooks. Names contain 1 to 80 printable
 non-space ASCII bytes. The init file, ordinary command input and replies
 each fit in 64 KiB. Whole-buffer commands can receive and return up to
-8 MiB of editable text. Panels, messages and terminal arguments keep the
-64 KiB limit. **Ctrl+G** cancels
+8 MiB of editable text. Panels, styles, messages and terminal arguments
+keep the 64 KiB limit. Jem can queue one explicit command behind a
+background hook or panel refresh. It drops the command if the tab, path,
+text or selection changes before it runs. **Ctrl+G** cancels
 a busy command. After cancellation or a three-second timeout, reload with
 **F5**.

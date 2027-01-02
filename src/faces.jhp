@@ -1,0 +1,79 @@
+// Included by buffer.jhp. Offsets are logical bytes, never pointers into
+// the gap or the extension worker's reply.
+import "../extensions/faces.jhp" as faces
+import "../extensions/packet.jhp" { number as face_offset }
+
+struct FaceRange { start: i64, end: i64, face: i64 }
+struct FaceIndex { items: *FaceRange, count: i64, capacity: i64 }
+
+fn face_range(data: *u8) -> FaceRange {
+    FaceRange { start: face_offset(data), end: face_offset(data + 4), face: data[8] as i64 }
+}
+
+// Face boundaries need not be cursor positions. A cluster is painted
+// once, using the face of its first scalar. Never split UTF-8 or CRLF.
+fn face_boundary(d: *Doc, pos: i64) -> bool {
+    pos == 0 || pos == d.size || ((*at(d, pos) & 0xc0) != 0x80 && !crlf(d, pos - 1))
+}
+
+fn install_faces(d: *Doc, data: *u8, size: i64) -> bool {
+    if size < 0 || size > 65536 || size % faces.RECORD != 0 { return false }
+    if size == 0 { clear_faces(d); return true }
+    if data == null || d.colors.arena == null { return false }
+    let count = size / faces.RECORD
+    // Validate the complete reply before reusing the previous array.
+    var end = 0
+    for i in 0..count {
+        let r = face_range(data + i * faces.RECORD)
+        if !faces.valid(r.face) || r.start < end || r.end <= r.start || r.end > d.size ||
+           !face_boundary(d, r.start) || !face_boundary(d, r.end) { return false }
+        end = r.end
+    }
+    let f = &d.faces
+    mem.reserve_array(FaceRange, d.colors.arena, &f.items, 0, &f.capacity, count)
+    for i in 0..count { f.items[i] = face_range(data + i * faces.RECORD) }
+    f.count = count
+    true
+}
+
+// First range ending after pos, or count when all ranges precede it.
+fn face_slot(f: *FaceIndex, pos: i64) -> i64 {
+    var lo = 0
+    var hi = f.count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if f.items[mid].end <= pos { lo = mid + 1 }
+        else { hi = mid }
+    }
+    lo
+}
+
+// Keep both unaffected sides of an edit. Typing inside a span inherits
+// its face until the next reply. Replacing a whole span drops it. This
+// also runs for undo and redo, without recording styles in the edit log.
+fn edit_faces(d: *Doc, start: i64, end: i64, added: i64) {
+    let f = &d.faces
+    if f.count == 0 { return }
+    let stop = start + added
+    let delta = stop - end
+    // Include a span ending exactly at the edit in case a CRLF forms.
+    var keep = face_slot(f, start - 1)
+    for i in keep..f.count {
+        var r = f.items[i]
+        if r.start >= end { r.start += delta; r.end += delta }
+        else if r.end > start {
+            if r.start < start {
+                r.end = if r.end > end { r.end + delta } else { start }
+            } else if r.end > end {
+                r.start = stop
+                r.end += delta
+            } else { continue }
+        }
+        if (r.start == start || r.start == stop) && crlf(d, r.start - 1) { r.start += 1 }
+        if (r.end == start || r.end == stop) && crlf(d, r.end - 1) { r.end -= 1 }
+        if r.start >= r.end { continue }
+        f.items[keep] = r
+        keep += 1
+    }
+    f.count = keep
+}

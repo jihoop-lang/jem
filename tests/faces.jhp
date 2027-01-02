@@ -1,0 +1,150 @@
+import "../extensions/faces.jhp" as faces
+import "../extensions/packet.jhp" { field }
+import "../src/buffer.jhp" as doc
+import std.arena as mem
+import std.string { append, to_c }
+import std.task { Context }
+import std.testing { expect, expect_equal }
+import std.text { repeat }
+
+fn load(a: *mem.Arena, d: *doc.Doc, source: str) {
+    expect(doc.load(d, to_c(a, source), source.len))
+}
+
+fn install(a: *mem.Arena, d: *doc.Doc, marks: *faces.Styles) {
+    let reply = faces.apply(marks)
+    expect(reply.kind == 'H')
+    let packet = mem.buffer(a)
+    append(packet, reply.text)
+    expect(doc.apply_faces(d, packet.data, packet.len))
+    // The worker can reuse this storage immediately.
+    if packet.len >= 9 { packet.data[8] = 0 }
+}
+
+// Byte offsets cross a real gap, CRLF and multibyte clusters. The renderer
+// paints a complete cluster from its leading scalar, regardless of markup.
+pub fn test_clusters(ctx: *Context) {
+    let a = ctx.mem
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    load(a, &d, "한글\r\nÁ👩‍💻문")
+    expect(doc.replace(&d, 0, 3, "한", 3))
+    expect(d.gap > 0 && d.gap < d.size)
+    doc.move(&d, 11, true)
+    let version = d.version
+    var marks = faces.styles(a)
+    faces.span(&marks, 0, 3, faces.Title)
+    faces.span(&marks, 3, 6, faces.Strong)
+    faces.span(&marks, 8, 9, faces.Link)
+    faces.span(&marks, 9, 11, faces.Emphasis)
+    faces.span(&marks, 11, 15, faces.Checked)
+    faces.span(&marks, 15, 22, faces.Strike)
+    faces.span(&marks, 22, 25, faces.Quote)
+    install(a, &d, &marks)
+    expect(doc.face_at(&d, 0) == faces.Title && doc.face_at(&d, 3) == faces.Strong)
+    expect(doc.face_at(&d, 6) == 0 && doc.next(&d, 6) == 8)
+    expect(doc.face_at(&d, 8) == faces.Link && doc.next(&d, 8) == 11)
+    expect(doc.face_at(&d, 11) == faces.Checked && doc.next(&d, 11) == 22)
+    expect(doc.face_at(&d, 22) == faces.Quote && doc.face_at(&d, d.size) == 0)
+    expect(d.version == version && d.point == 11 && d.mark == 3 && d.index == 1)
+    var empty = faces.styles(a)
+    install(a, &d, &empty)
+    expect(doc.face_at(&d, 8) == 0 && doc.face_at(&d, 22) == 0)
+    install(a, &d, &marks)
+    doc.clear_faces(&d)
+    expect(doc.face_at(&d, 0) == 0 && d.version == version)
+    install(a, &d, &marks)
+    load(a, &d, "new file")
+    expect_equal(doc.face_at(&d, 0), 0)
+}
+
+// Reject invalid ranges in the builder. Validate all wire data separately,
+// including the last row of a packet, before replacing any old styles.
+pub fn test_validation(ctx: *Context) {
+    let a = ctx.mem
+    for bad in [[-1, 2, 1], [1, 1, 1], [1, 0, 1], [0, doc.LIMIT + 1, 1], [0, 1, 0], [0, 1, 255]] {
+        var marks = faces.styles(a)
+        faces.span(&marks, bad[0], bad[1], bad[2])
+        expect(faces.apply(&marks).kind == 'X')
+    }
+    var overlap = faces.styles(a)
+    faces.span(&overlap, 0, 2, faces.Strong)
+    faces.span(&overlap, 1, 3, faces.Strike)
+    expect(faces.apply(&overlap).kind == 'X')
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    load(a, &d, "ab한\r\n글z")
+    var saved = faces.styles(a)
+    faces.span(&saved, 0, d.size, faces.Task)
+    install(a, &d, &saved)
+    for bad in [[1, 2, 1], [2, 2, 1], [2, 3, 1], [4, 5, 1], [5, 6, 1], [6, 7, 1],
+                [7, 12, 1], [7, 4294967295, 1], [7, 10, 0], [7, 10, 255]] {
+        let raw = mem.buffer(a)
+        field(raw, 0)
+        field(raw, 2)
+        mem.push(raw, faces.Title)
+        field(raw, bad[0])
+        field(raw, bad[1])
+        mem.push(raw, bad[2])
+        expect(!doc.apply_faces(&d, raw.data, raw.len))
+        expect(!doc.apply_faces(&d, raw.data, raw.len - 1))
+        expect(doc.face_at(&d, 0) == faces.Task && doc.face_at(&d, 10) == faces.Task)
+    }
+    for size in [-1, 9, 65538] { expect(!doc.apply_faces(&d, null, size)) }
+    expect(doc.apply_faces(&d, null, 0) && doc.face_at(&d, 0) == 0)
+}
+
+// Typing within a span keeps its face through undo and redo. Replacing
+// several spans retains only the unchanged prefix and suffix.
+pub fn test_splice(ctx: *Context) {
+    let a = ctx.mem
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    load(a, &d, "one two three")
+    var marks = faces.styles(a)
+    faces.span(&marks, 0, 3, faces.Strong)
+    faces.span(&marks, 4, 7, faces.Title)
+    faces.span(&marks, 8, 13, faces.Muted)
+    install(a, &d, &marks)
+    doc.move(&d, 5, false)
+    expect(doc.insert(&d, "한", 3))
+    expect(doc.face_at(&d, 5) == faces.Title && doc.face_at(&d, 11) == faces.Muted)
+    doc.undo(&d)
+    expect(doc.face_at(&d, 6) == faces.Title && doc.face_at(&d, 8) == faces.Muted)
+    doc.redo(&d)
+    expect(doc.face_at(&d, 9) == faces.Title && doc.face_at(&d, 10) == 0)
+    doc.undo(&d)
+    expect(doc.replace(&d, 2, 10, "새", 3))
+    expect(doc.face_at(&d, 1) == faces.Strong && doc.face_at(&d, 2) == 0)
+    expect(doc.face_at(&d, 5) == faces.Muted && doc.face_at(&d, 8) == 0)
+    expect(doc.replace(&d, 5, 5, "!", 1))
+    expect(doc.face_at(&d, 5) == 0 && doc.face_at(&d, 6) == faces.Muted)
+    load(a, &d, "A\rX\nB")
+    var lines = faces.styles(a)
+    faces.span(&lines, 0, 2, faces.Title)
+    faces.span(&lines, 3, 5, faces.Link)
+    install(a, &d, &lines)
+    expect(doc.replace(&d, 2, 3, "", 0))
+    expect(doc.next(&d, 1) == 3 && doc.face_at(&d, 1) == 0 && doc.face_at(&d, 2) == 0)
+    expect(doc.face_at(&d, 0) == faces.Title && doc.face_at(&d, 3) == faces.Link)
+}
+
+// A producer can stop exactly at the reply limit. A subsequent excess
+// span cannot silently replace the reader's last complete packet.
+pub fn test_capacity(ctx: *Context) {
+    let a = ctx.mem
+    var d = zeroed(doc.Doc)
+    doc.init(&d, a)
+    load(a, &d, repeat(a, "x", faces.LIMIT + 1))
+    var marks = faces.styles(a)
+    for i in 0..faces.LIMIT {
+        expect(!faces.full(&marks))
+        faces.span(&marks, i, i + 1, 1 + i % faces.Checked)
+    }
+    expect(faces.full(&marks))
+    install(a, &d, &marks)
+    for i in 0..faces.LIMIT { expect_equal(doc.face_at(&d, i), 1 + i % faces.Checked) }
+    faces.span(&marks, faces.LIMIT, faces.LIMIT + 1, faces.Title)
+    expect(faces.apply(&marks).kind == 'X')
+    expect_equal(doc.face_at(&d, faces.LIMIT), 0)
+}

@@ -45,7 +45,8 @@ fn respond(j: *Editor, a: *mem.Arena) -> bool {
     var result = if cmd == null { failed() } else { cmd.callback(&c) }
     let change = result.kind == 'E' || result.kind == 'I'
     let limit = if cmd != null && cmd.whole && change { request.BUFFER_LIMIT } else { 65536 }
-    if result.text.len > limit || (result.kind != 'T' && result.kind != 'P' && result.kind != 'L' && contains(result.text, "\0")) {
+    let packet = result.kind == 'T' || result.kind == 'P' || result.kind == 'L' || result.kind == 'H'
+    if result.text.len > limit || (!packet && contains(result.text, "\0")) {
         result = failed()
     }
     let reply = mem.buffer(a)

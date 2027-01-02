@@ -13,19 +13,22 @@ import "../src/buffer.jhp" as doc
 import "../src/extensions.jhp" as ext
 import "../src/commands.jhp" as commands
 import "../extensions/request.jhp" as request
+import "../extensions/faces.jhp" as faces
 
-fn wait(e: *ed.Editor) -> *u8 {
+fn wait_until(e: *ed.Editor, first: bool) -> *u8 {
     let until = millis() + 10000
     var result: *u8 = ""
     while millis() < until {
         let message = ed.poll_extension(e)
         if message != null { result = message }
-        if !e.host.busy { return result }
+        if !e.host.busy || (first && message != null) { return result }
         sleep_ms(1)
     }
     expect(!e.host.busy)
     result
 }
+
+fn wait(e: *ed.Editor) -> *u8 { wait_until(e, false) }
 
 fn load(ctx: *Context, e: *ed.Editor, config: str) {
     let path = format(ctx.mem, f"{ctx.tmp}/init.jhp")
@@ -219,7 +222,10 @@ on_mode(jem, "jihoop", "buffer-enter", "shell")
     let path2 = format(ctx.mem, f"{ctx.tmp}/b.jhp")
     text(e, to_c(ctx.mem, path2))
     ed.key(e, 13, 0)
-    expect_equal(wait(e), "Skipped outdated edit")
+    // The old reply loses to Save As. The new path then enters Jihoop
+    // mode, where the buffer-enter hook also runs on a regular tab switch.
+    expect_equal(wait_until(e, true), "Skipped outdated edit")
+    expect_equal(wait(e), "Hooks cannot launch terminals")
     expect(contents(&b.d, "x") && equal(e.host.active.current, "jihoop"))
     ed.select_buffer(e, scratch)
     ed.select_buffer(e, b)
@@ -283,17 +289,23 @@ pub fn test_writing(ctx: *Context) {
     doc.move(d, d.size, false)
     text(e, "\r\n- [ ] Sketch\r\n")
     expect(e.sides.panel.live)
-    expect_equal(ed.panel_wait(e, 2000), 220)
+    // Source styling runs first. The live task list follows once, with
+    // the latest text, without taking focus away from the editor.
+    expect_equal(ed.idle_wait(e, 2000), 150)
     text(e, "- [x] Done")
-    expect_equal(ed.panel_wait(e, 2100), 220)
-    expect_equal(ed.panel_wait(e, 2300), 20)
+    expect_equal(ed.idle_wait(e, 2100), 150)
+    expect_equal(ed.idle_wait(e, 2249), 1)
+    expect_equal(ed.idle_wait(e, 2250), -1)
+    expect(e.host.busy)
+    wait(e);
+    expect_equal(ed.idle_wait(e, 2300), 20)
     expect(!e.host.busy)
-    expect_equal(ed.panel_wait(e, 2320), -1)
+    expect_equal(ed.idle_wait(e, 2320), -1)
     expect(e.host.busy)
     wait(e);
     expect(e.prompt == 0 && e.sides.panel.version == d.version)
     expect_equal(e.sides.panel.rows.len, 2)
-    expect_equal(ed.panel_wait(e, 3000), -1)
+    expect_equal(ed.idle_wait(e, 3000), -1)
     expect(!e.host.busy)
     ed.run(e, "save-buffer")
     expect_equal(wait(e), "Saved · 2 open tasks")
@@ -344,6 +356,11 @@ pub fn test_refresh(ctx: *Context) {
     defer finish(e)
     load(ctx, e, `fn index(c: *Context) -> Reply {
     if c.event == "panel-refresh" && c.text == "reject" { return edit("wrong") }
+    if c.event == "panel-refresh" && c.text == "styles" {
+        var marks = faces.styles(c.mem)
+        faces.span(&marks, 0, 1, faces.Title)
+        return faces.apply(&marks)
+    }
     var p = panel(c.mem, "Live")
     row(&p, format(c.mem, f"Length {c.text.len}"), 0, 0)
     show_live(&p)
@@ -358,18 +375,18 @@ buffer_command(jem, "index", index)
     expect(e.prompt == ed.EXPLORER && p.live)
     ed.key(e, 27, 0)
     text(e, "a")
-    expect_equal(ed.panel_wait(e, 1000), 220)
+    expect_equal(ed.idle_wait(e, 1000), 220)
     ed.event(e, ui.Preedit("한", 3, 3, 3))
-    expect_equal(ed.panel_wait(e, 1500), -1)
+    expect_equal(ed.idle_wait(e, 1500), -1)
     expect(!e.host.busy && e.pending.len == 3)
     ed.event(e, ui.Preedit("", 0, 0, 0))
-    expect_equal(ed.panel_wait(e, 1600), -1)
+    expect_equal(ed.idle_wait(e, 1600), -1)
     expect(e.host.busy)
     text(e, "b")
     wait(e);
     expect(e.prompt == 0 && p.version != d.version && contents(d, "ab"))
-    expect_equal(ed.panel_wait(e, 2000), 220)
-    ed.panel_wait(e, 2300);
+    expect_equal(ed.idle_wait(e, 2000), 220)
+    ed.idle_wait(e, 2300);
     expect(e.host.busy)
     ed.close_panel(e)
     wait(e);
@@ -378,10 +395,131 @@ buffer_command(jem, "index", index)
     wait(e);
     ed.key(e, 27, 0)
     expect(doc.load(d, "reject", 6))
-    expect_equal(ed.panel_wait(e, 3000), 220)
-    ed.panel_wait(e, 3300);
+    expect_equal(ed.idle_wait(e, 3000), 220)
+    ed.idle_wait(e, 3300);
     expect_equal(wait(e), "Panel refresh cannot edit text")
     expect(contents(d, "reject") && !p.live)
-    expect_equal(ed.panel_wait(e, 4000), -1)
+    expect_equal(ed.idle_wait(e, 4000), -1)
     expect(!e.host.busy)
+    ed.run(e, "index")
+    wait(e);
+    ed.key(e, 27, 0)
+    expect(doc.load(d, "styles", 6))
+    expect_equal(ed.idle_wait(e, 4100), 220)
+    ed.idle_wait(e, 4320);
+    expect_equal(wait(e), "Panel refresh cannot change source styles")
+    expect(doc.face_at(d, 0) == 0 && !p.live)
+}
+
+// A custom mode updates only after a pause and never edits the buffer
+// from after-change. Removing a hook keeps the command available.
+pub fn test_after_change(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let path = format(ctx.mem, f"{ctx.tmp}/draft.memo")
+    write(ctx, path, "한 TODO\r\n")
+    load(ctx, e, `import std.text as memo_text
+fn mark_tasks(c: *Context) -> Reply {
+    var marks = faces.styles(c.mem)
+    let source = c.text
+    for i, ch in source {
+        if faces.full(&marks) { break }
+        if ch == 'T' && memo_text.starts_with(source[i..], "TODO") {
+            faces.span(&marks, i, i + 4, faces.Task)
+        }
+    }
+    faces.apply(&marks)
+}
+mode(jem, "memo", [".memo"])
+buffer_command(jem, "mark-tasks", mark_tasks)
+on(jem, "after-change", "wrong")
+on_mode(jem, "memo", "buffer-enter", "mark-tasks")
+on_mode(jem, "memo", "after-change", "mark-tasks")
+on_mode(jem, "memo", "buffer-enter", "wrong")
+off(jem, "after-change", "wrong")
+off_mode(jem, "memo", "buffer-enter", "wrong")
+command(jem, "wrong", fn c => insert("!"))
+`)
+    defer ext.close(&e.host)
+    let scratch = e.buffers.active
+    text(e, "a")
+    expect_equal(ed.idle_wait(e, 100), -1)
+    expect(ed.visit(e, to_c(ctx.mem, path)))
+    wait(e);
+    let d = &e.buffers.active.d
+    expect(doc.face_at(d, 4) == faces.Task && d.state == d.saved)
+    text(e, "TO")
+    expect_equal(ed.idle_wait(e, 1000), 150)
+    text(e, "DO")
+    expect_equal(ed.idle_wait(e, 1100), 150)
+    expect_equal(ed.idle_wait(e, 1249), 1)
+    expect(!e.host.busy && doc.face_at(d, 0) == 0)
+    expect_equal(ed.idle_wait(e, 1250), -1)
+    expect(e.host.busy && equal(e.host.event, "after-change"))
+    doc.move(d, d.size, false)
+    wait(e);
+    expect(doc.face_at(d, 0) == faces.Task && doc.face_at(d, 8) == faces.Task)
+    expect(d.point == d.size && contents(d, "TODO한 TODO\r\n"))
+    doc.undo(d)
+    expect_equal(ed.idle_wait(e, 1500), 150)
+    ed.idle_wait(e, 1650);
+    wait(e);
+    expect(doc.face_at(d, 0) == 0 && doc.face_at(d, 6) == faces.Task)
+    expect_equal(ed.idle_wait(e, 2000), -1)
+    ed.select_buffer(e, scratch)
+    replace_file(ctx, format(ctx.mem, f"{ctx.tmp}/init.jhp"),
+                 `command(jem, "wrong", fn c => edit("!"))
+on(jem, "after-change", "wrong")`)
+    ed.run(e, "reload-config")
+    wait(e);
+    expect(doc.face_at(d, 6) == 0)
+    text(e, "b")
+    expect_equal(ed.idle_wait(e, 2100), 150)
+    ed.idle_wait(e, 2250);
+    expect_equal(wait(e), "After-change hooks cannot edit text")
+    expect(contents(&scratch.d, "ab") && !e.host.busy)
+    expect_equal(ed.idle_wait(e, 2500), -1)
+}
+
+// A keystroke may overlap a background job. The deferred command must
+// not run on a different selection, document revision or tab.
+pub fn test_deferred(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    load(ctx, e, `fn paint(c: *Context) -> Reply {
+    var marks = faces.styles(c.mem)
+    faces.span(&marks, 0, c.text.len, faces.Link)
+    faces.apply(&marks)
+}
+buffer_command(jem, "paint", paint)
+on(jem, "after-change", "paint")
+command(jem, "append-tag", fn c => insert("!"))
+`)
+    defer ext.close(&e.host)
+    let b = e.buffers.active
+    let d = &b.d
+    for i in 0..4 {
+        text(e, "x")
+        let now = 1000 * (i + 1)
+        expect_equal(ed.idle_wait(e, now), 150)
+        ed.idle_wait(e, now + 150);
+        expect(e.host.busy)
+        ed.run(e, "append-tag")
+        if i == 0 {
+            expect_equal(wait(e), "Applied command")
+            expect(contents(d, "x!") && doc.face_at(d, 0) == faces.Link)
+        } else if i == 1 {
+            doc.move(d, 0, false)
+            wait(e);
+            expect(contents(d, "x!x") && equal(e.notice, "Skipped outdated command"))
+        } else if i == 2 {
+            text(e, "y")
+            wait(e);
+            expect(contents(d, "xyx!x") && doc.face_at(d, 0) == 0)
+        } else {
+            expect(ed.visit(e, null))
+            wait(e);
+            expect(contents(&e.buffers.active.d, "") && contents(d, "xyxx!x"))
+        }
+    }
 }

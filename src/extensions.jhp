@@ -28,7 +28,7 @@ pub struct Host {
     buffer_id: i64, version: i64, point: i64, mark: i64, start: i64, end: i64
     path: *u8, line: i64, modified: bool, crlf: bool, result: *u8, edit: bool, notice: *u8
     argc: i64, args: [129]*u8, panel_size: i64, live_panel: bool
-    whole: bool, retired: bool, mode: *u8, event: *u8, loaded: bool, message: *u8
+    face_size: i64, whole: bool, retired: bool, mode: *u8, event: *u8, loaded: bool, message: *u8
 }
 
 pub fn init(h: *Host, a: *mem.Arena, entries: **u8, root: *u8, config: *u8) {
@@ -129,6 +129,15 @@ fn response(h: *Host, data: *u8, count: i64) -> bool {
         if h.event[0] != 0 { h.notice = "Hooks cannot launch terminals"; return true }
         return program(h, data + 5, n)
     }
+    if data[0] == 'H' {
+        if equal(h.event, "panel-refresh") {
+            h.notice = "Panel refresh cannot change source styles"
+            return true
+        }
+        copy_bytes(h.result, data + 5, n)
+        h.face_size = n
+        return true
+    }
     if data[0] == 'P' || data[0] == 'L' {
         if n == 0 { return false }
         h.live_panel = data[0] == 'L'
@@ -137,6 +146,10 @@ fn response(h: *Host, data: *u8, count: i64) -> bool {
         return true
     }
     if data[0] != 'E' && data[0] != 'I' && data[0] != 'M' { return false }
+    if data[0] != 'M' && equal(h.event, "after-change") {
+        h.notice = "After-change hooks cannot edit text"
+        return true
+    }
     if data[0] != 'M' && equal(h.event, "panel-refresh") {
         h.notice = "Panel refresh cannot edit text"
         return true
@@ -234,12 +247,14 @@ fn configure(h: *Host, b: *mem.Buffer) -> bool {
         literal(b, parser)
         mem.append_string(b, " as markdown\ninclude ")
         literal(b, mem.join(a, h.root, "/outline.jhp"))
+        mem.append_string(b, "\ninclude ")
+        literal(b, mem.join(a, h.root, "/markdown_faces.jhp"))
         mem.append_string(b, "\n")
     }
     mem.append_string(b, "let jem = defaults(")
     literal(b, compiler)
     mem.append_string(b, ")\n")
-    if outline { mem.append_string(b, "install_markdown_outline(jem)\n") }
+    if outline { mem.append_string(b, "install_markdown_outline(jem)\ninstall_markdown_faces(jem)\n") }
     if h.config != null && os_file_info(h.config, true).status != -2 && !include_config(b, h) { return false }
     mem.append(b, h.input, h.size)
     mem.append_string(b, "\nlisten(jem)\n")
@@ -331,6 +346,7 @@ fn begin(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region: bool
     h.loaded = false
     h.panel_size = 0
     h.live_panel = false
+    h.face_size = -1
     h.edit = false
     h.argc = 0
     h.notice = null
@@ -363,12 +379,20 @@ pub fn poll_buffer(h: *Host, d: *doc.Doc, path: *u8) -> *u8 {
         h.candidate = zeroed(Map)
         return "Extensions ready"
     }
-    if h.retired || d.id != h.buffer_id || d.version != h.version || d.point != h.point || d.mark != h.mark ||
+    // Coloring belongs to the snapshot. Moving the caret alone leaves
+    // source offsets intact. Edits and navigation replies require both.
+    let moved = d.point != h.point || d.mark != h.mark
+    if h.retired || d.id != h.buffer_id || d.version != h.version || (moved && h.face_size < 0) ||
        (path != null && !equal(h.path, path)) || h.cancel != 0 {
+        if h.face_size >= 0 { h.face_size = -1; return "Skipped outdated styles" }
         if h.argc != 0 { h.argc = 0; return "Skipped outdated terminal request" }
         if h.panel_size != 0 { h.panel_size = 0; return "Skipped outdated panel" }
         if h.edit { return "Skipped outdated edit" }
         return "Skipped outdated message"
+    }
+    if h.face_size >= 0 {
+        if !doc.apply_faces(d, h.result, h.face_size) { return "Invalid extension styles" }
+        return "Styles applied"
     }
     if h.panel_size > 0 { return "Panel requested" }
     if !h.edit && h.argc == 0 {

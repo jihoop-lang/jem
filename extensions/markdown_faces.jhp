@@ -1,0 +1,87 @@
+// Included by Jem's trusted worker. Emit only source ranges from the shared
+// parser. Each delimiter, label and nested span keeps its original offsets.
+fn jem_md_mark(m: *faces.Styles, start: i64, end: i64, face: i64) {
+    if face != 0 && start < end && !faces.full(m) { faces.span(m, start, end, face) }
+}
+
+// Pipes and the alignment row are the gaps between parsed cell contents.
+// Escaped pipes and pipes inside code belong to the inline nodes instead.
+fn jem_md_table(m: *faces.Styles, table: *markdown.Node, base: i64) {
+    var row = table.first
+    while row != null && !faces.full(m) {
+        let header = row == table.first
+        var stop = row.start
+        var cell = row.first
+        while cell != null && !faces.full(m) {
+            jem_md_mark(m, stop, cell.inner_start, faces.Muted)
+            jem_md_nodes(m, cell.first, if header { faces.Strong } else { base })
+            stop = cell.inner_end
+            cell = cell.next
+        }
+        let end = if !header { row.end } else if row.next != null { row.next.start } else { table.end }
+        jem_md_mark(m, stop, end, faces.Muted)
+        row = row.next
+    }
+}
+
+fn jem_md_nodes(m: *faces.Styles, first: *markdown.Node, base: i64) {
+    var n = first
+    while n != null && !faces.full(m) {
+        let k = n.kind
+        if k == markdown.Table {
+            jem_md_table(m, n, base)
+        } else if k == markdown.Item {
+            if n.task == markdown.NoTask {
+                jem_md_mark(m, n.start, n.inner_start, faces.Keyword)
+            } else {
+                let box = n.task_offset - 1
+                jem_md_mark(m, n.start, box, faces.Muted)
+                jem_md_mark(m, box, box + 3, if n.task == markdown.Checked { faces.Checked } else { faces.Task })
+            }
+            jem_md_nodes(m, n.first, base)
+        } else if k == markdown.List || k == markdown.Paragraph {
+            jem_md_nodes(m, n.first, base)
+        } else if k == markdown.ThematicBreak {
+            jem_md_mark(m, n.start, n.end, faces.Muted)
+        } else if k == markdown.SoftBreak || k == markdown.HardBreak {
+            if base == faces.Quote { jem_md_mark(m, n.start, n.end, faces.Muted) }
+        } else {
+            let body = match k {
+                markdown.Heading => faces.Title
+                markdown.BlockQuote => faces.Quote
+                markdown.Strong => faces.Strong
+                markdown.Emphasis => faces.Emphasis
+                markdown.Strikethrough => faces.Strike
+                markdown.Link => faces.Link
+                markdown.Image => faces.Link
+                markdown.Code => faces.Literal
+                markdown.CodeBlock => faces.Literal
+                markdown.Math => faces.Literal
+                markdown.DisplayMath => faces.Literal
+                _ => base
+            }
+            jem_md_mark(m, n.start, n.inner_start, faces.Muted)
+            if n.first == null { jem_md_mark(m, n.inner_start, n.inner_end, body) }
+            else { jem_md_nodes(m, n.first, body) }
+            jem_md_mark(m, n.inner_end, n.end, faces.Muted)
+        }
+        n = n.next
+    }
+}
+
+fn jem_markdown_highlight(c: *Context) -> Reply {
+    var marks = faces.styles(c.mem)
+    if c.text.len <= 1024 * 1024 {
+        var opts = markdown.defaults()
+        opts.max_nodes = 65536
+        let doc = markdown.parse_with(c.mem, c.text, opts)
+        jem_md_nodes(&marks, doc.root.first, 0)
+    }
+    faces.apply(&marks)
+}
+
+fn install_markdown_faces(j: *Editor) {
+    buffer_command(j, "markdown-highlight", jem_markdown_highlight)
+    on_mode(j, "markdown", "buffer-enter", "markdown-highlight")
+    on_mode(j, "markdown", "after-change", "markdown-highlight")
+}

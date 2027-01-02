@@ -1,0 +1,115 @@
+import "../../jway/automation.jhp" as way
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/extensions.jhp" as ext
+import "../src/panes.jhp" as pane
+import "../src/tabs.jhp" as tabs
+import "../extensions/faces.jhp" as faces
+import "../testing/binary.jhp" { binary }
+import "../testing/editing.jhp" { contents }
+import "../testing/window.jhp" { desktop, finish, screenshot }
+import "../testing/pixels.jhp" as px
+import gui.design as design
+import std.build { Context, environment, getenv, write, read }
+import std.option { value_or }
+import std.string { to_c }
+import std.text { index_of, repeat }
+import std.testing { expect, expect_equal }
+import std.time { sleep_ms }
+
+fn wait(h: *ext.Host, d: *doc.Doc) -> *u8 {
+    while true {
+        let notice = ext.poll(h, d)
+        if notice != null { return notice }
+        sleep_ms(1)
+    }
+    ""
+}
+
+fn highlight(ctx: *Context, h: *ext.Host, d: *doc.Doc, text: str) {
+    let data = to_c(ctx.mem, text)
+    expect(doc.load(d, data, text.len))
+    let version = d.version
+    doc.move(d, d.size, false)
+    doc.move(d, 2, true)
+    expect(ext.submit(h, d, "markdown-highlight", "article.md", false, false))
+    doc.move(d, 0, true)
+    expect_equal(wait(h, d), "Styles applied")
+    expect(d.version == version && d.point == 0 && d.mark == d.size && contents(d, data))
+}
+
+fn check(d: *doc.Doc, text: str, token: str, face: i64) {
+    let pos = value_or(index_of(text, token), -1)
+    expect(pos >= 0 && doc.face_at(d, pos) == face)
+}
+
+// Exercise the installed command on a reversed selection and original
+// UTF-8 offsets, including a nested quote, a CRLF table and unfinished code.
+pub fn test_spans(ctx: *Context) {
+    binary(ctx)
+    var h = zeroed(ext.Host)
+    ext.init(&h, ctx.mem, environment(ctx), to_c(ctx.mem, format(ctx.mem, f"{ctx.work}/extensions")), null)
+    defer ext.close(&h)
+    h.runtime = to_c(ctx.mem, ctx.compiler)
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    expect(ext.submit(&h, &d, "", "", true, false))
+    expect_equal(wait(&h, &d), "Extensions ready")
+    let text = "# 오늘\r\n\r\n> 메모 **strong** *light* ~~old~~ [jump](#오늘)\r\n\r\n- [x] done\r\n- [ ] open\r\n\r\n| Key | Value |\r\n| --- | ---: |\r\n| `a|b` | 42 |\r\n\r\n~~~\r\n# plain"
+    highlight(ctx, &h, &d, text)
+    check(&d, text, "오늘", faces.Title)
+    check(&d, text, "메모", faces.Quote)
+    check(&d, text, "strong", faces.Strong)
+    check(&d, text, "light", faces.Emphasis)
+    check(&d, text, "old", faces.Strike)
+    check(&d, text, "jump", faces.Link)
+    check(&d, text, "[x]", faces.Checked)
+    check(&d, text, "[ ]", faces.Task)
+    check(&d, text, "Key", faces.Strong)
+    check(&d, text, "---:", faces.Muted)
+    check(&d, text, "|b", faces.Literal)
+    check(&d, text, "42", 0)
+    check(&d, text, "# plain", faces.Literal)
+    highlight(ctx, &h, &d, repeat(ctx.mem, "# title\n", 5000))
+    expect_equal(h.face_size, faces.LIMIT * faces.RECORD)
+    highlight(ctx, &h, &d, repeat(ctx.mem, "# title\n", 131073))
+    expect_equal(h.face_size, 0)
+}
+
+fn ink(img: str, left: i64, row: i64, color: i64) -> bool {
+    let x = left + ed.LEFT
+    let y = ed.TOP + row * ed.CH
+    px.has(img, 1280, x, y, x + 210, y + ed.CH, color)
+}
+
+// The outline, rendered preview and source colors can coexist. Typing
+// an unsaved heading refreshes its face and leaves the insertion point alone.
+pub fn test_live(ctx: *Context) {
+    let text = read(ctx, "examples/outline.md")
+    let d = desktop(ctx, 1280, 872)
+    write(ctx, "outline.md", text)
+    write(ctx, "notes.md", "# Notes\n")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--markdown-preview", "outline.md", "notes.md"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 1280, 872)
+    way.wait_pixels(w, fn img => px.worker(img, 1280, 872) == design.GREEN &&
+        px.caret(img, 1280, 0, 0) && ink(img, 0, 0, design.BLUE))
+    way.key(w, "Ctrl+Shift+o")
+    let y = tabs.HEIGHT + pane.TREE_HEADER + pane.TREE_ROW / 2
+    way.wait_pixels(w, fn img => px.at(img, 1280, 0, y) == design.ACCENT)
+    for i in 0..3 { way.key(w, "Down") }
+    let left = pane.sidebar_width(1280, 0)
+    way.wait_pixels(w, fn img => px.at(img, 1280, 0, y + 3 * pane.TREE_ROW) == design.ACCENT &&
+        ink(img, left, 6, design.GREEN) && ink(img, left, 7, design.YELLOW) &&
+        ink(img, left, 12, design.CYAN) && px.at(img, 1280, 1235, 53) == design.GREEN)
+    screenshot(d, "faces")
+    way.key(w, "q")
+    way.key(w, "Ctrl+End")
+    way.text(w, "## 새 기록", "", -1, -1)
+    way.wait_pixels(w, fn img => px.caret(img, 1280, 30, 10) && ink(img, 0, 30, design.BLUE))
+    expect_equal(read(ctx, "outline.md"), text)
+    way.key(w, "Ctrl+z")
+    way.wait_pixels(w, fn img => px.caret(img, 1280, 30, 0) && !ink(img, 0, 30, design.BLUE))
+    way.request_close(w)
+    finish(w)
+}

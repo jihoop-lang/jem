@@ -94,6 +94,11 @@ Jem 저장소에서 `jem --markdown-preview . examples/notes.md`를 실행하면
 각 이미지는 4 MiB와 2,097,152픽셀, 전체는 4,194,304픽셀까지 허용합니다.
 움직이는 이미지는 첫 프레임만 표시합니다.
 
+확장을 켜면 [Jihoop 명령](extensions/markdown_faces.jhp)이 원문에서도 제목과 링크,
+코드, 할 일을 강조합니다. 탭을 열거나 입력을 잠깐 멈추면 실행됩니다. 1 MiB가
+넘는 버퍼는 건너뛰고 최대 7,281개 범위를 강조합니다. 안전 모드에서는 Markdown
+미리보기를 쓸 수 있고 원문 강조와 목차는 꺼집니다.
+
 ### 문서 목차
 
 `jem --markdown-preview examples/outline.md`로 [커피 레시피 예제](examples/outline.md)를 여세요.
@@ -441,10 +446,10 @@ Git 명령별 표준 출력은 1 MiB, 미리보기는 4,096줄까지 표시하�
 
 한글 조합 중인 글자는 실행 취소 기록에 남지 않습니다. 한글, 결합 문자,
 이어진 이모지의 경계는 tui를 따릅니다. 글꼴과 복잡한 문자 조판은 gui의 지원 범위를
-따릅니다. 기본 구문 강조는 Jihoop(`.jhp`)에만
-적용합니다. 반복문의 `for`와 `in`, 증명에 쓰이는 `def`, `theorem`, `by`,
-계약을 나타내는 `requires`와 `ensures`도 강조합니다. 그 밖의 텍스트 파일은
-일반 텍스트로 엽니다.
+따릅니다. Jihoop(`.jhp`) 구문 강조는 편집기에 내장되어 있습니다. 반복문의
+`for`와 `in`, 증명에 쓰이는 `def`, `theorem`, `by`, 계약을 나타내는 `requires`와
+`ensures`도 강조합니다. Markdown은 함께 설치되는 확장이 강조합니다. 그 밖의
+텍스트 파일은 강조 확장을 추가하기 전까지 일반 텍스트로 엽니다.
 
 중첩 블록 주석과 백틱으로 감싼 여러 줄 문자열은 스크롤하거나 편집해도
 범위에 맞춰 강조합니다. [snippet.jhp](examples/snippet.jhp)에서 `total`을
@@ -570,13 +575,53 @@ on_mode(jem, "markdown", "after-save", "saved-line")
 | 이벤트 | 실행 시점 |
 | --- | --- |
 | `file-opened` | 확장이 준비된 상태에서 경로가 있는 텍스트 버퍼를 처음 활성화했을 때 |
-| `buffer-enter` | 텍스트 탭을 선택하거나 설정을 성공적으로 읽었을 때 |
+| `buffer-enter` | 텍스트 탭을 선택하거나 다른 이름으로 저장해 경로가 바뀌거나 설정을 성공적으로 불러왔을 때 |
 | `after-save` | 현재 텍스트 탭의 저장에 성공했을 때. 다른 이름으로 저장과 모두 저장도 포함합니다. |
+| `after-change` | 현재 탭에서 편집한 뒤 150ms 동안 추가 입력이 없을 때. 실행 취소와 다시 실행도 포함합니다. |
 
 현재 탭에서 대기 중인 같은 이벤트는 합쳐서 처리하고, 편집기가 준비되면 등록
-순서대로 실행합니다. 탭을 전환하면 이전 탭의 대기 작업은 폐기합니다. 훅은 편집,
-안내 또는 이동 패널을 반환할 수 있습니다. Jem은 훅에서 보낸 터미널 실행 요청을
-거부합니다. 설정 코드 자체는 사용자 권한으로 실행됩니다.
+순서대로 실행합니다. 탭을 전환하면 이전 탭의 대기 작업은 폐기합니다. 훅은 안내,
+원문 강조 또는 이동 패널을 반환할 수 있습니다. 편집 결과는 `file-opened`,
+`buffer-enter`, `after-save`에서만 받습니다. Jem은 훅에서 보낸 터미널 실행
+요청을 거부합니다. 설정 코드 자체는 사용자 권한으로 실행됩니다.
+
+훅을 해제하려면 `on`, `on_mode`에 쓴 것과 같은 인자를 각각 `off`, `off_mode`에
+전달하세요. 예를 들어 Markdown 자동 강조를 끄려면 `"markdown"` 모드의
+`"buffer-enter"`와 `"after-change"`에서 `"markdown-highlight"`를 해제합니다.
+
+### 직접 만든 모드에서 원문 강조하기
+
+이 예제는 `.memo` 파일에서 `TODO`를 찾아 강조합니다. `한글 TODO`를 입력한 뒤
+실행 취소를 눌러 보세요. 강조는 원문이나 커서, 실행 취소 기록을 바꾸지 않습니다.
+
+```jihoop
+import std.text as memo_text
+fn mark_tasks(c: *Context) -> Reply {
+    var marks = faces.styles(c.mem)
+    let source = c.text
+    for i, ch in source {
+        if faces.full(&marks) { break }
+        if ch == 'T' && memo_text.starts_with(source[i..], "TODO") {
+            faces.span(&marks, i, i + 4, faces.Task)
+        }
+    }
+    faces.apply(&marks)
+}
+mode(jem, "memo", [".memo"])
+buffer_command(jem, "mark-tasks", mark_tasks)
+on_mode(jem, "memo", "buffer-enter", "mark-tasks")
+on_mode(jem, "memo", "after-change", "mark-tasks")
+```
+
+응답은 현재 버퍼의 이전 강조를 교체합니다. 빈 목록을 반환하면 강조가 사라집니다.
+원문 순서대로 겹치지 않는 UTF-8 바이트 범위를 지정하세요. 끝 위치는 포함하지
+않으며 CRLF를 나눌 수 없습니다. 결합 문자는 첫 바이트의 스타일로 한꺼번에 그립니다.
+Jihoop 내장 구문 색상이 우선합니다.
+
+최대 7,281개 범위를 지정할 수 있습니다. `faces.full`로 한도에 도달했는지 확인하세요.
+스타일은 `Title`, `Strong`, `Emphasis`, `Muted`, `Keyword`, `Literal`, `Link`,
+`Strike`, `Quote`, `Task`, `Checked`입니다. 구문 트리를 따라가는 예제는
+[Markdown 강조 확장](extensions/markdown_faces.jhp)에서 볼 수 있습니다.
 
 ### 버퍼 전체와 이동 패널
 
@@ -610,8 +655,10 @@ Jem은 기본 명령과 사용자 설정, 선택한 코드를 새 `jihoop run --
 한 번에 명령 하나를 실행합니다. 기본값, 단축키, 접미사와 훅을 포함해 128개까지
 등록할 수 있습니다. 이름은 공백 없이 출력 가능한 ASCII 1~80바이트입니다.
 설정 파일과 일반 명령의 입력 및 응답은 각각 64 KiB까지입니다. 버퍼 전체 명령은
-최대 8 MiB의 텍스트를 받아 편집할 수 있습니다. 패널, 안내와 터미널 인자의
-한도는 64 KiB입니다. **Ctrl+G**로 실행 중인 명령을 멈출 수 있습니다.
+최대 8 MiB의 텍스트를 받아 편집할 수 있습니다. 패널과 강조, 안내, 터미널 인자의
+한도는 64 KiB입니다. 훅이나 패널 갱신이 끝날 때까지 사용자가 실행한 명령 하나를
+대기시킬 수 있습니다. 그사이에 탭, 경로, 원문이나 선택 영역이 바뀌면 대기 중인
+명령을 버립니다. **Ctrl+G**로 실행 중인 명령을 멈출 수 있습니다.
 취소하거나 3초를 넘겨 중단되면 **F5**로 다시 불러오세요.
 
 ## Jihoop 언어 서버
@@ -853,8 +900,8 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
 
 ## 검증
 
-`jihoop test --offline modes panels extensions`로 설정과 확장을 확인합니다.
-전용 jway 화면에서는 `jihoop test --offline outline_ui`로 목차를 확인하세요.
+`jihoop test --offline modes panels extensions faces`로 설정과 확장을 확인합니다.
+전용 jway 화면에서는 `jihoop test --offline outline_ui faces_ui`로 목차와 원문 강조를 확인하세요.
 
 `jihoop test --offline markdown`으로 미리보기 배치와 이동을 확인합니다.
 전용 jway 화면에서 `jihoop test --offline markdown_ui explorer_ui/preview`도 실행하세요.

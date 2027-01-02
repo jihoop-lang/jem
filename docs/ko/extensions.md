@@ -97,13 +97,53 @@ on_mode(jem, "markdown", "after-save", "saved-line")
 | 이벤트 | 실행 시점 |
 | --- | --- |
 | `file-opened` | 확장이 준비된 상태에서 경로가 있는 텍스트 버퍼를 처음 활성화했을 때 |
-| `buffer-enter` | 텍스트 탭을 선택하거나 설정을 성공적으로 읽었을 때 |
+| `buffer-enter` | 텍스트 탭을 선택하거나 다른 이름으로 저장해 경로가 바뀌거나 설정을 성공적으로 불러왔을 때 |
 | `after-save` | 현재 텍스트 탭의 저장에 성공했을 때. 다른 이름으로 저장과 모두 저장도 포함합니다. |
+| `after-change` | 현재 탭에서 편집한 뒤 150ms 동안 추가 입력이 없을 때. 실행 취소와 다시 실행도 포함합니다. |
 
 현재 탭에서 대기 중인 같은 이벤트는 합쳐서 처리하고, 편집기가 준비되면 등록
-순서대로 실행합니다. 탭을 전환하면 이전 탭의 대기 작업은 폐기합니다. 훅은 편집,
-안내 또는 이동 패널을 반환할 수 있습니다. Jem은 훅에서 보낸 터미널 실행 요청을
-거부합니다. 설정 코드 자체는 사용자 권한으로 실행됩니다.
+순서대로 실행합니다. 탭을 전환하면 이전 탭의 대기 작업은 폐기합니다. 훅은 안내,
+원문 강조 또는 이동 패널을 반환할 수 있습니다. 편집 결과는 `file-opened`,
+`buffer-enter`, `after-save`에서만 받습니다. Jem은 훅에서 보낸 터미널 실행
+요청을 거부합니다. 설정 코드 자체는 사용자 권한으로 실행됩니다.
+
+훅을 해제하려면 `on`, `on_mode`에 쓴 것과 같은 인자를 각각 `off`, `off_mode`에
+전달하세요. 예를 들어 Markdown 자동 강조를 끄려면 `"markdown"` 모드의
+`"buffer-enter"`와 `"after-change"`에서 `"markdown-highlight"`를 해제합니다.
+
+## 직접 만든 모드에서 원문 강조하기
+
+이 예제는 `.memo` 파일에서 `TODO`를 찾아 강조합니다. `한글 TODO`를 입력한 뒤
+실행 취소를 눌러 보세요. 강조는 원문이나 커서, 실행 취소 기록을 바꾸지 않습니다.
+
+```jihoop
+import std.text as memo_text
+fn mark_tasks(c: *Context) -> Reply {
+    var marks = faces.styles(c.mem)
+    let source = c.text
+    for i, ch in source {
+        if faces.full(&marks) { break }
+        if ch == 'T' && memo_text.starts_with(source[i..], "TODO") {
+            faces.span(&marks, i, i + 4, faces.Task)
+        }
+    }
+    faces.apply(&marks)
+}
+mode(jem, "memo", [".memo"])
+buffer_command(jem, "mark-tasks", mark_tasks)
+on_mode(jem, "memo", "buffer-enter", "mark-tasks")
+on_mode(jem, "memo", "after-change", "mark-tasks")
+```
+
+응답은 현재 버퍼의 이전 강조를 교체합니다. 빈 목록을 반환하면 강조가 사라집니다.
+원문 순서대로 겹치지 않는 UTF-8 바이트 범위를 지정하세요. 끝 위치는 포함하지
+않으며 CRLF를 나눌 수 없습니다. 결합 문자는 첫 바이트의 스타일로 한꺼번에 그립니다.
+Jihoop 내장 구문 색상이 우선합니다.
+
+최대 7,281개 범위를 지정할 수 있습니다. `faces.full`로 한도에 도달했는지 확인하세요.
+스타일은 `Title`, `Strong`, `Emphasis`, `Muted`, `Keyword`, `Literal`, `Link`,
+`Strike`, `Quote`, `Task`, `Checked`입니다. 구문 트리를 따라가는 예제는
+[Markdown 강조 확장](../../extensions/markdown_faces.jhp)에서 볼 수 있습니다.
 
 ## 버퍼 전체와 이동 패널
 
@@ -137,6 +177,8 @@ Jem은 기본 명령과 사용자 설정, 선택한 코드를 새 `jihoop run --
 한 번에 명령 하나를 실행합니다. 기본값, 단축키, 접미사와 훅을 포함해 128개까지
 등록할 수 있습니다. 이름은 공백 없이 출력 가능한 ASCII 1~80바이트입니다.
 설정 파일과 일반 명령의 입력 및 응답은 각각 64 KiB까지입니다. 버퍼 전체 명령은
-최대 8 MiB의 텍스트를 받아 편집할 수 있습니다. 패널, 안내와 터미널 인자의
-한도는 64 KiB입니다. **Ctrl+G**로 실행 중인 명령을 멈출 수 있습니다.
+최대 8 MiB의 텍스트를 받아 편집할 수 있습니다. 패널과 강조, 안내, 터미널 인자의
+한도는 64 KiB입니다. 훅이나 패널 갱신이 끝날 때까지 사용자가 실행한 명령 하나를
+대기시킬 수 있습니다. 그사이에 탭, 경로, 원문이나 선택 영역이 바뀌면 대기 중인
+명령을 버립니다. **Ctrl+G**로 실행 중인 명령을 멈출 수 있습니다.
 취소하거나 3초를 넘겨 중단되면 **F5**로 다시 불러오세요.

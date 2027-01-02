@@ -8,6 +8,7 @@ import tui
 import "folds.jhp" as folds
 import "syntax.jhp" as syntax
 include "source_lines.jhp"
+include "faces.jhp"
 
 pub const LIMIT = 8388608
 const HISTORY = 2 * LIMIT
@@ -28,7 +29,7 @@ pub struct Doc {
     folds: folds.State
     version: i64, state: i64, saved: i64
     changes: *Change, log: *u8, index: i64, count: i64
-    colors: ColorIndex
+    colors: ColorIndex, private faces: FaceIndex
 }
 
 // Navigation outlives edits and even the arena holding this document.
@@ -61,6 +62,7 @@ pub fn valid(s: *u8, n: i64) -> bool {
 pub fn load(d: *Doc, s: *u8, n: i64) -> bool {
     if n > LIMIT || n < 0 || !valid(s, n) { return false }
     forget_lines(d, 0)
+    clear_faces(d)
     copy_bytes(d.data, s, n)
     d.size = n
     d.gap = n
@@ -138,6 +140,21 @@ pub fn glyph(d: *Doc, p: i64, col: i64) -> tui.Glyph {
 pub fn next(d: *Doc, p: i64) -> i64 { p + glyph(d, p, 0).bytes }
 
 pub fn syntax_line(d: *Doc, start: i64) -> syntax.Line { color_at(d, start) }
+
+// Replace all extension styles in one operation. A malformed packet leaves
+// the previous set intact. An empty packet clears the current set.
+pub fn apply_faces(d: *Doc, data: *u8, size: i64) -> bool { install_faces(d, data, size) }
+
+// Forget styles without releasing capacity or changing the edit history.
+pub fn clear_faces(d: *Doc) { d.faces.count = 0 }
+
+// Return zero for unstyled text. Rendering calls this at cluster starts.
+pub fn face_at(d: *Doc, pos: i64) -> i64 {
+    let f = &d.faces
+    if f.count == 0 { return 0 }
+    let i = face_slot(f, pos)
+    if i < f.count && f.items[i].start <= pos { f.items[i].face } else { 0 }
+}
 
 pub fn column(d: *Doc) -> i64 {
     var p = start(d, d.point)
@@ -262,6 +279,7 @@ fn splice(d: *Doc, p: i64, removed: i64, data: *u8, n: i64) {
     d.gap += n
     let end = finish(d, d.gap)
     shift(d, next(d, end))
+    edit_faces(d, p, p + removed, n)
     // A paste or deletion may join previously separate clusters.
     move(d, match_boundary(d, 0, p + n), false)
     d.version += 1

@@ -83,7 +83,7 @@ fn loop(e: *ed.Editor, last_title: *mem.Buffer) -> i64 {
         let b = e.buffers.active
         let version = b.d.version
         let notice = ed.poll_extension(e)
-        let panel_wait = ed.panel_wait(e, now)
+        let idle_wait = ed.idle_wait(e, now)
         if notice != null {
             if b.d.version != version { b.follow = true; e.confirm = 0 }
             if e.confirm == 0 { e.notice = notice; dismiss = 0 }
@@ -122,7 +122,7 @@ fn loop(e: *ed.Editor, last_title: *mem.Buffer) -> i64 {
         if git_wait >= 0 && (wait < 0 || wait > git_wait) { wait = git_wait }
         if language_wait >= 0 && (wait < 0 || wait > language_wait) { wait = language_wait }
         if (explorer.busy(&e.tree) || mdview.busy(&e.preview)) && (wait < 0 || wait > 12) { wait = 12 }
-        if panel_wait >= 0 && (wait < 0 || wait > panel_wait) { wait = panel_wait }
+        if idle_wait >= 0 && (wait < 0 || wait > idle_wait) { wait = idle_wait }
         if e.host.busy && (wait < 0 || wait > 8) { wait = 8 }
         if e.watching && e.status == 0 && (wait < 0 || wait > sample - now) { wait = sample - now }
         if dismiss != 0 && (wait < 0 || wait > dismiss - now) { wait = dismiss - now }
