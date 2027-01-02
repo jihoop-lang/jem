@@ -1344,8 +1344,18 @@ fn fix_length(e: *ed.Editor, root: *u8) -> i64 {
     let call = "println([4, 2].length())"
     doc.replace(d, 0, d.size, call, length(call))
     ed.key(e, '.', ui.CTRL)
-    if !settle(e) || e.prompt != 0 || !matches(d, call) ||
-        e.notice == null || !equal(e.notice, "No quick fix for the first error") { return 6 }
+    if !settle(e) || e.prompt != ed.FIX || !matches(d, call) { return 6 }
+    let edit = lsp.preview(&e.language, w)
+    if edit == null || !equal(edit.before, "length()") || !equal(edit.after, "len") { return 7 }
+    ed.key(e, 13, 0)
+    if !matches(d, "println([4, 2].len)") || !settle(e) || e.language.last.error[0] != 0 { return 8 }
+    ed.key(e, 'z', ui.CTRL)
+    if !matches(d, call) { return 9 }
+    let commented = "println([4, 2].length(/*keep*/))"
+    doc.replace(d, 0, d.size, commented, length(commented))
+    ed.key(e, '.', ui.CTRL)
+    if !settle(e) || e.prompt != 0 || !matches(d, commented) ||
+        e.notice == null || !equal(e.notice, "No quick fix for the first error") { return 10 }
     0
 }
 
@@ -1615,7 +1625,7 @@ pub fn test_fix_stale(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_s
 // Preview a selective import, preserve CRLF, undo and refuse an incompatible call.
 pub fn test_fix_import(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_import) }
 
-// Fix an array length but refuse an edit that would leave trailing parentheses.
+// Fix array lengths with or without empty parentheses, preserving comments.
 pub fn test_fix_length(ctx: *Context) -> i64 { exercise(ctx, "/한 #%.jhp", fix_length) }
 
 // Apply and undo a name correction in a checked cubical theorem.

@@ -458,8 +458,9 @@ checks the active file, cursor, selection and open document versions again
 before applying the suggestion.
 
 Try `println([4, 2].length)`. Jem offers to replace `length` with `len`.
-For `.length()`, read the hint and write `.len` yourself. Changing one
-word would leave a pair of unwanted parentheses.
+For `.length()`, the preview includes the empty parentheses. Press
+**Enter** to replace the whole call with `.len`. If the parentheses
+contain a comment or an argument, Jem leaves the call intact.
 
 To try a slice annotation, put these two lines in a new `tail.jhp`.
 
