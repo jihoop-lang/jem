@@ -56,18 +56,20 @@ fn jem_outline_rows(p: *Panel, first: *markdown.Node, label: *jem_outline_mem.Bu
     true
 }
 
-fn jem_markdown_outline(c: *Context) -> Reply {
-    let doc = markdown.parse(c.mem, c.text)
-    var title: str = "Outline"
+fn jem_outline_partial(doc: *markdown.Document) -> bool {
     var d = doc.diagnostics
     while d != null {
         if d.kind == markdown.NodeLimit || d.kind == markdown.ScanLimit || d.kind == markdown.NestingLimit {
-            title = "Outline (partial)"
-            break
+            return true
         }
         d = d.next
     }
-    var p = panel(c.mem, title)
+    false
+}
+
+fn jem_markdown_outline(c: *Context) -> Reply {
+    let doc = markdown.parse(c.mem, c.text)
+    var p = panel(c.mem, if jem_outline_partial(doc) { "Outline (partial)" } else { "Outline" })
     // Reserve space for the panel title and a final jump to the first
     // omitted heading if all the labels cannot fit in a 64 KiB reply.
     var room = 65536 - 64
@@ -75,7 +77,71 @@ fn jem_markdown_outline(c: *Context) -> Reply {
     show_live(&p)
 }
 
+// The panel may have shortened its list to fit in one reply. Motions
+// work on the actual document, independently of the visible sidebar.
+struct JemMarkdownTargets {
+    previous: *markdown.Node, current: *markdown.Node, next: *markdown.Node
+    stop: *markdown.Node, task: *markdown.Node
+}
+
+fn jem_md_find(c: *Context, t: *JemMarkdownTargets, first: *markdown.Node) {
+    var n = first
+    while n != null {
+        if n.kind == markdown.Heading {
+            if n.line < c.line { t.previous = n }
+            if n.line <= c.line { t.current = n }
+            else {
+                if t.next == null { t.next = n }
+                if t.current != null && n.level <= t.current.level && t.stop == null { t.stop = n }
+            }
+        } else if n.kind == markdown.BlockQuote || n.kind == markdown.List || n.kind == markdown.Item {
+            if n.task != markdown.NoTask && n.line == c.line &&
+               (t.task == null || n.task_offset - 1 <= c.point) { t.task = n }
+            jem_md_find(c, t, n.first)
+        }
+        n = n.next
+    }
+}
+
+// Keep list and quote prefixes with the first and last lines of a section.
+fn jem_md_line(text: str, offset: i64) -> i64 {
+    var i = offset
+    while i > 0 && i <= text.len && text[i - 1] != '\n' { i -= 1 }
+    i
+}
+
+type JemMarkdownAction = EarlierHeading | LaterHeading | SelectSection | ToggleTask
+
+fn jem_md_action(c: *Context, action: JemMarkdownAction) -> Reply {
+    let doc = markdown.parse(c.mem, c.text)
+    if jem_outline_partial(doc) { return message("Markdown parse incomplete") }
+    var t = zeroed(JemMarkdownTargets)
+    jem_md_find(c, &t, doc.root.first)
+    if action == ToggleTask {
+        if t.task == null { return message("No task on this line") }
+        let offset = t.task.task_offset
+        return replace_range(c, offset, offset + 1, if t.task.task == markdown.Checked { " " } else { "x" })
+    }
+    if action == SelectSection {
+        if t.current == null { return message("No section at the cursor") }
+        let start = jem_md_line(c.text, t.current.start)
+        let end = if t.stop == null { c.text.len } else { jem_md_line(c.text, t.stop.start) }
+        return select_range(c, end, start)
+    }
+    let n = if action == EarlierHeading { t.previous } else { t.next }
+    if n != null { return jump_to(c, n.start) }
+    message(if action == EarlierHeading { "No previous heading" } else { "No next heading" })
+}
+
 fn install_markdown_outline(j: *Editor) {
     buffer_command(j, "markdown-outline", jem_markdown_outline)
+    buffer_command(j, "markdown-next-heading", fn c => jem_md_action(c, LaterHeading))
+    buffer_command(j, "markdown-previous-heading", fn c => jem_md_action(c, EarlierHeading))
+    buffer_command(j, "markdown-select-section", fn c => jem_md_action(c, SelectSection))
+    buffer_command(j, "markdown-toggle-task", fn c => jem_md_action(c, ToggleTask))
     bind_mode(j, "markdown", "C-S-o", "markdown-outline")
+    bind_mode(j, "markdown", "M-j", "markdown-next-heading")
+    bind_mode(j, "markdown", "M-k", "markdown-previous-heading")
+    bind_mode(j, "markdown", "C-S-a", "markdown-select-section")
+    bind_mode(j, "markdown", "C-S-x", "markdown-toggle-task")
 }

@@ -18,6 +18,22 @@ fn remember_jump(h: *Navigation, source: doc.Bookmark, target: *doc.Doc) {
     h.count = h.index
 }
 
+// Panel choices and explicit extension motions share the back/forward
+// history. Both callers have already validated the source positions.
+fn select_location(e: *Editor, mark: i64, point: i64) {
+    let b = e.buffers.active
+    let d = &b.d
+    if d.point != point || d.mark != mark {
+        let source = doc.bookmark(d)
+        doc.move(d, mark, false)
+        if point != mark { doc.move(d, point, true) }
+        remember_jump(&e.navigation, source, d)
+    }
+    lsp.dismiss(&e.language)
+    b.follow = true
+    e.dirty = true
+}
+
 fn show_locations(e: *Editor, action: i64) {
     let r = e.language.last
     if action == lsp.SYMBOLS && !r.can_symbols {

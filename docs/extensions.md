@@ -167,6 +167,32 @@ buffer in `c.text`. Then `edit` replaces the full snapshot in one undo step.
   `"panel-refresh"`. A refresh can update the list without changing the
   buffer or taking keyboard focus. Close the panel to stop updates.
 
+## Move the cursor and edit a range
+
+Start with no selection and try these commands with **Alt+X**. The first
+selects the current line. The second jumps to the beginning of the buffer.
+The third adds a quote marker before the current line or selection.
+
+```jihoop
+command(jem, "select-line", fn c => select_range(c, c.start, c.start + c.text.len))
+buffer_command(jem, "start-of-notes", fn c => jump_to(c, 0))
+command(jem, "quote-line", fn c => replace_range(c, c.start, c.start, "> "))
+```
+
+Use absolute UTF-8 byte offsets. `select_range(c, mark, point)` places the
+cursor at the second position, which may precede the first. `jump_to(c, point)`
+clears the selection. Both record a jump for **Alt+Left** and **Alt+Right**.
+
+`replace_range(c, start, end, text)` replaces `[start, end)` within the input
+snapshot. An empty range inserts text. The cursor and selection follow
+the original text, moving to the start if it was replaced. Undo restores
+both. The replacement can contain up to 65,528 bytes.
+
+Jem accepts these replies only for explicit commands. It rejects offsets
+inside a character cluster or CRLF, and stale replies after edits or
+selection changes. See the [Markdown commands](../extensions/outline.jhp)
+for a complete example.
+
 ## Reload the keymap
 
 Jem starts a fresh `jihoop run --offline -` child with the defaults,

@@ -49,14 +49,8 @@ fn visit_target(e: *Editor) {
     let rows = p.rows
     let i = p.index
     if i < 0 || i >= rows.len { return }
-    let source = doc.bookmark(&b.d)
-    doc.move(&b.d, rows[i].offset, false)
-    if source.point != b.d.point || source.mark != b.d.mark {
-        remember_jump(&e.navigation, source, &b.d)
-    }
-    lsp.dismiss(&e.language)
+    select_location(e, rows[i].offset, rows[i].offset)
     prompt(e, 0)
-    b.follow = true
 }
 
 fn select_side(e: *Editor, index: i64) {

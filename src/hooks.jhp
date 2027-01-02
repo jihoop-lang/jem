@@ -165,6 +165,23 @@ fn dispatch_hooks(e: *Editor) {
     }
 }
 
+fn apply_target(e: *Editor, t: ext.Target) -> *u8 {
+    if !ready_for_work(e, false) { return "Skipped outdated range" }
+    let b = e.buffers.active
+    let d = &b.d
+    if !doc.boundaries(d, if t.first <= t.last { [t.first, t.last] } else { [t.last, t.first] }) {
+        return "Invalid extension range"
+    }
+    if t.action == ext.SelectRange {
+        select_location(e, t.first, t.last)
+        return null
+    }
+    if !doc.replace_range(d, t.first, t.last, e.host.result, t.size) { return "Edit exceeds buffer limit" }
+    b.follow = true
+    e.dirty = true
+    return "Applied command"
+}
+
 fn extension_reply(e: *Editor) -> *u8 {
     let h = &e.host
     let b = e.buffers.active
@@ -188,6 +205,7 @@ fn extension_reply(e: *Editor) -> *u8 {
         close_panel(e)
         return result
     }
+    if h.target.action != ext.NoAction { return apply_target(e, h.target) }
     if h.face_size >= 0 {
         e.dirty = true
         if automatic && equal(result, "Styles applied") { return null }

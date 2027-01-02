@@ -428,6 +428,15 @@ fn adjusted(pos: i64, start: i64, removed: i64, added: i64) -> i64 {
     if pos < start { pos } else if pos < start + removed { start } else { pos - removed + added }
 }
 
+// Preserve the original selection direction. Like navigation bookmarks,
+// points within replaced text attach to its beginning. The caller checks
+// the original boundaries. record normalizes the resulting clusters.
+pub fn replace_range(d: *Doc, start: i64, end: i64, text: *u8, size: i64) -> bool {
+    let point = adjusted(d.point, start, end - start, size)
+    let mark = adjusted(d.mark, start, end - start, size)
+    replace_with_selection(d, start, end, text, size, point, mark)
+}
+
 pub fn restore(d: *Doc, place: *Bookmark) -> bool {
     if d.id != place.id { return false }
     if d.state == place.state {

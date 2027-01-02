@@ -52,6 +52,17 @@ Jem 저장소에서 `jem --markdown-preview . examples/notes.md`를 실행하면
 누르세요. **Q**나 **×**로 닫으면 이전 사이드바로 돌아갑니다.
 **Alt+E**로 파일 트리를 열 수도 있습니다.
 
+아래 단축키는 미리보기와 목차를 모두 닫아도 동작합니다. 아직 저장하지 않은
+원문의 현재 줄을 기준으로 합니다. 제목 이동이나 절 선택 후 **Alt+←**로 이전
+위치와 선택 영역을 복원합니다. 할 일 체크는 **Ctrl+Z**로 되돌립니다.
+
+| 단축키 | 동작 | Alt+X 명령 |
+| --- | --- | --- |
+| Alt+J | 다음 제목으로 이동 | `markdown-next-heading` |
+| Alt+K | 이전 제목으로 이동 | `markdown-previous-heading` |
+| Ctrl+Shift+A | 하위 제목까지 포함해 현재 절 전체 선택 | `markdown-select-section` |
+| Ctrl+Shift+X | 커서를 유지하며 현재 줄의 할 일 체크 전환 | `markdown-toggle-task` |
+
 ## 파일 탐색기
 
 현재 폴더를 둘러보려면 `jem .`을 실행하세요. `jem . README.md`는 왼쪽에

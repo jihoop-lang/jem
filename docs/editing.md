@@ -54,6 +54,17 @@ are waiting for the latest text. For an immediate refresh, click the panel
 title and press **R**. **Q** or **×** restores the previous sidebar.
 **Alt+E** switches to the file tree.
 
+The following Markdown bindings also work with both panes closed. They use
+the current line of the unsaved buffer. **Alt+Left** returns to your previous
+selection after a jump. **Ctrl+Z** undoes a task change.
+
+| Keys | Action | Alt+X command |
+| --- | --- | --- |
+| Alt+J | Jump to the next heading | `markdown-next-heading` |
+| Alt+K | Jump to the previous heading | `markdown-previous-heading` |
+| Ctrl+Shift+A | Select the current section including subheadings | `markdown-select-section` |
+| Ctrl+Shift+X | Toggle the task on this line and keep the cursor in place | `markdown-toggle-task` |
+
 ## File explorer
 
 Run `jem .` to browse the current folder. Use `jem . README.md` to keep a

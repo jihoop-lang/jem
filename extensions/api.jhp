@@ -135,7 +135,7 @@ pub fn bind_mode(j: *Editor, scope: str, key: str, name: str) {
 pub fn bind(j: *Editor, key: str, name: str) { bind_mode(j, "*", key, name) }
 
 // Hooks refer to named commands. The editor schedules them on the existing
-// isolated worker, after the buffer has been opened, selected or saved.
+// worker after the buffer has been opened, selected, edited or saved.
 pub fn on_mode(j: *Editor, scope: str, event: str, name: str) {
     validate(scope)
     validate(name)
@@ -178,6 +178,31 @@ pub fn edit(text: str) -> Reply { Reply { kind: 'E', text } }
 pub fn insert(text: str) -> Reply { Reply { kind: 'I', text } }
 pub fn message(text: str) -> Reply { Reply { kind: 'M', text } }
 fn failed() -> Reply { Reply { kind: 'X', text: "" } }
+
+// Offsets are absolute, even for a command that received one line.
+// A range reply carries two little-endian byte positions followed by
+// optional replacement text. Jem checks cursor boundaries on the UI thread.
+fn target(c: *Context, kind: u8, a: i64, b: i64, text: str) -> Reply {
+    if a < 0 || b < 0 || a > request.BUFFER_LIMIT || b > request.BUFFER_LIMIT ||
+       text.len > 65536 - 8 || contains(text, "\0") { return failed() }
+    let out = mem.buffer(c.mem)
+    field(out, a)
+    field(out, b)
+    append(out, text)
+    Reply { kind, text: str(view(out)) }
+}
+
+pub fn select_range(c: *Context, mark: i64, point: i64) -> Reply {
+    target(c, 'J', mark, point, "")
+}
+
+pub fn jump_to(c: *Context, point: i64) -> Reply { select_range(c, point, point) }
+
+// Keep both ends of the current selection attached to the original text.
+pub fn replace_range(c: *Context, start: i64, end: i64, text: str) -> Reply {
+    if start > end || start < c.start || end > c.start + c.text.len { return failed() }
+    target(c, 'R', start, end, text)
+}
 
 // Copy arguments now so the caller can pass a local array, even an empty
 // string argument. The host starts the program only after a freshness check.

@@ -167,6 +167,33 @@ Jihoop 내장 구문 색상이 우선합니다.
   다시 실행합니다. 갱신 중에는 원문을 변경하거나 키보드 포커스를 가져가지
   않습니다. 패널을 닫으면 갱신도 중단됩니다.
 
+## 커서 이동과 범위 편집
+
+선택 영역이 없는 상태에서 **Alt+X**로 아래 명령을 실행해 보세요. 첫 번째는
+현재 줄을 선택하고 두 번째는 버퍼 맨 앞으로 이동합니다. 세 번째는 현재 줄이나
+선택 영역 앞에 인용 기호를 붙입니다.
+
+```jihoop
+command(jem, "select-line", fn c => select_range(c, c.start, c.start + c.text.len))
+buffer_command(jem, "start-of-notes", fn c => jump_to(c, 0))
+command(jem, "quote-line", fn c => replace_range(c, c.start, c.start, "> "))
+```
+
+위치는 버퍼의 처음부터 센 UTF-8 바이트입니다. `select_range(c, mark, point)`는
+두 번째 위치에 커서를 둡니다. 첫 번째 위치보다 앞이어도 됩니다.
+`jump_to(c, point)`는 선택을 해제하고 이동합니다. 두 명령의 이동 기록은
+**Alt+←**와 **Alt+→**로 오갈 수 있습니다.
+
+`replace_range(c, start, end, text)`는 입력받은 원문 안에서 `[start, end)`를
+교체합니다. 빈 범위에는 텍스트를 삽입합니다. 커서와 선택 영역은 기존 텍스트를
+따라가며 교체된 부분 안의 위치는 그 부분의 시작점으로 옮겨집니다. 실행 취소로
+둘 다 복원합니다. 교체할 텍스트는 최대 65,528바이트입니다.
+
+세 응답은 사용자가 직접 명령을 실행했을 때만 적용합니다. 한 글자를 이루는 문자
+사이나 CRLF 중간의 위치는 거부합니다. 대기 중에 원문이나 선택 영역이 바뀌어도
+결과를 폐기합니다. 실제 사용 예는 [Markdown 명령](../../extensions/outline.jhp)을
+참고하세요.
+
 ## 단축키 다시 읽기
 
 Jem은 기본 명령과 사용자 설정, 선택한 코드를 새 `jihoop run --offline -`

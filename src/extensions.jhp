@@ -18,6 +18,8 @@ import "../extensions/request.jhp" as request
 
 const MAX_TEXT = 65536
 struct Child { pid: i64, input: i64, output: i64, context_flags: bool }
+pub type Action = NoAction | SelectRange | ReplaceRange
+pub struct Target { action: Action, first: i64, last: i64, size: i64 }
 import "keymap.jhp" as keys
 pub import "keymap.jhp" { Map, lookup, prefix, chord, second_key, next_hook, mode_for, has }
 
@@ -27,7 +29,7 @@ pub struct Host {
     reload: bool, candidate: Map, name: *u8, input: *u8, size: i64
     buffer_id: i64, version: i64, point: i64, mark: i64, start: i64, end: i64
     path: *u8, line: i64, modified: bool, crlf: bool, result: *u8, edit: bool, notice: *u8
-    argc: i64, args: [129]*u8, panel_size: i64, live_panel: bool
+    argc: i64, args: [129]*u8, panel_size: i64, live_panel: bool, target: Target
     face_size: i64, whole: bool, retired: bool, mode: *u8, event: *u8, loaded: bool, message: *u8
 }
 
@@ -125,6 +127,23 @@ fn program(h: *Host, data: *u8, n: i64) -> bool {
 fn response(h: *Host, data: *u8, count: i64) -> bool {
     let n = count - 5
     if data[0] == 'X' { h.notice = "Extension command failed"; return true }
+    if data[0] == 'J' || data[0] == 'R' {
+        if h.event[0] != 0 { h.notice = "Range commands require an explicit invocation"; return true }
+        let select = data[0] == 'J'
+        if n < 8 || (select && n != 8) || !doc.valid(data + 13, n - 8) {
+            h.notice = "Invalid extension range"
+            return true
+        }
+        let first = number(data + 5)
+        let last = number(data + 9)
+        if !select && (first < h.start || last > h.end || last < first) {
+            h.notice = "Invalid extension range"
+            return true
+        }
+        h.target = Target { action: if select { SelectRange } else { ReplaceRange }, first, last, size: n - 8 }
+        if n > 8 { copy_bytes(h.result, data + 13, n - 8) }
+        return true
+    }
     if data[0] == 'T' {
         if h.event[0] != 0 { h.notice = "Hooks cannot launch terminals"; return true }
         return program(h, data + 5, n)
@@ -347,6 +366,7 @@ fn begin(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region: bool
     h.panel_size = 0
     h.live_panel = false
     h.face_size = -1
+    h.target = zeroed(Target)
     h.edit = false
     h.argc = 0
     h.notice = null
@@ -385,6 +405,7 @@ pub fn poll_buffer(h: *Host, d: *doc.Doc, path: *u8) -> *u8 {
     if h.retired || d.id != h.buffer_id || d.version != h.version || (moved && h.face_size < 0) ||
        (path != null && !equal(h.path, path)) || h.cancel != 0 {
         if h.face_size >= 0 { h.face_size = -1; return "Skipped outdated styles" }
+        if h.target.action != NoAction { h.target = zeroed(Target); return "Skipped outdated range" }
         if h.argc != 0 { h.argc = 0; return "Skipped outdated terminal request" }
         if h.panel_size != 0 { h.panel_size = 0; return "Skipped outdated panel" }
         if h.edit { return "Skipped outdated edit" }
@@ -394,6 +415,7 @@ pub fn poll_buffer(h: *Host, d: *doc.Doc, path: *u8) -> *u8 {
         if !doc.apply_faces(d, h.result, h.face_size) { return "Invalid extension styles" }
         return "Styles applied"
     }
+    if h.target.action != NoAction { return "Range requested" }
     if h.panel_size > 0 { return "Panel requested" }
     if !h.edit && h.argc == 0 {
         // A queued hook may start a new worker job immediately. The UI

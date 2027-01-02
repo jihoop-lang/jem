@@ -226,7 +226,7 @@ pub fn click(s: *State, v: *View, d: *doc.Doc, area: ui.Rect, x: i64, y: i64) ->
                 if pos <= 0 || pos + 1 >= d.size || *doc.at(d, pos - 1) != '[' || *doc.at(d, pos + 1) != ']' { return false }
                 let ch = *doc.at(d, pos)
                 if ch != ' ' && ch != 'x' && ch != 'X' { return false }
-                return doc.replace_with_selection(d, pos, pos + 1, if ch == ' ' { "x" } else { " " }, 1, d.point, d.mark)
+                return doc.replace_range(d, pos, pos + 1, if ch == ' ' { "x" } else { " " }, 1)
             }
             let heading = anchors.find(&p.headings, r.style.fragment)
             if heading != null {

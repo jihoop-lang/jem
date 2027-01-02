@@ -523,3 +523,153 @@ command(jem, "append-tag", fn c => insert("!"))
         }
     }
 }
+
+// A command can select a reversed range or edit a small part of a
+// snapshot. The original endpoints follow the surrounding text.
+pub fn test_ranges(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    load(ctx, e, `buffer_command(jem, "choose", fn c => select_range(c, c.text.len, 5))
+buffer_command(jem, "tag", fn c => replace_range(c, 0, 3, "[한]"))
+command(jem, "prefix", fn c => replace_range(c, c.start, c.start, "↳ "))
+command(jem, "earlier", fn c => jump_to(c, 0))
+command(jem, "line", fn c => select_range(c, c.start, c.start + c.text.len))
+`)
+    defer ext.close(&e.host)
+    let d = &e.buffers.active.d
+    let raw = "한\r\nabc🎯"
+    expect(doc.load(d, raw, length(raw)))
+    doc.move(d, 3, false)
+    ed.run(e, "choose")
+    wait(e);
+    expect(d.point == 5 && d.mark == 12 && d.row == 1 && d.index == 0)
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect(d.point == 3 && d.mark == 3)
+    ed.key(e, ui.RIGHT, ui.ALT)
+    expect(d.point == 5 && d.mark == 12)
+    ed.run(e, "tag")
+    expect_equal(wait(e), "Applied command")
+    expect(d.point == 7 && d.mark == 14 && contents(d, "[한]\r\nabc🎯"))
+    doc.undo(d)
+    expect(d.point == 5 && d.mark == 12 && contents(d, raw))
+    doc.redo(d)
+    expect(d.point == 7 && d.mark == 14)
+    doc.move(d, 9, false)
+    ed.run(e, "prefix")
+    expect_equal(wait(e), "Applied command")
+    expect(contents(d, "[한]\r\n↳ abc🎯") && d.point == 13 && d.mark == 13)
+    ed.run(e, "line")
+    wait(e);
+    expect(d.point == d.size && d.mark == 7)
+    ed.run(e, "earlier")
+    wait(e);
+    expect(d.point == 0 && d.mark == 0 && d.index == 2)
+}
+
+// Never cut CRLF, a multibyte character or a joined cluster. Validate a
+// worker's raw reply even if it bypasses the extension API.
+pub fn test_range_guards(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    load(ctx, e, `command(jem, "split-crlf", fn c => jump_to(c, 4))
+buffer_command(jem, "split-letter", fn c => select_range(c, 1, 3))
+buffer_command(jem, "split-cluster", fn c => replace_range(c, 5, 6, "z"))
+buffer_command(jem, "too-far", fn c => select_range(c, 1000, 1))
+command(jem, "bad-packet", fn c => Reply { kind: 'J', text: "bad" })
+command(jem, "outside", fn c => Reply { kind: 'R', text: "\0\0\0\0\x03\0\0\0x" })
+buffer_command(jem, "nul", fn c => Reply { kind: 'R', text: "\0\0\0\0\x03\0\0\0\0" })
+buffer_command(jem, "edit", fn c => replace_range(c, 0, 3, "K"))
+buffer_command(jem, "move", fn c => jump_to(c, 0))
+on(jem, "after-change", "move")
+`)
+    defer ext.close(&e.host)
+    let d = &e.buffers.active.d
+    let s = "한\r\nÁb"
+    expect(doc.load(d, s, length(s)))
+    doc.move(d, d.size, false)
+    let version = d.version
+    for name in ["split-crlf", "split-letter", "split-cluster", "too-far", "bad-packet", "outside", "nul"] {
+        ed.run(e, to_c(ctx.mem, name))
+        expect_equal(wait(e), "Invalid extension range")
+        expect(d.point == d.size && d.mark == d.size && d.version == version && contents(d, s))
+    }
+    ed.run(e, "move")
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    expect_equal(wait(e), "Skipped outdated range")
+    expect(d.point == d.size && e.pending.len == 3)
+    ed.event(e, ui.Preedit("", 0, 0, 0))
+    ed.run(e, "edit")
+    doc.move(d, 5, true)
+    expect_equal(wait(e), "Skipped outdated range")
+    expect(d.point == 5 && d.mark == d.size && contents(d, s))
+    ed.run(e, "move")
+    text(e, "changed")
+    expect_equal(wait(e), "Skipped outdated range")
+    expect(d.point == d.size && contents(d, "한\r\nchanged"))
+    expect_equal(ed.idle_wait(e, 1000), 150)
+    ed.idle_wait(e, 1150);
+    expect_equal(wait(e), "Range commands require an explicit invocation")
+    expect(d.point == d.size && d.index == 1)
+}
+
+// Use the real installed mode to navigate unsaved headings and toggle
+// just the innermost checkbox, preserving a selection in the task text.
+pub fn test_markdown_actions(ctx: *Context) {
+    binary(ctx)
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.entries = environment(ctx)
+    e.safe = false
+    let path = format(ctx.mem, f"{ctx.tmp}/book.MARKDOWN")
+    let intro = "# 책\r\n\r\n~~~\r\n## Example\r\n- [x] Example\r\n~~~\r\n\r\n"
+    let title = "둘째 절\r\n---\r\n\r\n- [ ] A\r\n\t- [X] B\r\n\r\n"
+    let nested = "> ### Child\r\n> line\r\n\r\n"
+    let file = format(ctx.mem, f"{intro}{title}{nested}")
+    write(ctx, path, file)
+    expect(ed.visit(e, to_c(ctx.mem, path)))
+    let root = to_c(ctx.mem, format(ctx.mem, f"{ctx.work}/extensions"))
+    ext.init(&e.host, e.buffers.arena, e.entries, root, null)
+    defer ext.close(&e.host)
+    ed.run(e, "reload-config")
+    wait(e);
+    let d = &e.buffers.active.d
+    doc.move(d, d.size, false)
+    text(e, "## Last")
+    doc.move(d, 0, false)
+    ed.key(e, 'k', ui.ALT)
+    expect_equal(wait(e), "No previous heading")
+    ed.key(e, 'j', ui.ALT)
+    wait(e);
+    expect(d.point == intro.len && d.mark == d.point && d.row == 7)
+    ed.key(e, 'a', ui.CTRL | ui.SHIFT)
+    wait(e);
+    expect(d.point == intro.len && d.mark == file.len && d.index == 1)
+    ed.key(e, 'j', ui.ALT)
+    wait(e);
+    expect(d.point == intro.len + title.len + 2 && d.mark == d.point)
+    ed.key(e, 'j', ui.ALT)
+    wait(e);
+    expect(d.point == file.len)
+    ed.key(e, 'j', ui.ALT)
+    expect_equal(wait(e), "No next heading")
+    ed.key(e, 'k', ui.ALT)
+    wait(e);
+    expect(d.point == intro.len + title.len + 2)
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect(d.point == file.len && d.mark == file.len)
+    doc.move(d, length("# 책\r\n\r\n~~~\r\n## Example\r\n"), false)
+    ed.key(e, 'x', ui.CTRL | ui.SHIFT)
+    expect_equal(wait(e), "No task on this line")
+    let pos = intro.len + title.len - 5
+    doc.move(d, pos, false)
+    doc.move(d, pos + 1, true)
+    ed.key(e, 'x', ui.CTRL | ui.SHIFT)
+    expect_equal(wait(e), "Applied command")
+    let updated = "둘째 절\r\n---\r\n\r\n- [ ] A\r\n\t- [ ] B\r\n\r\n"
+    expect(contents(d, to_c(ctx.mem, format(ctx.mem, f"{intro}{updated}{nested}## Last"))))
+    expect(d.point == pos + 1 && d.mark == pos && d.index == 2)
+    doc.undo(d)
+    expect(contents(d, to_c(ctx.mem, format(ctx.mem, f"{file}## Last"))))
+    expect(d.point == pos + 1 && d.mark == pos && d.index == 1)
+    expect_equal(read(ctx, path), file)
+}

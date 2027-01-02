@@ -151,3 +151,45 @@ pub fn test_jump(ctx: *Context) {
     way.request_close(w)
     finish(w)
 }
+
+// All four editing commands run without an open sidebar. Check the exact
+// selected bytes on the private clipboard and one-key undo after a toggle.
+pub fn test_actions(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let before = "# 오늘\r\n\r\n"
+    let body = "## Tasks\r\n- [ ] 물 주기\r\n\r\n### Notes\r\n\r\n~~~\r\n## Fake\r\n~~~\r\n\r\n"
+    let checked = "## Tasks\r\n- [x] 물 주기\r\n\r\n### Notes\r\n\r\n~~~\r\n## Fake\r\n~~~\r\n\r\n"
+    let raw = format(ctx.mem, f"{before}{body}## End")
+    write(ctx, "guide.md", raw)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--markdown-preview", "guide.md"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Alt+j")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 0))
+    way.key(w, "Alt+j")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 5, 0))
+    way.key(w, "Alt+j")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 11, 0))
+    way.key(w, "Alt+k")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 5, 0))
+    way.key(w, "Alt+k")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 0))
+    way.key(w, "Down")
+    way.key(w, "Ctrl+Shift+x")
+    let y = ed.TOP + ed.CH * 3
+    way.wait_pixels(w, fn img => px.caret(img, 980, 3, 0) &&
+        px.has(img, 980, ed.LEFT + 18, y, ed.LEFT + 54, y + ed.CH, design.GREEN) &&
+        px.has(img, 980, 510, 140, 540, 300, design.GREEN))
+    way.key(w, "Ctrl+Shift+a")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 2, 0))
+    way.key(w, "Ctrl+c")
+    expect_equal(way.clipboard_get(d), checked)
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 3, 0))
+    way.key(w, "Ctrl+z")
+    way.wait_pixels(w, fn img => px.has(img, 980, ed.LEFT + 18, y, ed.LEFT + 54, y + ed.CH, design.YELLOW) &&
+        !px.has(img, 980, 510, 140, 540, 300, design.GREEN))
+    expect_equal(read(ctx, "guide.md"), raw)
+    way.request_close(w)
+    finish(w)
+}

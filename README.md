@@ -118,6 +118,17 @@ are waiting for the latest text. For an immediate refresh, click the panel
 title and press **R**. **Q** or **×** restores the previous sidebar.
 **Alt+E** switches to the file tree.
 
+The following Markdown bindings also work with both panes closed. They use
+the current line of the unsaved buffer. **Alt+Left** returns to your previous
+selection after a jump. **Ctrl+Z** undoes a task change.
+
+| Keys | Action | Alt+X command |
+| --- | --- | --- |
+| Alt+J | Jump to the next heading | `markdown-next-heading` |
+| Alt+K | Jump to the previous heading | `markdown-previous-heading` |
+| Ctrl+Shift+A | Select the current section including subheadings | `markdown-select-section` |
+| Ctrl+Shift+X | Toggle the task on this line and keep the cursor in place | `markdown-toggle-task` |
+
 ## File explorer
 
 Run `jem .` to browse the current folder. Use `jem . README.md` to keep a
@@ -638,6 +649,32 @@ buffer in `c.text`. Then `edit` replaces the full snapshot in one undo step.
   without an edit, Jem runs its command again with `c.event` set to
   `"panel-refresh"`. A refresh can update the list without changing the
   buffer or taking keyboard focus. Close the panel to stop updates.
+
+### Move the cursor and edit a range
+
+Start with no selection and try these commands with **Alt+X**. The first
+selects the current line. The second jumps to the beginning of the buffer.
+The third adds a quote marker before the current line or selection.
+
+```jihoop
+command(jem, "select-line", fn c => select_range(c, c.start, c.start + c.text.len))
+buffer_command(jem, "start-of-notes", fn c => jump_to(c, 0))
+command(jem, "quote-line", fn c => replace_range(c, c.start, c.start, "> "))
+```
+
+Use absolute UTF-8 byte offsets. `select_range(c, mark, point)` places the
+cursor at the second position, which may precede the first. `jump_to(c, point)`
+clears the selection. Both record a jump for **Alt+Left** and **Alt+Right**.
+
+`replace_range(c, start, end, text)` replaces `[start, end)` within the input
+snapshot. An empty range inserts text. The cursor and selection follow
+the original text, moving to the start if it was replaced. Undo restores
+both. The replacement can contain up to 65,528 bytes.
+
+Jem accepts these replies only for explicit commands. It rejects offsets
+inside a character cluster or CRLF, and stale replies after edits or
+selection changes. See the [Markdown commands](extensions/outline.jhp)
+for a complete example.
 
 ### Reload the keymap
 
