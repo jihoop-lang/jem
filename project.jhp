@@ -7,7 +7,7 @@ pub fn project() = Package {
 }
 
 pub fn dependencies() = [
-    git("markdown", "https://github.com/jihoop-lang/markdown.git", rev("8a1fcf3209883c09432fc7f07fb4a9bba88346bc")),
+    git("markdown", "https://github.com/jihoop-lang/markdown.git", rev("c7246afcd0f21ea2671c7a37265868612f658a1c")),
     git("canvas", "https://github.com/jihoop-lang/canvas.git", rev("73a88fd06b97b0017452bdbc18bc7a2989d91b19")),
     git("compress", "https://github.com/jihoop-lang/compress.git", rev("ec50e31976e82a3496e6beae97fe9f7f038c6802")),
     git("image", "https://github.com/jihoop-lang/image.git", rev("be5d78a422f36efd44f16228c0df3f472a2fdd87")),

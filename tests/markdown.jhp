@@ -244,3 +244,24 @@ pub fn test_shutdown(ctx: *Context) {
     }
     fail("worker did not stop")
 }
+
+// Follow a Korean heading link, load a filename with parentheses and toggle a nested task.
+pub fn test_escapes(ctx: *Context) {
+    let src = format(ctx.mem, f"{ctx.root}/tests/data/rgba.png")
+    run(ctx, ["cp", src, format(ctx.mem, f"{ctx.tmp}/plan(1).png")])
+    let raw = "*See [file*.md](#목차 \"Read ) * title\") here*\r\n\r\n## 목차\r\n\r\n![map](plan\\(1\\).png)\r\n\r\n- [ ] Parent\r\n\t- [x] Child\r\n"
+    let f = fixture(ctx.mem, raw)
+    defer preview.close(&f.state)
+    f.path = to_c(ctx.mem, format(ctx.mem, f"{ctx.tmp}/guide.md"))
+    let p = ready(f)
+    let link = find(p, layout.Words, "file*.md")
+    expect(link.style.link && link.style.italic)
+    expect(find(p, layout.Photo, null).photo.width > 0)
+    expect(press(f, link.box, 1))
+    expect(f.d.row == 2)
+    expect(press(f, find(ready(f), layout.Check, null).box, 1))
+    expect(f.d.index == 1 && f.d.row == 2)
+    expect(*doc.at(&f.d, f.d.size - length("x] Child\r\n")) == 32)
+    doc.undo(&f.d)
+    expect(contents(&f.d, raw))
+}
