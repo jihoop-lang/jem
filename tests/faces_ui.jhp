@@ -101,7 +101,7 @@ pub fn test_live(ctx: *Context) {
     let left = pane.sidebar_width(1280, 0)
     way.wait_pixels(w, fn img => px.at(img, 1280, 0, y + 3 * pane.TREE_ROW) == design.ACCENT &&
         ink(img, left, 6, design.GREEN) && ink(img, left, 7, design.YELLOW) &&
-        ink(img, left, 12, design.CYAN) && px.at(img, 1280, 1235, 53) == design.GREEN)
+        ink(img, left, 12, design.CYAN) && px.preview_ready(img, 1280, tabs.HEIGHT))
     screenshot(d, "faces")
     way.key(w, "q")
     way.key(w, "Ctrl+End")

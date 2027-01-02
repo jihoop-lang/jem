@@ -2,6 +2,7 @@
 // existing interface and monospace families, palette and emoji atlas.
 struct Canvas {
     w: *ui.Window, fonts: *jterm.Fonts, faces: layout.Faces, right: i64
+    first: i64, last: i64
 }
 
 fn font(c: *Canvas, s: layout.Style) -> ui.CellFont {
@@ -12,7 +13,7 @@ fn font(c: *Canvas, s: layout.Style) -> ui.CellFont {
     face
 }
 
-fn text(c: *Canvas, box: ui.Rect, s: layout.Style, data: *u8, n: i64) -> bool {
+fn text(c: *Canvas, box: ui.Rect, s: layout.Style, data: *u8, n: i64, start: i64) -> bool {
     let w = c.w
     let face = font(c, s)
     let middle = box.y + box.height / 2
@@ -26,6 +27,7 @@ fn text(c: *Canvas, box: ui.Rect, s: layout.Style, data: *u8, n: i64) -> bool {
         // Keep whole clusters visible while waiting for a narrower reflow.
         if x + dx > c.right { break }
         let cell = ui.rect(x, box.y, dx, box.height)
+        if start >= 0 && start + i >= c.first && start + i < c.last && !ui.fill(w, cell, SELECTION) { return false }
         if g.safe && g.bytes <= 1024 && data[i] != ' ' &&
            !ui.cell_text(w, face, cell, data + i, g.bytes, s.color) { return false }
         i += g.bytes
@@ -40,7 +42,7 @@ fn caption(c: *Canvas, x: i64, y: i64, name: *u8, color: i64, bold: bool) -> boo
     s.color = color
     s.pixels = 14
     s.bold = bold
-    text(c, ui.rect(x, y, 0, HEADER), s, name, length(name))
+    text(c, ui.rect(x, y, 0, HEADER), s, name, length(name), -1)
 }
 
 fn paint(c: *Canvas, run: *layout.Run, ox: i64, oy: i64) -> bool {
@@ -57,7 +59,7 @@ fn paint(c: *Canvas, run: *layout.Run, ox: i64, oy: i64) -> bool {
         layout.Check => ui.rounded(w, box, 3, GREEN) && icons.draw(w, icons.Check, box, ON_ACCENT)
         layout.ImageLabel => icons.draw(w, icons.Image, box, QUIET)
         layout.Photo => images.draw(w, run.photo, box) || icons.draw(w, icons.Image, box, QUIET)
-        layout.Words => text(c, box, run.style, run.data, run.bytes)
+        layout.Words => text(c, box, run.style, run.data, run.bytes, run.start)
     }
 }
 
@@ -65,12 +67,23 @@ fn content(c: *Canvas, p: *layout.Page, v: *View, area: ui.Rect) -> bool {
     let w = c.w
     let top = v.scroll
     let bottom = top + area.height
+    var prior: *layout.Run = null
     for group in vec.view(p.groups) {
         if group.bottom <= top || group.top >= bottom { continue }
         for i in group.first..group.end {
             let run = p.runs.data[i]
             let box = run.box
             if box.y + box.height <= top || box.y >= bottom || box.height <= 0 { continue }
+            if run.kind == layout.Words {
+                // Fill selected spaces between adjacent words on this line.
+                if prior != null && prior.box.y == box.y && c.first < run.start && c.last >= run.start {
+                    let left = prior.box.x + prior.box.width
+                    let gap = box.x - left
+                    if gap > 0 && gap <= p.pixels * 2 &&
+                       !ui.fill(w, ui.rect(area.x + left, area.y + box.y - top, gap, box.height), SELECTION) { return false }
+                }
+                prior = run
+            }
             if !paint(c, run, area.x, area.y - top) { return false }
         }
     }
@@ -83,4 +96,42 @@ fn content(c: *Canvas, p: *layout.Page, v: *View, area: ui.Rect) -> bool {
         if !ui.rounded(w, ui.rect(area.x + area.width - 7, y, 4, thumb), 2, RULE) { return false }
     }
     true
+}
+
+fn toolbar(c: *Canvas, s: *State, d: *doc.Doc, p: *layout.Page, area: ui.Rect, tools: Toolbar) -> bool {
+    let w = c.w
+    let bar = ui.rect(area.x, area.y, area.width, HEADER)
+    let close = close_button(area)
+    let full = fullscreen_button(area)
+    let copy = copy_button(s, d, area)
+    let over = ui.contains(close, tools.x, tools.y)
+    let hot = ui.contains(full, tools.x, tools.y)
+    if !ui.clip(w, bar) || !ui.fill(w, bar, PANEL) ||
+       !ui.fill(w, ui.rect(area.x, area.y + HEADER - 1, area.width, 1), RULE) ||
+       !caption(c, area.x + 16, area.y, "Markdown Preview", TEXT, true) { return false }
+    if over && !ui.rounded(w, close, RADIUS, HOVER) { return false }
+    if !icons.draw(w, icons.Close, close, if over { TEXT } else { SECONDARY }) { return false }
+    if hot && !ui.rounded(w, full, RADIUS, HOVER) { return false }
+    if !icons.draw(w, if tools.fullscreen { icons.Restore } else { icons.Fullscreen },
+                   full, if hot { TEXT } else { SECONDARY }) { return false }
+    if copy.width > 0 {
+        let hover = ui.contains(copy, tools.x, tools.y)
+        if !ui.rounded(w, copy, RADIUS, if hover { HOVER } else { CONTROL }) ||
+           !caption(c, copy.x + 9, area.y, "Copy", TEXT, false) { return false }
+    }
+    if tools.message != null {
+        let edge = if copy.width > 0 { copy.x - 8 } else { status_left(s, area) }
+        if edge > area.x + 195 {
+            c.right = edge
+            if !caption(c, area.x + 158, area.y, tools.message, SECONDARY, false) { return false }
+            c.right = area.x + area.width - 3
+        }
+    }
+    if p != null && area.width >= 258 {
+        if p.clipped {
+            if !caption(c, full.x - 59, area.y, "Partial", YELLOW, false) { return false }
+        } else if !ui.rounded(w, ui.rect(full.x - 16, area.y + 14, 6, 6), 3,
+                             if busy(s) || s.failed { YELLOW } else { GREEN }) { return false }
+    }
+    ui.unclip(w)
 }

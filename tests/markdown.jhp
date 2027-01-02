@@ -5,7 +5,9 @@ import gui.design { CYAN, VIOLET, GREEN, YELLOW }
 import "../src/markdown.jhp" as preview
 import "../src/markdown/layout.jhp" as layout
 import "../src/buffer.jhp" as doc
-import "../testing/editing.jhp" { contents }
+import "../src/editor.jhp" as ed
+import "../src/panes.jhp" as pane
+import "../testing/editing.jhp" { contents, editor, finish, text }
 import std.arena as mem
 import std.bytes { equal_bytes, length }
 import std.string { to_c }
@@ -45,9 +47,25 @@ fn ready(f: *Fixture) -> *layout.Page {
     null
 }
 
+// Publish one new layout without asking for another frame.
+fn publish(f: *Fixture) {
+    let deadline = millis() + 5000
+    while millis() < deadline {
+        if !preview.busy(&f.state) { expect(request(f) != null && preview.busy(&f.state)) }
+        if preview.poll(&f.state) { return }
+        sleep_ms(1)
+    }
+    fail("layout worker did not stop")
+}
+
 fn press(f: *Fixture, box: ui.Rect, dx: i64) -> bool {
     preview.click(&f.state, &f.view, &f.d, f.area, f.area.x + box.x + dx,
                   f.area.y + preview.HEADER + box.y + 3 - f.view.scroll)
+}
+
+fn select(f: *Fixture, box: ui.Rect, dx: i64, extend: bool) -> bool {
+    preview.select_at(&f.state, &f.view, &f.d, f.area, f.area.x + box.x + dx,
+                      f.area.y + preview.HEADER + box.y + 3 - f.view.scroll, extend)
 }
 
 fn find(p: *layout.Page, kind: layout.Kind, text: *u8) -> *layout.Run {
@@ -82,6 +100,165 @@ pub fn test_styles(ctx: *Context) {
     expect(find(p, layout.Words, "let").style.color == YELLOW)
     expect(find(p, layout.Words, "\"한글\"").style.color == GREEN)
     expect(contents(&f.d, code) && f.d.index == 0)
+}
+
+// Use displayed labels and logical whitespace, including blank code
+// lines and table columns that wrap onto different visual bands.
+pub fn test_copy(ctx: *Context) {
+    let source = "# Title\r\n\r\n**Bold** [한글](#title), `x y`\r\nsoft  \r\nhard\r\n\r\n- [x] done\r\n- pending\r\n\r\n| A | B | C |\r\n| --- | --- | --- |\r\n| one | two | three |\r\n\r\n~~~jihoop\r\nlet x = 3\r\n\r\n\tprint(x)\r\n~~~"
+    let expected = "Title\nBold 한글, x y soft\nhard\ndone\npending\nA\tB\tC\none\ttwo\tthree\njihoop\nlet x = 3\n\n\tprint(x)"
+    let f = fixture(ctx.mem, source)
+    defer preview.close(&f.state)
+    let p = ready(f)
+    expect(p.plain.len > 0)
+    preview.select_all(&f.state, &f.d)
+    expect_equal(preview.selection(&f.state, &f.d), expected)
+    f.area.width = 175
+    let narrow = ready(f)
+    expect(narrow.width == 175)
+    expect_equal(preview.selection(&f.state, &f.d), expected)
+    expect(f.d.point == 0 && f.d.mark == 0 && f.d.index == 0 && contents(&f.d, source))
+}
+
+// Pick complete clusters in reverse, keep selection through zoom and
+// reject both selection and clicks on a stale frame.
+pub fn test_selection(ctx: *Context) {
+    let f = fixture(ctx.mem, "A**é👩‍💻가**B and [more](#here)\n\n## Here")
+    defer preview.close(&f.state)
+    let p = ready(f)
+    let more = find(p, layout.Words, "more").box
+    let word = find(p, layout.Words, "é👩‍💻가").box
+    let top = f.area.y + preview.HEADER
+    expect(preview.select_at(&f.state, &f.view, &f.d, f.area, f.area.x, top + p.height, false))
+    expect(preview.select_at(&f.state, &f.view, &f.d, f.area, f.area.x + f.area.width, top, true))
+    expect_equal(preview.selection(&f.state, &f.d), "Aé👩‍💻가B and more\nHere")
+    expect(select(f, more, more.width, false))
+    expect(select(f, word, 10, true))
+    expect_equal(preview.selection(&f.state, &f.d), "👩‍💻가B and more")
+    expect(select(f, word, 30, true))
+    expect_equal(preview.selection(&f.state, &f.d), "가B and more")
+    expect(select(f, word, 10, false))
+    expect(select(f, word, 22, true))
+    expect_equal(preview.selection(&f.state, &f.d), "👩‍💻")
+    preview.zoom(&f.view, 4)
+    expect(!select(f, word, 0, true) && !press(f, more, 1))
+    let after = ready(f)
+    expect(find(after, layout.Words, "more").box.width > more.width)
+    expect_equal(preview.selection(&f.state, &f.d), "👩‍💻")
+    expect(f.d.point == 0 && f.d.mark == 0 && f.d.index == 0)
+    expect(doc.insert(&f.d, "new ", 4))
+    expect(!select(f, more, 1, true))
+    expect_equal(preview.selection(&f.state, &f.d), "")
+    expect(ready(f) != null && !preview.selected(&f.state, &f.d))
+}
+
+// Never insert a newline when zoom splits a very long word. Keep the
+// viewport near the same paragraph while its surrounding text reflows.
+pub fn test_zoom(ctx: *Context) {
+    let word = repeat(ctx.mem, "한ab", 50)
+    let before = repeat(ctx.mem, "Before the middle\n\n", 35)
+    let f = fixture(ctx.mem, to_c(ctx.mem, format(ctx.mem, f"{before}Middle\n\n{word}")))
+    defer preview.close(&f.state)
+    f.area.height = 180
+    let original = ready(f)
+    let middle = find(original, layout.Words, "Middle").box
+    f.view.scroll = middle.y
+    preview.select_all(&f.state, &f.d)
+    let lines = repeat(ctx.mem, "Before the middle\n", 35)
+    let expected = format(ctx.mem, f"{lines}Middle\n{word}")
+    expect_equal(preview.selection(&f.state, &f.d), expected)
+    expect(ready(f) == original)
+    // A second zoom can arrive before the first layout is painted.
+    preview.zoom(&f.view, 4)
+    publish(f)
+    preview.zoom(&f.view, 99)
+    let large = ready(f)
+    let enlarged = find(large, layout.Words, "Middle")
+    expect(large.pixels == 32 && enlarged.box.height > middle.height)
+    expect_equal(f.view.scroll, enlarged.box.y)
+    expect_equal(preview.selection(&f.state, &f.d), expected)
+    preview.zoom(&f.view, -99)
+    let small = ready(f)
+    let reduced = find(small, layout.Words, "Middle")
+    expect(small.pixels == 10 && reduced.box.height < middle.height)
+    preview.reset_zoom(&f.view)
+    expect(ready(f).pixels == 16)
+}
+
+fn presented(e: *ed.Editor) -> *layout.Page {
+    let b = e.buffers.active
+    let until = millis() + 5000
+    while millis() < until {
+        let page = preview.prepare(&e.preview, &b.markdown, &b.d, null, ed.panes(e).preview, null, null)
+        if page != null && !preview.busy(&e.preview) { return page }
+        if !preview.poll(&e.preview) { sleep_ms(1) }
+    }
+    fail("preview did not finish")
+    null
+}
+
+// A drag, including one that returns to a checkbox, never activates
+// the thing under the pointer. Holding at the edge extends across pages.
+pub fn test_drag(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.window.width = 980
+    e.window.height = 290
+    let b = e.buffers.active
+    let lines = repeat(ctx.mem, "more text\n\n", 20)
+    let source = to_c(ctx.mem, format(ctx.mem, f"- [ ] first [link](#end)\n\n{lines}# End"))
+    expect(doc.load(&b.d, source, length(source)))
+    ed.run(e, "show-markdown-preview")
+    let p = presented(e)
+    let area = ed.panes(e).preview
+    let top = area.y + preview.HEADER
+    let box = find(p, layout.Box, null).box
+    let x = area.x + box.x + 3
+    let y = top + box.y + 3
+    ed.event(e, ui.Click(x, y))
+    ed.event(e, ui.Motion(x + 70, y))
+    ed.event(e, ui.Release(x, y))
+    expect(b.d.index == 0 && contents(&b.d, source))
+    let link = find(p, layout.Words, "link").box
+    ed.event(e, ui.Click(area.x + link.x, y))
+    ed.event(e, ui.Release(area.x + link.x + link.width, y))
+    expect_equal(preview.selection(&e.preview, &b.d), "link")
+    expect(b.d.point == 0 && b.d.mark == 0)
+    let right = area.x + area.width - 15
+    let bottom = area.y + area.height + 26
+    ed.event(e, ui.Click(x, y))
+    ed.event(e, ui.Motion(right, bottom))
+    expect(e.sides.press.action == pane.SelectPreview)
+    var now = millis()
+    for i in 0..60 {
+        if ed.idle_wait(e, now) < 0 { break }
+        now += 25
+    }
+    expect(ed.idle_wait(e, now) < 0 && b.markdown.scroll > 0)
+    ed.event(e, ui.Release(right, bottom))
+    let plain = repeat(ctx.mem, "more text\n", 20)
+    expect_equal(preview.selection(&e.preview, &b.d), format(ctx.mem, f"first link\n{plain}End"))
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    text(e, "write")
+    ed.key(e, 8, 0)
+    ed.key(e, 8, ui.CTRL)
+    ed.key(e, ui.DELETE, ui.CTRL)
+    expect(e.pending.len == 0 && b.d.index == 0 && contents(&b.d, source))
+    ed.key(e, 27, 0)
+    expect(!preview.selected(&e.preview, &b.d))
+    ed.key(e, 'a', ui.CTRL)
+    expect(doc.last(&b.d) == b.d.size)
+}
+
+// A selection too large for Wayland is rejected without a partial copy.
+pub fn test_copy_limit(ctx: *Context) {
+    let data = repeat(ctx.mem, "가", ui.CLIPBOARD_LIMIT / 3 + 1)
+    let f = fixture(ctx.mem, to_c(ctx.mem, data))
+    defer preview.close(&f.state)
+    expect(!ready(f).clipped)
+    preview.select_all(&f.state, &f.d)
+    expect_equal(preview.copy(&f.state, &f.d, null), "Selection exceeds clipboard limit")
+    expect_equal(preview.selection(&f.state, &f.d), data)
 }
 
 // Click actual grapheme boundaries on either side of the gap and CRLF.

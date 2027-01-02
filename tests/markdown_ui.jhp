@@ -2,11 +2,167 @@ import "../../jway/automation.jhp" as way
 import "../../jterm/testing/terminal.jhp" { wait_file }
 import "../testing/window.jhp" { desktop, finish, screenshot }
 import "../testing/pixels.jhp" as px
+import "../src/editor.jhp" as ed
+import "../src/tabs.jhp" as tabs
 import gui.design as design
 import std.task { Context, read, write, getenv }
-import std.testing { expect_equal }
+import std.testing { expect, expect_equal }
+import std.text { repeat }
 
-fn shown(img: str) -> bool { px.at(img, 980, 935, 53) == design.GREEN }
+fn shown(img: str) -> bool { px.preview_ready(img, 980, tabs.HEIGHT) }
+
+fn copied(w: *way.Window, expected: str) {
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(w.display), expected)
+}
+
+// Copy displayed text in both directions without following the link or
+// replacing a separate selection in the source.
+pub fn test_selection(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let source = "**Bold** [한글](#title) `code`\n\nnext 👩‍💻\n\n# Title\n"
+    write(ctx, "copy.md", source)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--markdown-preview", "copy.md"])
+    let w = way.window(d, "Jem", app)
+    way.wait_pixels(w, shown)
+    way.key(w, "Ctrl+a")
+    way.drag(w, 516, 100, 840, 133, 5)
+    way.wait_pixels(w, fn img => px.has(img, 980, 516, 88, 540, 113, design.SELECTION) &&
+        px.has(img, 980, 516, 125, 540, 150, design.SELECTION))
+    screenshot(d, "markdown-selection")
+    way.motion(w, 865, 53)
+    way.click(w)
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "Bold 한글 code\nnext 👩‍💻")
+    copied(w, "Bold 한글 code\nnext 👩‍💻")
+    way.drag(w, 840, 133, 516, 100, 4)
+    copied(w, "Bold 한글 code\nnext 👩‍💻")
+    way.key(w, "Ctrl+a")
+    copied(w, "Bold 한글 code\nnext 👩‍💻\nTitle")
+    way.key_down(w, "Shift")
+    way.motion(w, 516, 133)
+    way.click(w)
+    way.key_up(w, "Shift")
+    copied(w, "Bold 한글 code\n")
+    way.key(w, "Ctrl+x")
+    way.key(w, "Escape")
+    copied(w, source)
+    way.request_close(w)
+    finish(w)
+}
+
+fn end_visible(img: str) -> bool {
+    px.has(img, 980, 515, 580, 535, 606, design.GREEN)
+}
+
+// A stationary pointer outside the panel must keep extending the range.
+// A narrow window hides the split and gives keyboard focus back to the source.
+pub fn test_autoscroll(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let body = repeat(ctx.mem, "한글 **bold**\n\n", 30)
+    let source = format(ctx.mem, f"# Start\n\n{body}- [x] End\n")
+    write(ctx, "long.md", source)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--markdown-preview", "long.md"])
+    let w = way.window(d, "Jem", app)
+    way.wait_pixels(w, shown)
+    way.motion(w, 516, 100)
+    way.button(w, "left", true)
+    way.motion(w, 910, 654)
+    way.wait_pixels(w, fn img => end_visible(img) && px.has(img, 980, 542, 581, 563, 606, design.SELECTION))
+    way.button(w, "left", false)
+    let plain = repeat(ctx.mem, "한글 bold\n", 30)
+    copied(w, format(ctx.mem, f"Start\n{plain}End"))
+    way.key(w, "Home")
+    way.wait_pixels(w, fn img => px.at(img, 980, 700, 131) == design.RULE && !end_visible(img))
+    way.key(w, "End")
+    way.wait_pixels(w, end_visible)
+    way.resize(w, 360, 300)
+    way.wait_pixels(w, fn img => px.caret(img, 360, 0, 0))
+    way.resize(w, 980, 660)
+    way.wait_pixels(w, shown)
+    way.key(w, "Ctrl+a")
+    copied(w, source)
+    way.request_close(w)
+    finish(w)
+}
+
+// Request real Wayland fullscreen, use its whole client area, and return
+// to the split. A compositor-initiated exit also restores the editor.
+pub fn test_fullscreen(ctx: *Context) {
+    let d = desktop(ctx, 1240, 780)
+    write(ctx, "read.md", "# Reader\n\n**One** and [two](#reader)\n")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--markdown-preview", "read.md"])
+    let w = way.window(d, "Jem", app)
+    way.wait_pixels(w, shown)
+    way.motion(w, 931, 53)
+    way.click(w)
+    expect(way.inspect(w, 0, 1240, 780, 5000).fullscreen)
+    way.wait_pixels(w, fn img => px.preview_ready(img, 1240, 0) &&
+                    px.at(img, 1240, 490, 300) == design.CANVAS)
+    way.drag(w, 229, 65, 675, 120, 6)
+    way.wait_pixels(w, fn img => px.has(img, 1240, 230, 52, 300, 85, design.SELECTION))
+    copied(w, "Reader\nOne and two")
+    way.motion(w, 620, 165)
+    zoom(w, -40)
+    way.wait_pixels(w, fn img => px.preview_ready(img, 1240, 0) &&
+        px.at(img, 1240, 600, 104) == design.RULE && px.has(img, 1240, 140, 52, 230, 95, design.SELECTION))
+    copied(w, "Reader\nOne and two")
+    way.key(w, "Ctrl+0")
+    way.wait_pixels(w, fn img => px.preview_ready(img, 1240, 0) && px.at(img, 1240, 600, 95) == design.RULE)
+    way.key(w, "Escape")
+    expect(!way.inspect(w, 0, 980, 660, 5000).fullscreen)
+    way.wait_pixels(w, shown)
+    copied(w, "Reader\nOne and two")
+    way.key(w, "F11")
+    expect(way.inspect(w, 0, 1240, 780, 5000).fullscreen)
+    way.wait_pixels(w, fn img => px.preview_ready(img, 1240, 0))
+    way.fullscreen(w, false)
+    expect(!way.inspect(w, 0, 980, 660, 5000).fullscreen)
+    way.wait_pixels(w, shown)
+    way.request_close(w)
+    finish(w)
+}
+
+fn zoom(w: *way.Window, delta: i64) {
+    way.key_down(w, "Ctrl")
+    way.scroll(w, delta, 0)
+    way.key_up(w, "Ctrl")
+}
+
+// The delivered modifiers belong to the scroll even if Ctrl is released
+// before the next frame. Check both the caret and the rendered heading.
+pub fn test_zoom(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    write(ctx, "zoom.md", "# abcdefghij\n\n한글\n")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--markdown-preview", "zoom.md"])
+    let w = way.window(d, "Jem", app)
+    way.key(w, "End")
+    way.wait_pixels(w, fn img => shown(img) && px.caret(img, 980, 0, 12) &&
+        px.at(img, 980, 700, 131) == design.RULE)
+    way.motion(w, 180, 60)
+    zoom(w, -40)
+    way.wait_pixels(w, fn img => px.at(img, 980, ed.LEFT + 12 * 12, ed.TOP + 25) == design.ACCENT &&
+        px.at(img, 980, 700, 131) == design.RULE)
+    way.drag(w, ed.LEFT + 12 * 2 + 1, ed.TOP + 9, ed.LEFT + 12 * 7 + 1, ed.TOP + 9, 4)
+    copied(w, "abcde")
+    way.motion(w, 620, 130)
+    zoom(w, -40)
+    way.wait_pixels(w, fn img => shown(img) && px.at(img, 980, 700, 140) == design.RULE &&
+        px.at(img, 980, ed.LEFT + 12 * 7, ed.TOP + 25) == design.ACCENT)
+    screenshot(d, "markdown-zoom")
+    zoom(w, 40)
+    way.wait_pixels(w, fn img => shown(img) && px.at(img, 980, 700, 131) == design.RULE)
+    way.motion(w, 150, 70)
+    way.key(w, "Ctrl+0")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 7))
+    way.key(w, "Ctrl+Shift+=")
+    way.wait_pixels(w, fn img => px.at(img, 980, ed.LEFT + 11 * 7, ed.TOP + 10) == design.ACCENT)
+    way.key(w, "Ctrl+-")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 7))
+    way.request_close(w)
+    finish(w)
+}
 
 fn checked(img: str) -> bool {
     px.has(img, 980, 515, 150, 535, 170, design.GREEN)

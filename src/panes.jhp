@@ -16,11 +16,11 @@ pub struct Panes {
 }
 
 pub type SideAction = Idle | ResizeTree | DragThumb | Browse | Dotfiles | RefreshTree | CloseTree
-                    | ResizePreview | ClosePreview | ClickPreview
+                    | ResizePreview | ClosePreview | FullPreview | CopyPreview | ClickPreview | SelectPreview
 pub struct SideHit { action: SideAction, index: i64 }
 pub struct Sides {
     width: i64, right: i64, press: SideHit, generation: i64, grab: i64, press_y: i64
-    panel: outline.State
+    panel: outline.State, next_scroll: i64
 }
 pub struct Sidebar { files: bool, top: i64, count: i64, thumb: ui.Rect }
 

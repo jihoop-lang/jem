@@ -32,6 +32,8 @@ pub fn test_usage(ctx: *Context) {
     expect(contains(help.stdout, "--buffer-title"))
     expect(contains(help.stdout, "--explorer"))
     expect(contains(help.stdout, "--markdown-preview"))
+    expect(contains(help.stdout, "F11 fullscreen Markdown preview"))
+    expect(contains(help.stdout, "Ctrl+wheel"))
     expect(contains(help.stdout, "Ctrl+Shift+O file symbols or Markdown outline"))
     expect(contains(help.stdout, "Alt+F find in open text buffers"))
     expect_equal(help.stderr, "")

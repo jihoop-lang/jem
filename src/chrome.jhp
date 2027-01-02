@@ -105,6 +105,10 @@ fn hint(e: *Editor) -> *u8 {
         let area = panes(e).preview
         if area.width > 0 && e.prompt != GIT {
             if pointed(e, pane.preview_grip(area)) { return "Drag to resize preview" }
+            if pointed(e, mdview.copy_button(&e.preview, &e.buffers.active.d, area)) { return "Copy preview text   Ctrl+C" }
+            if pointed(e, mdview.fullscreen_button(area)) {
+                return action_hint(e, "Fullscreen Markdown preview", "toggle-markdown-fullscreen")
+            }
             if pointed(e, mdview.close_button(area)) { return action_hint(e, "Hide Markdown preview", "toggle-markdown-preview") }
         }
         if sidebar_open(e) { return tree_hint(e) }
@@ -227,6 +231,11 @@ fn text_footer(e: *Editor, b: *ws.Buffer, x: i64, y: i64) -> bool {
     mem.append_int(cursor, doc.column(d) + 1)
     var right = size - 14 - cursor.len * CELL
     if !label(e, right, y, mem.as_c_string(cursor), TEXT) { return false }
+    if e.pixels != FONT_SIZE && right >= 195 {
+        let scale = mem.join(e.temp, mem.int_string(e.temp, (100 * e.pixels + FONT_SIZE / 2) / FONT_SIZE), "%")
+        right -= 20 + length(scale) * CELL
+        if !label(e, right, y, scale, SECONDARY) { return false }
+    }
     if right >= 428 {
         let ending = if doc.use_crlf(d) { "UTF-8   CRLF" } else { "UTF-8   LF" }
         right -= 24 + length(ending) * CELL
@@ -293,6 +302,12 @@ fn footer(e: *Editor) -> bool {
     let active = e.buffers.active
     if active.image != null { return image_footer(e, active.image, x, y) }
     if active.terminal != null { return terminal_footer(e, active.terminal, x, y) }
+    if preview_focus(e) {
+        let n = mdview.selection(&e.preview, &active.d).len
+        let amount = mem.join(e.temp, mem.int_string(e.temp, n), if n == 1 { " byte" } else { " bytes" })
+        let help = mem.join(e.temp, amount, " in preview    Ctrl+C  Copy    Esc  Return to source")
+        return clipped(e, x, y, w.width - x - 14, help, SECONDARY)
+    }
     text_footer(e, active, x, y)
 }
 

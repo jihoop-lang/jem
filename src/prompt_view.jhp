@@ -138,7 +138,7 @@ fn menu(e: *Editor, y: i64) -> bool {
     let full = (cols + tui.width(e.pending.data, e.pending.len)) * CELL
     let offset = if left + 18 + full > w.width { w.width - 18 - full } else { left }
     if !cells(e, 14, y, title, TEXT, e.strong) || !ui.clip(w, ui.rect(left, y, w.width - left, CH)) ||
-       !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * CELL, y, CELL, e.small) || !ui.unclip(w) { return false }
+       !label(e, offset, y, text, TEXT) || !cursor(e, offset + cols * CELL, y, CELL, CH, e.small) || !ui.unclip(w) { return false }
     if e.pending.len == 0 {
         let room = (w.width - offset - 42) / CELL - cols
         let help = prompt_hint(e, room)

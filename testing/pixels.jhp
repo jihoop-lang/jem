@@ -12,6 +12,10 @@ pub fn worker(image: str, width: i64, height: i64) -> i64 {
     at(image, width, 14, height - tabs.FOOTER / 2)
 }
 
+pub fn preview_ready(image: str, width: i64, top: i64) -> bool {
+    at(image, width, width - 75, top + 17) == design.GREEN
+}
+
 pub fn exited(image: str, width: i64, height: i64) -> bool {
     has(image, width, 26, height - tabs.FOOTER, 96, height, design.YELLOW)
 }

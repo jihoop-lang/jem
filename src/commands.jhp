@@ -26,8 +26,9 @@ fn buffer_command(name: *u8) -> bool {
 
 pub fn suggestion(m: *ext.Map, read_only: bool, prefix: *u8, index: i64) -> *u8 {
     var n = 0
-    var editing: [41]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "find-in-buffers",
+    var editing: [42]*u8 = ["save-buffer", "save-as", "find", "find-next", "find-previous", "find-in-buffers",
                    "replace", "replace-all", "toggle-markdown-preview", "show-markdown-preview", "hide-markdown-preview",
+                   "toggle-markdown-fullscreen",
                    "undo", "redo", "select-all", "copy", "cut", "paste", "eval-region",
                    "expand-selection", "shrink-selection",
                    "indent-lines", "unindent-lines",
@@ -105,6 +106,7 @@ pub fn prefix_hint(a: *mem.Arena, m: *ext.Map, first: *u8) -> *u8 {
 }
 
 pub fn shortcut(m: *ext.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
+    if !term && code == ui.F1 + 10 && mods == 0 { return "toggle-markdown-fullscreen" }
     if palette(term, c, mods) { return null }
     if code == 9 && mods == ui.CTRL { return "next-buffer" }
     if code == 9 && mods == (ui.CTRL | ui.SHIFT) { return "previous-buffer" }
@@ -206,6 +208,7 @@ pub fn binding(a: *mem.Arena, m: *ext.Map, term: bool, name: *u8) -> *u8 {
     if equal(name, "find-previous") { return "Shift+F3" }
     if equal(name, "show-hover") { return "F1" }
     if equal(name, "rename-symbol") { return "F2" }
+    if equal(name, "toggle-markdown-fullscreen") { return "F11" }
     if equal(name, "goto-definition") { return "F12" }
     if equal(name, "goto-type-definition") { return "Ctrl+F12" }
     if equal(name, "find-references") { return "Shift+F12" }

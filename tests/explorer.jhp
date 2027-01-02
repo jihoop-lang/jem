@@ -1,6 +1,7 @@
 import "../src/editor.jhp" as ed
 import "../src/explorer.jhp" as tree
 import "../src/panes.jhp" as pane
+import "../src/markdown.jhp" as preview
 import "../src/tabs.jhp" as tabs
 import "../src/commands.jhp" as commands
 import "../src/workspace.jhp" as ws
@@ -286,6 +287,48 @@ pub fn test_preview_layout(ctx: *Context) {
     ed.event(e, ui.Stroke('M', ui.CTRL | ui.SHIFT))
     ed.reveal(e, b)
     expect(!b.markdown.enabled && b.left == 0 && ed.panes(e).source.width == 980 - g.sidebar.width)
+}
+
+// Even without space for the split, F11 can use the whole client area.
+// Returning restores both the sidebar and the document's previous mode.
+pub fn test_fullscreen(ctx: *Context) {
+    let e = project(ctx)
+    defer finish(e)
+    loaded(e)
+    ed.key(e, ui.F1 + 10, 0)
+    expect(e.prompt == 0 && ed.panes(e).preview.y == 0 && ed.panes(e).preview.width == 980)
+    ed.key(e, ui.F1 + 10, 0)
+    let b = e.buffers.active
+    text(e, "unchanged")
+    e.window.width = 360
+    expect_equal(commands.binding(e.temp, &e.host.active, false, "toggle-markdown-fullscreen"), "F11")
+    expect_equal(commands.suggestion(&e.host.active, false, "toggle-markdown-f", 0), "toggle-markdown-fullscreen")
+    ed.key(e, ui.F1 + 10, 0)
+    let g = ed.panes(e)
+    expect(g.preview.width == 360 && g.preview.height == 660 && g.preview.y == 0 && g.preview.x == 0)
+    expect(g.sidebar.width == 0 && g.source.width == 0 && g.terminal.width == 0)
+    ed.key(e, 8, 0)
+    ed.key(e, 'x', 0)
+    text(e, "한글")
+    ed.key(e, 27, 0)
+    expect(!b.markdown.enabled && ed.panes(e).sidebar.width > 0 && contents(&b.d, "unchanged"))
+    e.window.width = 980
+    ed.run(e, "show-markdown-preview")
+    e.sides.right = 310
+    let button = preview.fullscreen_button(ed.panes(e).preview)
+    ed.event(e, ui.Click(button.x, button.y))
+    ed.event(e, ui.Release(button.x - 80, button.y))
+    expect_equal(ed.panes(e).preview.width, 310)
+    ed.event(e, ui.Click(button.x, button.y))
+    ed.event(e, ui.Release(button.x, button.y))
+    expect_equal(ed.panes(e).preview.width, 980)
+    let restore = preview.fullscreen_button(ed.panes(e).preview)
+    ed.event(e, ui.Click(restore.x, restore.y))
+    ed.event(e, ui.Release(restore.x, restore.y))
+    expect(b.markdown.enabled && ed.panes(e).preview.width == 310 && e.tree.shown)
+    ed.run(e, "toggle-markdown-fullscreen")
+    ed.key(e, 'M', ui.CTRL | ui.SHIFT)
+    expect(!b.markdown.enabled && ed.panes(e).preview.width == 0 && ed.panes(e).sidebar.width > 0)
 }
 
 // A wheel event over Markdown must not move either neighboring pane.

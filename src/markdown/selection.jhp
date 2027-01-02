@@ -1,0 +1,46 @@
+// Included by markdown.jhp. Mouse input and clipboard offsets refer to
+// the same rendered clusters, even when Markdown delimiters are hidden.
+fn glyph_offset(p: *layout.Page, r: *layout.Run, x: i64) -> i64 {
+    var i = 0
+    var left = r.box.x
+    while i < r.bytes {
+        let g = tui.glyph(r.data + i, r.bytes - i)
+        let w = layout.advance(p.faces, r.style, r.data + i, g)
+        if x < left + w / 2 { break }
+        left += w
+        i += g.bytes
+    }
+    i
+}
+
+fn distance(pos: i64, start: i64, size: i64) -> i64 {
+    if pos < start { start - pos } else if pos >= start + size { pos - start - size + 1 } else { 0 }
+}
+
+// Prefer the closest line and then the closest word on it. This also
+// makes the margins, spaces between spans and gaps between lines usable.
+fn hit_text(p: *layout.Page, x: i64, y: i64) -> i64 {
+    if y < p.text_top { return 0 }
+    if y >= p.text_bottom { return p.plain.len }
+    var best: *layout.Run = null
+    var dy = 0
+    var dx = 0
+    for group in vec.view(p.groups) {
+        if best != null && distance(y, group.top, group.bottom - group.top) > dy { continue }
+        for i in group.first..group.end {
+            let run = p.runs.data[i]
+            if run.kind != layout.Words { continue }
+            let box = run.box
+            let row = distance(y, box.y, box.height)
+            let col = distance(x, box.x, box.width)
+            if best == null || row < dy || (row == dy && col < dx) {
+                best = run
+                dy = row
+                dx = col
+                if row == 0 && col == 0 { return run.start + glyph_offset(p, run, x) }
+            }
+        }
+    }
+    if best == null { return 0 }
+    best.start + glyph_offset(p, best, x)
+}

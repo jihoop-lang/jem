@@ -29,6 +29,7 @@ import libjihoop.linux { PollFd, os_file_info, OS_REGULAR }
 
 pub const CW = 10
 pub const CH = 24
+pub const FONT_SIZE = 17
 pub const LEFT = 62
 pub const TOP = tabs.HEIGHT + 10
 pub const BOTTOM = tabs.FOOTER + 2
@@ -61,12 +62,13 @@ const QUIT_EDITOR = 2
 
 pub struct Editor {
     window: ui.Window, fonts: jterm.Fonts, small: ui.CellFont, strong: ui.CellFont
+    pixels: i64, text_zoom: ui.ZoomScroll, preview_zoom: ui.ZoomScroll
     regular: *ui.Face, bold: *ui.Face
     press: tabs.Hit, hovering: bool, clicks: words.Clicks
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
-    tree: explorer.Tree, sides: pane.Sides, preview: mdview.State
+    tree: explorer.Tree, sides: pane.Sides, preview: mdview.State, reading: Reading
     hooks: Hooks, prefix: [6]u8
     host: ext.Host, safe: bool, monitor: stream.Monitor
     language: lsp.Client, hover: [2049]u8, navigation: Navigation
@@ -81,6 +83,7 @@ pub struct Editor {
 }
 
 pub fn init(e: *Editor, a: *mem.Arena) {
+    e.pixels = FONT_SIZE
     e.buffers.arena = a
     e.input = mem.buffer(a)
     e.pending = mem.buffer(a)
@@ -100,15 +103,28 @@ fn sidebar_width(e: *Editor) -> i64 {
 }
 
 pub fn panes(e: *Editor) -> pane.Panes {
+    if e.reading.active {
+        var full = zeroed(pane.Panes)
+        full.preview = ui.rect(0, 0, e.window.width, e.window.height)
+        full.rows = pane.layout(e.window.width, e.window.height, 0, 0, 0, 0).rows
+        return full
+    }
     let b = visible(e, false)
     let left = sidebar_width(e)
     let right = if b != null && b.markdown.enabled { pane.preview_width(e.window.width - left, e.sides.right) } else { 0 }
     pane.layout(e.window.width, e.window.height, left, right, if split(e) { divider(e) } else { 0 }, DIVIDER)
 }
 
+// Chrome stays on its fixed grid. Drawing, hit testing and IME placement
+// all use the same rounded dimensions for the document.
+pub fn cell_width(e: *Editor) -> i64 { (CW * e.pixels + FONT_SIZE / 2) / FONT_SIZE }
+pub fn line_height(e: *Editor) -> i64 { (CH * e.pixels + FONT_SIZE / 2) / FONT_SIZE }
+
 pub fn rows(e: *Editor) -> i64 {
     let bottom = if split(e) { divider(e) } else { e.window.height - BOTTOM }
-    let count = (bottom - TOP) / CH
+    let height = line_height(e)
+    if height <= 0 { return 1 }
+    let count = (bottom - TOP) / height
     if count < 1 { 1 } else { count }
 }
 
@@ -146,7 +162,9 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     b.line = d.row
     scroll(e, b, top - row)
     let area = panes(e).source
-    let width = (area.x + area.width - text_left(e, b) - 16) / CW
+    let cw = cell_width(e)
+    if cw <= 0 { return }
+    let width = (area.x + area.width - text_left(e, b) - 16) / cw
     let col = doc.column(d)
     // The renderer clips whole clusters. Reserve all cells of the one
     // under the caret so a wide glyph cannot vanish behind the edge arrow.
@@ -197,13 +215,16 @@ fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
     reveal(e, b)
     let d = &b.d
     var line = doc.Line { offset: b.top, row: b.line }
-    var n = (y - TOP) / CH
+    let height = line_height(e)
+    let cw = cell_width(e)
+    if height <= 0 || cw <= 0 { return }
+    var n = (y - TOP) / height
     if n >= rows(e) { n = rows(e) - 1 }
     if n > 0 { doc.walk(d, &line, n) }
     let left = text_left(e, b)
     let extend = (ui.modifiers(&e.window) & ui.SHIFT) != 0
     if press && !extend && b.left == 0 && x >= left - 18 && x < left && y >= TOP &&
-       y < TOP + rows(e) * CH && folds.screen(&d.folds, line.row) - folds.screen(&d.folds, b.line) == n {
+       y < TOP + rows(e) * height && folds.screen(&d.folds, line.row) - folds.screen(&d.folds, b.line) == n {
         let r = folds.header(&d.folds, line.row)
         if r != null {
             cancel_drag(e)
@@ -214,7 +235,7 @@ fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
             return
         }
     }
-    let pos = doc.locate(d, line.offset, (x - left) / CW + b.left)
+    let pos = doc.locate(d, line.offset, (x - left) / cw + b.left)
     if press {
         words.press(&e.clicks, d, pos, extend, os_millis())
     } else { words.drag(&e.clicks, d, pos) }
@@ -255,7 +276,7 @@ pub fn picker_wait(e: *Editor, now: i64) -> i64 {
     e.picker.deadline - now
 }
 
-pub fn split(e: *Editor) -> bool { e.panel && e.window.height >= MIN_SPLIT }
+pub fn split(e: *Editor) -> bool { !e.reading.active && e.panel && e.window.height >= MIN_SPLIT }
 
 // Keep the terminal height set by a drag. Clamp at four editor lines
 // and enough space to see a prompt on both sides of the divider.
@@ -297,6 +318,8 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 }
 
 fn reset_input(e: *Editor, mode: i64) {
+    leave_fullscreen(e)
+    if mode != 0 && mode != COMMAND { mdview.clear_selection(&e.preview) }
     e.prefix[0] = 0
     if e.prompt == SEARCH_SYMBOLS { lsp.dismiss(&e.language) }
     e.open_symbol = false
@@ -332,6 +355,8 @@ fn prompt(e: *Editor, mode: i64) {
 pub fn select_buffer(e: *Editor, b: *ws.Buffer) {
     let old = e.buffers.active
     if old == b { prompt(e, 0); return }
+    e.preview_zoom = zeroed(ui.ZoomScroll)
+    if old != null && old.terminal == null { mdview.clear_selection(&e.preview) }
     close_panel(e)
     ext.retire(&e.host)
     let terminal = old != null && old.terminal != null && e.prompt == 0
@@ -583,10 +608,19 @@ pub fn run(e: *Editor, name: *u8) {
     let config = equal(name, "reload-config")
     if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
+    if equal(name, "toggle-markdown-fullscreen") { fullscreen_preview(e, b); return }
     if equal(name, "toggle-markdown-preview") { toggle_preview(e, b); return }
     if equal(name, "show-markdown-preview") || equal(name, "hide-markdown-preview") {
         if b.markdown.enabled != equal(name, "show-markdown-preview") { toggle_preview(e, b) }
         return
+    }
+    if preview_focus(e) {
+        if equal(name, "copy") { e.notice = mdview.copy(&e.preview, d, &e.window); return }
+        if equal(name, "select-all") {
+            mdview.select_all(&e.preview, d)
+            return
+        }
+        if equal(name, "cut") || equal(name, "paste") { return }
     }
     if equal(name, "go-back") { navigate(e, false); return }
     if equal(name, "go-forward") { navigate(e, true); return }
@@ -895,6 +929,11 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         if code != 27 { prompt(e, 0) }
     }
     e.sides.press = zeroed(pane.SideHit)
+    if e.prompt == EXPLORER && ws.editable(b) && code == ui.F1 + 10 && mods == 0 { prompt(e, 0) }
+    if e.prompt == 0 && ws.editable(b) {
+        if zoom_key(e, b, mods, c) { return }
+        if preview_focus(e) && preview_key(e, code, mods, c) { return }
+    }
     if e.prompt == EXPLORER { explorer_key(e, code, c, mods); return }
     if e.prompt == GIT { git_key(e, code, c, mods); return }
     if e.prompt == MESSAGE {
@@ -1050,6 +1089,14 @@ fn header_release(e: *Editor, x: i64, y: i64) {
 fn click(e: *Editor, x: i64, y: i64) {
     e.pointer_x = x
     e.pointer_y = y
+    let area = panes(e).preview
+    if !ui.contains(area, x, y) { mdview.clear_selection(&e.preview) }
+    if e.reading.active {
+        e.notice = null
+        e.dirty = true
+        preview_click(e, area, x, y)
+        return
+    }
     if y < tabs.HEIGHT || y >= e.window.height - tabs.FOOTER { cancel_drag(e) }
     if y < tabs.HEIGHT && (e.prompt == 0 || e.prompt == GIT || e.prompt == EXPLORER) {
         if e.prompt == EXPLORER { prompt(e, 0) }
@@ -1092,7 +1139,7 @@ fn click(e: *Editor, x: i64, y: i64) {
     e.notice = null
     e.dirty = true
     if y >= e.window.height - tabs.FOOTER { return }
-    if preview_click(e, panes(e).preview, x, y) { return }
+    if preview_click(e, area, x, y) { return }
     if split(e) {
         let cut = divider(e)
         if y >= cut && y < cut + DIVIDER {
@@ -1113,6 +1160,42 @@ fn click(e: *Editor, x: i64, y: i64) {
     }
 }
 
+pub fn preview_focus(e: *Editor) -> bool {
+    let b = e.buffers.active
+    e.reading.active || (b.markdown.enabled && mdview.selected(&e.preview, &b.d) && panes(e).preview.width > 0)
+}
+
+fn zoom_key(e: *Editor, b: *ws.Buffer, mods: i64, c: u8) -> bool {
+    if mods != ui.CTRL && !(mods == (ui.CTRL | ui.SHIFT) && c == '+') { return false }
+    if c != '0' && c != '-' && c != '=' && c != '+' { return false }
+    let steps = if c == '-' { -1 } else { 1 }
+    if e.reading.active || ui.contains(panes(e).preview, e.pointer_x, e.pointer_y) {
+        if c == '0' { mdview.reset_zoom(&b.markdown) } else { mdview.zoom(&b.markdown, steps) }
+        e.preview_zoom = zeroed(ui.ZoomScroll)
+    } else {
+        zoom_text(e, if c == '0' { FONT_SIZE } else { e.pixels + steps })
+        e.text_zoom = zeroed(ui.ZoomScroll)
+    }
+    true
+}
+
+fn zoom_text(e: *Editor, pixels: i64) {
+    let next = if pixels < 10 { 10 } else if pixels > 34 { 34 } else { pixels }
+    if next == e.pixels { return }
+    // Keep a visible caret in view, but don't jump back to it if the
+    // user has scrolled away to read another part of the document.
+    let height = rows(e)
+    for i in 0..e.buffers.count {
+        let b = e.buffers.items[i]
+        if !ws.editable(b) { continue }
+        let f = &b.d.folds
+        let row = folds.screen(f, b.d.row) - folds.screen(f, b.line)
+        if row >= 0 && row < height { b.follow = true }
+    }
+    e.pixels = next
+    e.dirty = true
+}
+
 fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
     if e.prompt == GIT { git_wheel(e, dy); return }
     if e.prompt == REVIEW_RENAME && dy != 0 {
@@ -1127,15 +1210,23 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
         return
     }
     let b = if split(e) { visible(e, e.pointer_y >= divider(e)) } else { e.buffers.active }
+    if b == null { return }
     if b.markdown.enabled && ui.contains(panes(e).preview, e.pointer_x, e.pointer_y) {
         if e.sides.press.action == pane.ClickPreview { e.sides.press = zeroed(pane.SideHit) }
-        mdview.scroll(&b.markdown, dy)
+        if ui.zoom_scroll(&e.window, &e.preview_zoom, ev) {
+            mdview.zoom(&b.markdown, e.preview_zoom.steps)
+        } else { mdview.scroll(&b.markdown, dy) }
         e.dirty = true
         return
     }
     if b.terminal != null {
         if !jterm.event(b.terminal, ev) { e.notice = "Terminal input failed" }
         if b.terminal.dirty { e.dirty = true }
+        return
+    }
+    if b.image == null && ui.contains(panes(e).source, e.pointer_x, e.pointer_y) &&
+       ui.zoom_scroll(&e.window, &e.text_zoom, ev) {
+        zoom_text(e, e.pixels + e.text_zoom.steps)
         return
     }
     b.scroll += dy
@@ -1162,12 +1253,14 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
 // Only hover-sensitive UI needs to repaint on mouse motion. In particular,
 // moving over source text should leave an otherwise idle editor asleep.
 fn interactive(e: *Editor, x: i64, y: i64) -> bool {
+    if e.reading.active { return y < mdview.HEADER }
     if y < tabs.HEIGHT { return false }
     if e.prompt == GIT { return true }
     if y >= e.window.height - tabs.FOOTER { return true }
     if sidebar_open(e) && x <= sidebar_width(e) + 3 { return true }
     let area = panes(e).preview
-    if area.width > 0 && (ui.contains(pane.preview_grip(area), x, y) || ui.contains(mdview.close_button(area), x, y)) { return true }
+    if area.width > 0 && (ui.contains(pane.preview_grip(area), x, y) ||
+       (ui.contains(area, x, y) && y < area.y + mdview.HEADER)) { return true }
     if lists_choices(e.prompt) { return y >= menu_top(e, menu_rows(e) - 1) }
     split(e) && y >= divider(e) && y < divider(e) + DIVIDER
 }
@@ -1181,10 +1274,17 @@ pub fn event(e: *Editor, ev: ui.Event) {
         ui.Stroke(code, mods) => { e.hovering = false; e.press = zeroed(tabs.Hit); key(e, code, mods) }
         ui.Quit => { request_quit(e) }
         ui.Redraw => {
-            resize_terminals(e)
+            if e.reading.active {
+                if e.window.fullscreen { e.reading.confirmed = true }
+                else if e.reading.confirmed { e.reading.requested = false; leave_fullscreen(e) }
+            }
             e.press = zeroed(tabs.Hit)
             e.sides.press = zeroed(pane.SideHit)
-            if sidebar_open(e) { scroll_sidebar(e, 0) }
+            if !e.reading.active {
+                if panes(e).preview.width == 0 { mdview.clear_selection(&e.preview) }
+                resize_terminals(e)
+                if sidebar_open(e) { scroll_sidebar(e, 0) }
+            }
             e.dirty = true
         }
         ui.Focus(active) => {
@@ -1192,6 +1292,8 @@ pub fn event(e: *Editor, ev: ui.Event) {
             e.dirty = true
             if term { terminal_event(e, ev) }
             if !active {
+                ui.zoom_scroll(&e.window, &e.text_zoom, ev)
+                ui.zoom_scroll(&e.window, &e.preview_zoom, ev)
                 e.prefix[0] = 0
                 e.hovering = false
                 e.press = zeroed(tabs.Hit)
@@ -1203,6 +1305,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             }
         }
         ui.Commit(data, n) => {
+            if e.prompt == 0 && preview_focus(e) { return }
             e.prefix[0] = 0
             e.hovering = false
             e.press = zeroed(tabs.Hit)
@@ -1211,6 +1314,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             else { insert(e, data, n); }
         }
         ui.Preedit(data, n, begin, end) => {
+            if e.prompt == 0 && preview_focus(e) { return }
             if n > 0 { e.prefix[0] = 0 }
             if e.prompt == EXPLORER || e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
             if (e.prompt == FIX || e.prompt == REVIEW_RENAME) && n > 0 { prompt(e, 0) }
@@ -1235,13 +1339,15 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if e.buffers.active.terminal != null && e.prompt == 0 && (!down || inside) { terminal_event(e, ev) }
         }
         ui.Leave => {
+            ui.zoom_scroll(&e.window, &e.text_zoom, ev)
+            ui.zoom_scroll(&e.window, &e.preview_zoom, ev)
             if term { terminal_event(e, ev) }
             if e.hovering || e.press.action != tabs.None { e.dirty = true }
             e.hovering = false
             e.press = zeroed(tabs.Hit)
         }
         ui.Motion(x, y) => {
-            if y < tabs.HEIGHT || e.pointer_y < tabs.HEIGHT {
+            if !e.reading.active && (y < tabs.HEIGHT || e.pointer_y < tabs.HEIGHT) {
                 let was = header_hit(e, e.pointer_x, e.pointer_y)
                 let now = header_hit(e, x, y)
                 if !e.hovering || was.action != now.action || was.id != now.id { e.dirty = true }
@@ -1250,7 +1356,10 @@ pub fn event(e: *Editor, ev: ui.Event) {
             // The initial Wayland enter also arrives as Motion. Keep the
             // status line intact until the user actually moves or clicks.
             e.hovering = e.pointer_x >= 0
-            if e.sides.press.action == pane.ResizePreview { preview_drag(e, x) }
+            if e.sides.press.action == pane.ResizePreview { resize_preview(e, x) }
+            else if e.sides.press.action == pane.ClickPreview || e.sides.press.action == pane.SelectPreview {
+                preview_drag(e, x, y)
+            }
             else if e.sides.press.action == pane.ResizeTree || e.sides.press.action == pane.DragThumb { side_drag(e, x, y) }
             else if e.resizing && split(e) {
                 e.panel_height = e.window.height - y + DIVIDER / 2
@@ -1367,9 +1476,11 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
 include "hooks.jhp"
 
 pub fn idle_wait(e: *Editor, now: i64) -> i64 {
+    let drag = preview_scroll_wait(e, now)
     let change = change_wait(e, now)
     let panel = refresh_wait(e, now)
-    if change < 0 || (panel >= 0 && panel < change) { panel } else { change }
+    let idle = if change < 0 || (panel >= 0 && panel < change) { panel } else { change }
+    if idle < 0 || (drag >= 0 && drag < idle) { drag } else { idle }
 }
 
 pub fn poll_extension(e: *Editor) -> *u8 {

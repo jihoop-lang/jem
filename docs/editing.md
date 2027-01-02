@@ -11,7 +11,26 @@ Each tab remembers its setting. Drag the divider to resize the preview.
 If the space to the right of the sidebar drops below 580 px, widen the window
 or hide the sidebar to see the preview again.
 
-![File tree, editable source and rendered Markdown side by side](@/markdown-preview.png)
+**F11** opens the preview fullscreen from any text tab, even in a narrow
+window. You can also click the expand icon beside **×**. Press **Esc** or
+**F11** to restore the previous layout. **×** closes the preview.
+
+Hold **Ctrl** and turn the wheel over the source or preview to zoom that
+pane. **Ctrl+Plus**, **Ctrl+Minus** and **Ctrl+0** enlarge, shrink and reset
+the text under the pointer. Text tabs share a font size. Each preview
+remembers its own zoom.
+
+Drag over rendered text and press **Ctrl+C** or click **Copy**. Jem copies
+the displayed words, including link labels, without Markdown delimiters or
+line breaks added by wrapping. Hold the pointer at the top or bottom to
+extend the selection while scrolling. **Shift+click** adjusts the end.
+The clipboard limit is 256 KiB.
+
+While a preview selection is active or the preview is fullscreen, **Ctrl+A**
+selects the rendered text and **Page Up/Down** scrolls it. In split view,
+press **Esc** or click the source to resume editing.
+
+![A paragraph selected in the preview beside its source, with Copy in the toolbar](@/markdown-preview.png)
 
 Type without saving. The preview uses the same
 [Markdown parser](https://github.com/jihoop-lang/markdown) as Folio.
@@ -122,6 +141,7 @@ Small arrows at the edges of a line indicate text outside the viewport.
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle through all buffers | `next-buffer` / `previous-buffer` |
 | Alt+B or Buffers | Filter by name or path | `switch-buffer` |
 | Ctrl+Shift+M | Toggle Markdown preview | `toggle-markdown-preview` |
+| F11 | Toggle fullscreen Markdown preview | `toggle-markdown-fullscreen` |
 | Alt+E or folder | Toggle the file explorer | `toggle-file-explorer` |
 | Alt+G or Git | Show Git for the working directory and its direct children | `workspace-git` |
 | Ctrl+W in text or images, Ctrl+Shift+W anywhere or × | Close the active buffer | `kill-buffer` |

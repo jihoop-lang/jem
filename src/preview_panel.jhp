@@ -1,34 +1,105 @@
-// Included by editor.jhp. The preview belongs to the document even
-// while a terminal has focus. Resizing or hiding it never sends input.
+// Included by editor.jhp. Remember which parts of the layout we changed.
+// The compositor can grant fullscreen asynchronously or leave it itself.
+struct Reading { active: bool, was_enabled: bool, requested: bool, confirmed: bool }
+
+fn leave_fullscreen(e: *Editor) {
+    let state = e.reading
+    if !state.active { return }
+    e.reading = zeroed(Reading)
+    e.sides.press = zeroed(pane.SideHit)
+    if state.requested { ui.set_fullscreen(&e.window, false); }
+    let b = e.buffers.active
+    b.markdown.enabled = state.was_enabled
+    if !state.was_enabled { mdview.clear_selection(&e.preview) }
+    e.dirty = true
+}
+
+fn fullscreen_preview(e: *Editor, b: *ws.Buffer) {
+    if e.reading.active { leave_fullscreen(e); return }
+    if e.pending.len != 0 || e.paste_id != 0 { return }
+    if e.buffers.active != b { select_buffer(e, b) }
+    lsp.dismiss(&e.language)
+    cancel_drag(e)
+    e.resizing = false
+    e.sides.press = zeroed(pane.SideHit)
+    e.reading.active = true
+    e.reading.was_enabled = b.markdown.enabled
+    e.reading.confirmed = e.window.fullscreen
+    e.reading.requested = !e.window.fullscreen && ui.set_fullscreen(&e.window, true)
+    b.markdown.enabled = true
+    e.dirty = true
+}
+
 fn toggle_preview(e: *Editor, b: *ws.Buffer) {
-    b.markdown.enabled = !b.markdown.enabled
+    let show = !b.markdown.enabled
+    leave_fullscreen(e)
+    mdview.clear_selection(&e.preview)
+    b.markdown.enabled = show
     b.follow = true
-    if b.markdown.enabled && panes(e).preview.width == 0 {
-        e.notice = "Widen the window to show the preview"
+    if show && panes(e).preview.width == 0 {
+        e.notice = "Widen the window or press F11 for fullscreen preview"
     }
     e.dirty = true
 }
 
+// Keep typing, including IME commits, out of a hidden or unfocused source.
+fn preview_key(e: *Editor, code: i64, mods: i64, c: u8) -> bool {
+    let b = e.buffers.active
+    let full = e.reading.active
+    if code == 27 || (mods == ui.CTRL && c == 'g') {
+        if full { leave_fullscreen(e) }
+        else { mdview.clear_selection(&e.preview) }
+        return true
+    }
+    if mods == ui.CTRL && (c == 'a' || c == 'c' || code == ui.INSERT) {
+        run(e, if c == 'a' { "select-all" } else { "copy" })
+        return true
+    }
+    if (mods == 0 || (mods == ui.CTRL && (code == ui.HOME || code == ui.END))) &&
+       mdview.scroll_key(&e.preview, &b.markdown, panes(e).preview, code) { return true }
+    if full && mods == ui.CTRL && (c == 'z' || c == 'y') {
+        run(e, if c == 'z' { "undo" } else { "redo" })
+        return true
+    }
+    if code == ui.F1 + 10 && mods == 0 { return false }
+    if mods == (ui.CTRL | ui.SHIFT) && c == 'm' { toggle_preview(e, b); return true }
+    if mods == ui.CTRL && (c == 'x' || c == 'v') { return true }
+    // Let the regular command path handle prompts, buffer switches and
+    // unsaved changes. Plain input and deletion keys stay in the preview.
+    if commands.palette(false, c, mods) || (mods == ui.CTRL && (c == 'q' || c == 's')) ||
+       ((code == 9 || c == 'w') && (mods == ui.CTRL || mods == (ui.CTRL | ui.SHIFT))) { return false }
+    if !full && (mods & (ui.CTRL | ui.ALT | ui.SUPER)) != 0 && c >= 'a' && c <= 'z' {
+        mdview.clear_selection(&e.preview)
+        return false
+    }
+    true
+}
+
 fn preview_pressed(e: *Editor) -> bool {
     let action = e.sides.press.action
-    action == pane.ResizePreview || action == pane.ClosePreview || action == pane.ClickPreview
+    action == pane.ResizePreview || action == pane.ClosePreview || action == pane.FullPreview ||
+        action == pane.CopyPreview || action == pane.ClickPreview || action == pane.SelectPreview
 }
 
 fn preview_click(e: *Editor, area: ui.Rect, x: i64, y: i64) -> bool {
     if area.width == 0 { return false }
     let p = &e.sides
-    if ui.contains(pane.preview_grip(area), x, y) {
+    if !e.reading.active && ui.contains(pane.preview_grip(area), x, y) {
         p.press.action = pane.ResizePreview
         p.grab = x - area.x
         return true
     }
     if !ui.contains(area, x, y) { return false }
-    let close = ui.contains(mdview.close_button(area), x, y)
     let b = visible(e, false)
-    // The user must have seen this version at both press and release.
-    if !close && (y < area.y + mdview.HEADER || e.pending.len != 0 || e.paste_id != 0 ||
-       !mdview.current(&e.preview, &b.markdown, &b.d, area)) { return true }
-    p.press.action = if close { pane.ClosePreview } else { pane.ClickPreview }
+    if ui.contains(mdview.close_button(area), x, y) { p.press.action = pane.ClosePreview }
+    else if ui.contains(mdview.fullscreen_button(area), x, y) { p.press.action = pane.FullPreview }
+    else if ui.contains(mdview.copy_button(&e.preview, &b.d, area), x, y) { p.press.action = pane.CopyPreview }
+    else {
+        let extend = (ui.modifiers(&e.window) & ui.SHIFT) != 0 && mdview.selected(&e.preview, &b.d)
+        if y < area.y + mdview.HEADER || e.pending.len != 0 || e.paste_id != 0 ||
+           !mdview.select_at(&e.preview, &b.markdown, &b.d, area, x, y, extend) { return true }
+        p.press.action = if extend { pane.SelectPreview } else { pane.ClickPreview }
+    }
     p.press.index = b.d.id
     p.generation = b.d.version
     p.grab = x
@@ -36,7 +107,7 @@ fn preview_click(e: *Editor, area: ui.Rect, x: i64, y: i64) -> bool {
     true
 }
 
-fn preview_drag(e: *Editor, x: i64) {
+fn resize_preview(e: *Editor, x: i64) {
     let width = e.window.width
     let target = width - x + e.sides.grab
     e.sides.right = pane.preview_width(width - sidebar_width(e), if target == 0 { 1 } else { target })
@@ -44,21 +115,64 @@ fn preview_drag(e: *Editor, x: i64) {
     e.dirty = true
 }
 
+// Once the pointer crosses the click tolerance, returning to the press
+// position must not activate a link or toggle a task.
+fn preview_drag(e: *Editor, x: i64, y: i64) {
+    let p = &e.sides
+    if p.press.action == pane.ClickPreview && x >= p.grab - 4 && x <= p.grab + 4 &&
+       y >= p.press_y - 4 && y <= p.press_y + 4 { return }
+    let b = visible(e, false)
+    if b == null || p.press.index != b.d.id || p.generation != b.d.version ||
+       e.pending.len != 0 || e.paste_id != 0 ||
+       !mdview.select_at(&e.preview, &b.markdown, &b.d, panes(e).preview, x, y, true) {
+        p.press = zeroed(pane.SideHit)
+        return
+    }
+    p.press.action = pane.SelectPreview
+    e.dirty = true
+}
+
+fn preview_scroll_wait(e: *Editor, now: i64) -> i64 {
+    let p = &e.sides
+    if p.press.action != pane.SelectPreview { return -1 }
+    if p.next_scroll > now { return p.next_scroll - now }
+    let b = visible(e, false)
+    if b == null || p.press.index != b.d.id || p.generation != b.d.version ||
+       !mdview.drag_scroll(&e.preview, &b.markdown, &b.d, panes(e).preview, e.pointer_x, e.pointer_y) { return -1 }
+    p.next_scroll = now + 24
+    e.dirty = true
+    24
+}
+
 fn preview_release(e: *Editor, x: i64, y: i64) {
     let p = &e.sides
+    if p.press.action == pane.ClickPreview || p.press.action == pane.SelectPreview { preview_drag(e, x, y) }
     let start = p.press
     p.press = zeroed(pane.SideHit)
     e.dirty = true
-    if start.action == pane.ResizePreview { return }
     let b = visible(e, false)
+    if b == null || start.index != b.d.id || start.action == pane.Idle || start.action == pane.ResizePreview { return }
     let area = panes(e).preview
-    if b == null || start.index != b.d.id || !ui.contains(area, x, y) { return }
+    if start.action == pane.SelectPreview {
+        if e.buffers.active != b && mdview.selected(&e.preview, &b.d) { select_buffer(e, b) }
+        return
+    }
+    if !ui.contains(area, x, y) { return }
     if start.action == pane.ClosePreview {
         if ui.contains(mdview.close_button(area), x, y) { toggle_preview(e, b) }
         return
     }
-    if e.pending.len != 0 || e.paste_id != 0 || p.generation != b.d.version ||
-       x < p.grab - 4 || x > p.grab + 4 || y < p.press_y - 4 || y > p.press_y + 4 { return }
+    if start.action == pane.FullPreview {
+        if ui.contains(mdview.fullscreen_button(area), x, y) { fullscreen_preview(e, b) }
+        return
+    }
+    if start.action == pane.CopyPreview {
+        if ui.contains(mdview.copy_button(&e.preview, &b.d, area), x, y) {
+            e.notice = mdview.copy(&e.preview, &b.d, &e.window)
+        }
+        return
+    }
+    if e.pending.len != 0 || e.paste_id != 0 || p.generation != b.d.version { return }
     if mdview.click(&e.preview, &b.markdown, &b.d, area, p.grab, p.press_y) {
         if e.buffers.active != b { select_buffer(e, b) }
         lsp.dismiss(&e.language)

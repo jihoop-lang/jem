@@ -11,6 +11,7 @@ import "../src/workspace.jhp" as ws
 import "../src/tabs.jhp" as tabs
 import "../src/commands.jhp" as commands
 import "../src/picture.jhp" as picture
+import "../src/markdown.jhp" as preview
 import "../testing/editing.jhp" { editor, finish, text, contents, pending_paste }
 import std.arena as mem
 import std.bytes *
@@ -187,6 +188,75 @@ pub fn test_tab_layout() {
     w.active.line = 10000 - ed.rows(e)
     expect(ed.text_left(e, w.active) == ed.LEFT + tabs.CELL)
     finish(e)
+}
+
+// Scale only the pane under the pointer. Keep ordinary wheel motion,
+// a pending high-resolution zoom and both zoom limits independent.
+pub fn test_zoom() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let b = e.buffers.active
+    let source = "abc\n한글xyz\nthird\nlast"
+    expect(doc.load(&b.d, source, length(source)))
+    e.window.width = 940
+    ed.run(e, "show-markdown-preview")
+    let g = ed.panes(e)
+    let mods = &e.window.wayland.events.delivered_modifiers
+    ed.event(e, ui.Motion(ed.LEFT, ed.TOP + 2))
+    ed.event(e, ui.Scroll(0, 1280))
+    *mods = ui.CTRL
+    ed.event(e, ui.Scroll(0, -1280))
+    expect(e.pixels == ed.FONT_SIZE && b.scroll == 1280)
+    ed.event(e, ui.Motion(g.preview.x + 25, ed.TOP + 40))
+    ed.event(e, ui.Scroll(0, -1280))
+    expect(e.pixels == ed.FONT_SIZE && b.markdown.scroll == 0)
+    ed.event(e, ui.Motion(ed.LEFT, ed.TOP + 2))
+    ed.event(e, ui.Scroll(0, -1280))
+    expect(e.pixels == ed.FONT_SIZE + 1 && b.line == 0 && b.scroll == 1280)
+    *mods = 0
+    ed.event(e, ui.Scroll(0, 1280))
+    expect(b.line == 1 && b.scroll == 0)
+    *mods = ui.CTRL
+    for i in 0..6 { ed.event(e, ui.Scroll(0, -25600)) }
+    ed.reveal(e, b)
+    expect(e.pixels == 34 && b.line == 1 && ed.rows(e) == 2)
+    let x = ed.LEFT + 4 * ed.cell_width(e)
+    ed.event(e, ui.Click(x, ed.TOP + 5))
+    ed.event(e, ui.Release(x, ed.TOP + 5))
+    expect_equal(b.d.point, length("abc\n한글"))
+    for i in 0..6 { ed.event(e, ui.Scroll(0, 25600)) }
+    expect(e.pixels == 10 && ed.rows(e) > 4)
+    ed.key(e, '0', ui.CTRL)
+    expect(ed.cell_width(e) == ed.CW && ed.line_height(e) == ed.CH)
+    expect(b.d.index == 0 && contents(&b.d, source))
+}
+
+// Source size follows the editor, while preview size follows each tab.
+// A caret that was on screen stays visible when returning to its tab.
+pub fn test_zoom_tabs() {
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.window.width = 980
+    let first = e.buffers.active
+    text(e, "first\nsecond\nthird\nfourth")
+    ed.run(e, "show-markdown-preview")
+    ed.reveal(e, first)
+    expect_equal(first.line, 0)
+    expect_equal(ed.rows(e), 4)
+    ed.event(e, ui.Motion(720, 95))
+    ed.key(e, '=', ui.CTRL)
+    expect(preview.pixels(&first.markdown) == 17 && e.pixels == ed.FONT_SIZE)
+    ed.run(e, "new-buffer")
+    let second = e.buffers.active
+    ed.run(e, "show-markdown-preview")
+    expect(preview.pixels(&second.markdown) == 16)
+    ed.event(e, ui.Motion(80, 95))
+    for i in 0..17 { ed.key(e, '=', ui.CTRL) }
+    ed.run(e, "previous-buffer")
+    ed.reveal(e, first)
+    expect(e.buffers.active == first && e.pixels == 34 && ed.rows(e) == 2)
+    expect_equal(first.line, 2)
+    expect(preview.pixels(&first.markdown) == 17)
 }
 
 // A resize keeps the whole cluster under the caret visible and restores the start on expansion.

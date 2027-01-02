@@ -6,6 +6,7 @@ import "../src/editor.jhp" as ed
 import "../src/panes.jhp" as pane
 import "../src/tabs.jhp" as tabs
 import std.build { Context, mkdir, write, read, getenv }
+import std.testing { expect, expect_equal }
 import gui.design as design
 
 // A private Wayland window. Open a project directory, select a file by
@@ -70,14 +71,23 @@ pub fn test_preview(ctx: *Context) {
     let right = 1280 - pane.preview_width(1280 - left, 0)
     way.wait_pixels(w, fn img => px.worker(img, 1280, 768) == design.GREEN &&
         px.has(img, 1280, left + ed.LEFT, ed.TOP, left + ed.LEFT + 140, ed.TOP + ed.CH, design.BLUE) &&
-        px.at(img, 1280, 1235, 53) == design.GREEN &&
+        px.preview_ready(img, 1280, tabs.HEIGHT) &&
         px.at(img, 1280, right, 250) == design.RULE && px.at(img, 1280, left - 20, 161) == design.ACCENT &&
         px.at(img, 1280, left + ed.LEFT, ed.TOP + 8) == design.ACCENT)
+    // The first paragraph spans two source lines and wraps again in
+    // the preview. Copy the displayed sentence without the soft breaks.
+    way.drag(w, right + 26, 158, 1110, 182, 5)
+    way.wait_pixels(w, fn img => px.has(img, 1280, right + 26, 148, right + 96, 171, design.SELECTION) &&
+        px.has(img, 1280, right + 26, 173, right + 60, 194, design.SELECTION))
     screenshot(d, "markdown-preview")
+    way.key(w, "Ctrl+c")
+    way.sync(w)
+    expect_equal(way.clipboard_get(d), "A small night garden on the roof. The first stars appear at dusk.")
+    way.key(w, "Escape")
     way.drag(w, right, 160, 820, 160, 6)
     way.motion(w, 650, 240)
     way.wait_pixels(w, fn img => px.at(img, 1280, 820, 250) == design.RULE &&
-        px.at(img, 1280, 1235, 53) == design.GREEN)
+        px.preview_ready(img, 1280, tabs.HEIGHT))
     way.key(w, "Ctrl+Shift+\x60")
     line(w, "echo ok > terminal-ready")
     wait_file("terminal-ready", "ok\n")
@@ -94,6 +104,18 @@ pub fn test_preview(ctx: *Context) {
     wait_file("still-focused", "here\n")
     way.click(w)
     way.wait_pixels(w, fn img => px.at(img, 1280, left + ed.LEFT + ed.CW * 2, ed.TOP + 8) == design.ACCENT)
+    // Hide all three panes, including the live shell, and restore the
+    // custom divider widths without another resize from the user.
+    way.key(w, "F11")
+    way.wait_pixels(w, fn img => px.preview_ready(img, 1280, 0) &&
+        px.at(img, 1280, left - 1, 600) == design.CANVAS)
+    expect(way.info(w).fullscreen)
+    screenshot(d, "markdown-fullscreen")
+    way.key(w, "Escape")
+    way.wait_pixels(w, fn img => px.preview_ready(img, 1280, tabs.HEIGHT) &&
+        px.at(img, 1280, 820, 250) == design.RULE && px.at(img, 1280, 820, 600) != design.RULE &&
+        px.at(img, 1280, left - 1, 600) == design.RULE)
+    expect(!way.info(w).fullscreen)
     way.key(w, "Ctrl+q")
     way.key(w, "Ctrl+q")
     finish(w)

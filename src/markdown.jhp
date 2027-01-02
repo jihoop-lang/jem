@@ -3,14 +3,15 @@
 // bounded copy and builds a display list for the latest requested width.
 import gui as ui
 import gui.icons as icons
-import gui.design { CANVAS, PANEL, CONTROL, RULE, TEXT, SECONDARY, QUIET, HOVER, GREEN,
+import gui.design { CANVAS, PANEL, CONTROL, RULE, TEXT, SECONDARY, QUIET, HOVER, GREEN, SELECTION,
                     ON_ACCENT, YELLOW, RADIUS }
 import jterm
 import markdown as md
 import tui
 import std.arena as mem
-import std.bytes { length, equal }
+import std.bytes { length, equal, equal_bytes }
 import std.thread
+import std.string { view }
 import std.vec
 import "buffer.jhp" as doc
 import "markdown/anchors.jhp" as anchors
@@ -23,7 +24,7 @@ pub const LIMIT = 1024 * 1024
 // Per-buffer state is small. Only the visible document retains a syntax
 // tree, avoiding an unbounded number of cached Markdown pages across tabs.
 pub struct View {
-    enabled: bool, scroll: i64
+    enabled: bool, scroll: i64, private zoom: i64
     private wheel: i64, private point: i64, private followed: bool
 }
 
@@ -34,16 +35,27 @@ struct Snapshot {
 
 struct Job {
     thread: thread.Thread, source: *Snapshot, old: *images.Gallery
-    width: i64, faces: layout.Faces, page: *layout.Page
+    width: i64, pixels: i64, faces: layout.Faces, page: *layout.Page
 }
 
 pub struct State {
     private window: *ui.Window, private job: Job, private obsolete: bool
     private source: *Snapshot, private page: *layout.Page, private failed: bool
     private area: ui.Rect, private position: i64
+    private anchor: i64, private caret: i64, private shift: i64
 }
 
 pub fn busy(s: *State) -> bool { thread.joinable(&s.job.thread) }
+
+pub fn pixels(v: *View) -> i64 { layout.BASE + v.zoom }
+pub fn percent(v: *View) -> i64 { (pixels(v) * 100 + layout.BASE / 2) / layout.BASE }
+
+pub fn zoom(v: *View, steps: i64) {
+    let next = v.zoom + steps
+    v.zoom = if next < -6 { -6 } else if next > 16 { 16 } else { next }
+}
+
+pub fn reset_zoom(v: *View) { v.zoom = 0 }
 
 fn worker(j: *Job) {
     let src = j.source
@@ -59,7 +71,7 @@ fn worker(j: *Job) {
     }
     let a = mem.arena()
     let gallery = images.gallery(a, src.path)
-    j.page = layout.build(a, src.tree, src.data, j.width, j.faces, gallery, j.old)
+    j.page = layout.build(a, src.tree, src.data, j.width, j.pixels, j.faces, gallery, j.old)
     if src.clipped { j.page.clipped = true }
 }
 
@@ -68,19 +80,20 @@ fn matches(src: *Snapshot, d: *doc.Doc, path: *u8) -> bool {
         (src.path == path || (src.path != null && path != null && equal(src.path, path)))
 }
 
-fn request(s: *State, d: *doc.Doc, path: *u8, width: i64, faces: layout.Faces) {
+fn request(s: *State, d: *doc.Doc, path: *u8, width: i64, font_size: i64, faces: layout.Faces) {
     let j = &s.job
     if busy(s) {
-        s.obsolete = !matches(j.source, d, path) || j.width != width
+        s.obsolete = !matches(j.source, d, path) || j.width != width || j.pixels != font_size
         return
     }
     let reuse = matches(s.source, d, path)
-    if reuse && s.page.width == width { return }
+    if reuse && s.page.width == width && s.page.pixels == font_size { return }
     j.width = width
+    j.pixels = font_size
     j.faces = faces
     j.old = if s.page == null { null } else { s.page.gallery }
     if reuse {
-        // Dividers change line wrapping without changing the syntax tree.
+        // Zoom and dividers change wrapping without changing the syntax tree.
         j.source = s.source
     } else {
         let a = mem.arena()
@@ -111,6 +124,22 @@ fn drop(w: *ui.Window, page: *layout.Page) {
     mem.release(page.a)
 }
 
+// Keep the first visible word in place as text rewraps, even when
+// switching between split and fullscreen views changes the page width.
+fn reflow(old: *layout.Page, next: *layout.Page, scroll: i64) -> i64 {
+    if scroll <= 0 { return 0 }
+    for r in vec.view(old.runs) {
+        if r.kind != layout.Words || r.box.y + r.box.height <= scroll { continue }
+        for word in vec.view(next.runs) {
+            if word.kind == layout.Words && word.start + word.bytes > r.start {
+                return word.box.y - r.box.y
+            }
+        }
+        break
+    }
+    0
+}
+
 fn finish(s: *State) {
     let j = &s.job
     thread.join(&j.thread)
@@ -118,6 +147,15 @@ fn finish(s: *State) {
         drop(s.window, j.page)
         if j.source != s.source { mem.release(j.source.storage) }
     } else {
+        if s.source == j.source {
+            // Several layouts can finish before a matching frame is drawn.
+            s.shift += reflow(s.page, j.page, s.position + s.shift)
+            if s.anchor != s.caret && (s.page.plain.len != j.page.plain.len ||
+               !equal_bytes(s.page.plain.data, j.page.plain.data, s.page.plain.len)) { clear_selection(s) }
+        } else {
+            s.shift = 0
+            clear_selection(s)
+        }
         images.transfer(j.old, j.page.gallery)
         drop(s.window, s.page)
         if s.source != null && s.source != j.source { mem.release(s.source.storage) }
@@ -146,11 +184,45 @@ pub fn close_button(area: ui.Rect) -> ui.Rect {
     ui.rect(area.x + area.width - 32, area.y + 4, 26, 26)
 }
 
+pub fn fullscreen_button(area: ui.Rect) -> ui.Rect {
+    ui.rect(area.x + area.width - 62, area.y + 4, 26, 26)
+}
+
+fn status_left(s: *State, area: ui.Rect) -> i64 {
+    fullscreen_button(area).x - (if s.page != null && s.page.clipped { 68 } else { 25 })
+}
+
+pub fn copy_button(s: *State, d: *doc.Doc, area: ui.Rect) -> ui.Rect {
+    let left = status_left(s, area) - 54
+    if left < area.x + 152 || !selected(s, d) { return zeroed(ui.Rect) }
+    ui.rect(left, area.y + 4, 52, 26)
+}
+
 pub fn scroll(v: *View, dy: i64) {
     v.wheel += if dy < -51200 { -51200 } else if dy > 51200 { 51200 } else { dy }
     v.scroll += v.wheel / 64
     v.wheel = v.wheel % 64
     if v.scroll < 0 { v.scroll = 0 }
+}
+
+fn limit_scroll(v: *View, p: *layout.Page, height: i64) {
+    if v.scroll + height > p.height { v.scroll = p.height - height }
+    if v.scroll < 0 { v.scroll = 0 }
+}
+
+pub fn scroll_key(s: *State, v: *View, area: ui.Rect, code: i64) -> bool {
+    let page = area.height - HEADER
+    let step = pixels(v) * 2
+    if s.page == null || page <= 0 { return false }
+    if code == ui.HOME { v.scroll = 0 }
+    else if code == ui.END { v.scroll = s.page.height }
+    else if code == ui.UP { v.scroll -= step }
+    else if code == ui.DOWN { v.scroll += step }
+    else if code == ui.PAGE_UP { v.scroll -= page }
+    else if code == ui.PAGE_DOWN || code == 32 { v.scroll += page }
+    else { return false }
+    limit_scroll(v, s.page, page)
+    true
 }
 
 fn follow(v: *View, p: *layout.Page, point: i64, height: i64) {
@@ -160,27 +232,30 @@ fn follow(v: *View, p: *layout.Page, point: i64, height: i64) {
         v.point = point
         var best = -1
         var top = 0
+        var bottom = 0
         for r in vec.view(p.runs) {
             if r.source >= 0 && r.source <= point && r.source > best {
                 top = r.box.y
+                bottom = top + (if r.box.height > 32 { r.box.height } else { 32 })
                 best = r.source
             }
         }
         if top < v.scroll { v.scroll = top - 18 }
-        else if top + 32 > v.scroll + height { v.scroll = top - height / 2 }
+        else if bottom > v.scroll + height { v.scroll = top - height / 2 }
     }
-    if v.scroll + height > p.height { v.scroll = p.height - height }
-    if v.scroll < 0 { v.scroll = 0 }
+    limit_scroll(v, p, height)
 }
 
 // Tests can prepare the same geometry and hit targets without a display.
 pub fn prepare(s: *State, v: *View, d: *doc.Doc, path: *u8, area: ui.Rect,
                regular: *ui.Face, bold: *ui.Face) -> *layout.Page {
     if !v.enabled || area.width < 100 || area.height <= HEADER { return null }
-    request(s, d, path, area.width, layout.Faces { regular, bold })
+    request(s, d, path, area.width, pixels(v), layout.Faces { regular, bold })
     s.area = zeroed(ui.Rect)
     if s.source == null || s.source.id != d.id { return null }
-    if matches(s.source, d, path) && s.page.width == area.width {
+    if matches(s.source, d, path) && s.page.width == area.width && s.page.pixels == pixels(v) {
+        v.scroll += s.shift
+        s.shift = 0
         follow(v, s.page, d.point, area.height - HEADER)
         s.area = area
         s.position = v.scroll
@@ -188,25 +263,78 @@ pub fn prepare(s: *State, v: *View, d: *doc.Doc, path: *u8, area: ui.Rect,
     s.page
 }
 
-fn offset(p: *layout.Page, r: *layout.Run, x: i64) -> i64 {
-    if !r.direct { return r.source }
-    var i = 0
-    var left = r.box.x
-    while i < r.bytes {
-        let g = tui.glyph(r.data + i, r.bytes - i)
-        let w = layout.advance(p.faces, r.style, r.data + i, g)
-        if x < left + w / 2 { break }
-        left += w
-        i += g.bytes
-    }
-    r.source + i
+fn same_layout(s: *State, v: *View, d: *doc.Doc, area: ui.Rect) -> bool {
+    v.enabled && s.source != null && d.id == s.source.id && d.version == s.source.version &&
+        s.page.pixels == pixels(v) &&
+        s.area.x == area.x && s.area.y == area.y && s.area.width == area.width &&
+        s.area.height == area.height && area.height > HEADER
 }
 
-// Both press and release must apply to a current, painted layout.
+// A click must still refer to the scroll position the user saw.
 pub fn current(s: *State, v: *View, d: *doc.Doc, area: ui.Rect) -> bool {
-    v.enabled && s.source != null && d.id == s.source.id && d.version == s.source.version &&
-        s.area.x == area.x && s.area.y == area.y && s.area.width == area.width &&
-        s.area.height == area.height && v.scroll == s.position
+    same_layout(s, v, d, area) && v.scroll == s.position
+}
+
+include "markdown/selection.jhp"
+
+// The selection belongs to the rendered text of one snapshot.
+pub fn clear_selection(s: *State) { s.anchor = 0; s.caret = 0 }
+
+fn first(s: *State) -> i64 { if s.anchor < s.caret { s.anchor } else { s.caret } }
+fn last(s: *State) -> i64 { if s.anchor > s.caret { s.anchor } else { s.caret } }
+
+pub fn selected(s: *State, d: *doc.Doc) -> bool {
+    s.anchor != s.caret && s.source != null && s.source.id == d.id && s.source.version == d.version
+}
+
+// The caller must copy the bytes before the next poll.
+pub fn selection(s: *State, d: *doc.Doc) -> str {
+    if !selected(s, d) { return "" }
+    let text = view(s.page.plain)
+    let start = first(s)
+    let end = last(s)
+    if start < 0 || end > text.len || start >= end { return "" }
+    str(text[start..end])
+}
+
+pub fn copy(s: *State, d: *doc.Doc, w: *ui.Window) -> *u8 {
+    let n = selection(s, d).len
+    if n == 0 { return null }
+    if n > ui.CLIPBOARD_LIMIT { return "Selection exceeds clipboard limit" }
+    if !ui.copy_text(w, s.page.plain.data + first(s), n) { return "Clipboard unavailable" }
+    "Copied preview text"
+}
+
+// Select-all does not depend on the displayed scroll position or wrapping.
+pub fn select_all(s: *State, d: *doc.Doc) {
+    if s.source == null || s.source.id != d.id || s.source.version != d.version { return }
+    s.anchor = 0
+    s.caret = s.page.plain.len
+}
+
+pub fn select_at(s: *State, v: *View, d: *doc.Doc, area: ui.Rect, x: i64, y: i64, extend: bool) -> bool {
+    if !same_layout(s, v, d, area) || (!extend && v.scroll != s.position) { return false }
+    let top = area.y + HEADER
+    let bottom = area.y + area.height - 1
+    let row = if y < top { top } else if y > bottom { bottom } else { y }
+    let pos = hit_text(s.page, x - area.x, row - top + v.scroll)
+    if !extend { s.anchor = pos }
+    s.caret = pos
+    true
+}
+
+// Continue a held drag just inside or beyond the top and bottom edges.
+// Stop scheduling frames as soon as the pointer or page reaches a limit.
+pub fn drag_scroll(s: *State, v: *View, d: *doc.Doc, area: ui.Rect, x: i64, y: i64) -> bool {
+    if !same_layout(s, v, d, area) { return false }
+    let top = area.y + HEADER + 12
+    let bottom = area.y + area.height - 12
+    let delta = if y < top { y - top } else if y > bottom { y - bottom } else { 0 }
+    if delta == 0 { return false }
+    let previous = v.scroll
+    v.scroll += if delta < -32 { -32 } else if delta > 32 { 32 } else { delta }
+    limit_scroll(v, s.page, area.height - HEADER)
+    previous != v.scroll && select_at(s, v, d, area, x, y, true)
 }
 
 // A checkbox writes exactly one byte through the normal undo log,
@@ -235,7 +363,8 @@ pub fn click(s: *State, v: *View, d: *doc.Doc, area: ui.Rect, x: i64, y: i64) ->
                 v.followed = true
                 v.point = d.point
             } else {
-                doc.move(d, doc.boundary_at_or_before(d, offset(p, r, left)), false)
+                let offset = if r.direct { pos + glyph_offset(p, r, left) } else { pos }
+                doc.move(d, doc.boundary_at_or_before(d, offset), false)
             }
             return true
         }
@@ -243,29 +372,20 @@ pub fn click(s: *State, v: *View, d: *doc.Doc, area: ui.Rect, x: i64, y: i64) ->
     false
 }
 
+pub struct Toolbar { x: i64, y: i64, fullscreen: bool, message: *u8 }
+
 include "markdown/paint.jhp"
+
 pub fn draw(s: *State, v: *View, d: *doc.Doc, path: *u8, w: *ui.Window, area: ui.Rect,
-            fonts: *jterm.Fonts, regular: *ui.Face, bold: *ui.Face, x: i64, y: i64) -> bool {
+            fonts: *jterm.Fonts, regular: *ui.Face, bold: *ui.Face, tools: Toolbar) -> bool {
     if !v.enabled || area.width < 100 || area.height <= HEADER { return true }
     s.window = w
     let p = prepare(s, v, d, path, area, regular, bold)
-    var c = Canvas { w, fonts, faces: layout.Faces { regular, bold }, right: area.x + area.width - 3 }
-    let bar = ui.rect(area.x, area.y, area.width, HEADER)
+    var c = Canvas { w, fonts, faces: layout.Faces { regular, bold }, right: area.x + area.width - 3,
+                     first: first(s), last: if selected(s, d) { last(s) } else { 0 } }
+    if !toolbar(&c, s, d, p, area, tools) { return false }
     let panel = ui.rect(area.x, area.y + HEADER, area.width, area.height - HEADER)
-    let close = close_button(area)
-    let over = ui.contains(close, x, y)
-    if !ui.clip(w, area) || !ui.fill(w, bar, PANEL) || !ui.fill(w, panel, CANVAS) ||
-       !ui.fill(w, ui.rect(area.x, panel.y - 1, area.width, 1), RULE) ||
-       !caption(&c, area.x + 16, area.y, "Markdown Preview", TEXT, true) { return false }
-    if over && !ui.rounded(w, close, RADIUS, HOVER) { return false }
-    if !icons.draw(w, icons.Close, close, if over { TEXT } else { SECONDARY }) { return false }
-    if p != null && area.width >= 258 {
-        if p.clipped {
-            if !caption(&c, close.x - 59, area.y, "Partial", YELLOW, false) { return false }
-        } else if !ui.rounded(w, ui.rect(close.x - 16, area.y + 14, 6, 6), 3,
-                             if busy(s) || s.failed { YELLOW } else { GREEN }) { return false }
-    }
-    if !ui.unclip(w) || !ui.clip(w, panel) { return false }
+    if !ui.fill(w, panel, CANVAS) || !ui.clip(w, panel) { return false }
     var ok = true
     if s.failed || p == null || p.runs.len == 0 {
         let msg = if s.failed { "Preview unavailable" } else if p == null { "Preparing preview…" }

@@ -11,7 +11,26 @@ Jem 저장소에서 `jem --markdown-preview . examples/notes.md`를 실행하면
 사이드바 오른쪽 공간이 580px보다 좁아지면 미리보기가 잠시 숨겨집니다.
 창을 넓히거나 사이드바를 닫으면 다시 나타납니다.
 
-![왼쪽 파일 트리와 가운데 원문, 오른쪽 Markdown 미리보기](@/markdown-preview.png)
+텍스트 탭에서 **F11**을 누르면 창이 좁아도 미리보기를 전체화면으로 볼 수
+있습니다. 미리보기 오른쪽 위 **×** 옆의 확대 아이콘을 눌러도 됩니다.
+**Esc**나 **F11**을 누르면 이전 배치로 돌아갑니다. **×**는 미리보기를 닫습니다.
+
+원문이나 미리보기 위에서 **Ctrl**을 누른 채 휠을 굴리면 해당 영역의 글자 크기가
+바뀝니다. 키보드로는 **Ctrl+=**로 확대하고 **Ctrl+-**로 축소합니다.
+**Ctrl+0**으로 기본 크기를 복원합니다. 원문 글자 크기는 모든 텍스트 탭에
+적용되고 미리보기 배율은 탭마다 따로 기억합니다.
+
+미리보기에서 글자를 드래그한 뒤 **Ctrl+C**를 누르거나 **Copy**를 클릭하세요.
+링크는 화면에 보이는 문구만 복사합니다. Markdown 서식 기호와 화면 너비에 따른
+자동 줄바꿈은 제외합니다. 드래그 중 위아래 가장자리에 포인터를 두면 화면이
+스크롤되면서 선택 영역이 늘어납니다. **Shift+클릭**으로 선택 끝을 조정할 수
+있습니다. 클립보드 한도는 256 KiB입니다.
+
+미리보기에서 글자를 선택했거나 전체화면을 연 상태에서 **Ctrl+A**는 미리보기
+전체를 선택하고 **Page Up/Down**은 한 화면씩 이동합니다. 분할 화면에서는
+**Esc**를 누르거나 원문을 클릭하면 다시 편집할 수 있습니다.
+
+![원문 오른쪽의 Markdown 미리보기에서 문단을 선택하면 상단에 Copy 버튼이 나타납니다](@/markdown-preview.png)
 
 저장하기 전에도 입력한 내용이 반영됩니다. Folio와 같은
 [Markdown 파서](https://github.com/jihoop-lang/markdown)를 사용합니다.
@@ -121,6 +140,7 @@ Jem의 Wayland 앱 ID는 `io.github.jihoop-lang.jem`이며 기본 창 제목은
 | Ctrl+Tab / Ctrl+Shift+Tab | 다음 또는 이전 버퍼로 순환 | `next-buffer` / `previous-buffer` |
 | Alt+B 또는 Buffers | 이름이나 경로로 찾기 | `switch-buffer` |
 | Ctrl+Shift+M | Markdown 미리보기 표시 전환 | `toggle-markdown-preview` |
+| F11 | Markdown 미리보기 전체화면 전환 | `toggle-markdown-fullscreen` |
 | Alt+E 또는 폴더 | 파일 탐색기 표시 전환 | `toggle-file-explorer` |
 | Alt+G 또는 Git | 실행 폴더와 바로 아래 폴더의 Git 상태 열기 | `workspace-git` |
 | 텍스트와 이미지에서 Ctrl+W, 어디서든 Ctrl+Shift+W 또는 × | 현재 버퍼 닫기 | `kill-buffer` |
