@@ -12,7 +12,6 @@ import std.task { Context, getenv, unset_env, read, write }
 import std.testing { expect_equal, expect, fail }
 import std.time { millis, sleep_ms }
 import std.text { ends_with, repeat }
-import std.result { Ok, Err }
 
 // Show the active tab and unsaved marker in one window, even with duplicate file names.
 pub fn test_buffer_title(ctx: *Context) {
@@ -566,21 +565,18 @@ pub fn test_live(ctx: *Context) {
     way.key(w, "Escape")
     way.key(w, "Ctrl+a")
     way.key(w, "Ctrl+Return")
-    let deadline = millis() + 3000
-    // C-l becomes select-all only after a successful live reload.
+    // Wait for a frame after Ctrl+Enter that shows an idle worker. The
+    // clipboard transfer has its own deadline and needs only one request.
+    way.key(w, "Ctrl+Home")
     way.key(w, "Right")
-    while true {
-        if millis() >= deadline { fail("extension keymap was not installed") }
-        way.key(w, "Ctrl+l")
-        way.key(w, "Ctrl+c")
-        way.sync(w)
-        let selection = match way.try_clipboard_get(d, 50) { Ok(text) => text, Err(_) => "" }
-        if selection == source { break }
-        sleep_ms(10)
-    }
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 1) && px.worker(img, 980, 660) == design.GREEN)
+    way.key(w, "Ctrl+l")
+    way.key(w, "Ctrl+c")
+    expect_equal(way.clipboard_get(d), source)
     way.key(w, "Right")
     way.type_text(w, "Jem")
     way.key(w, "Ctrl+b")
+    let deadline = millis() + 3000
     while true {
         if millis() >= deadline { fail("extension edit did not arrive") }
         way.key(w, "Ctrl+s")
