@@ -1,4 +1,4 @@
-# Jem 0.9.0
+# Jem 0.10.0
 
 [사용 설명서](https://jihoop-lang.github.io/jem/ko/) · [English](README.md) · [확장 예제](examples/init.jhp) · [테스트 계획](tests/main.jhp)
 
@@ -19,7 +19,7 @@ Jihoop을 처음 배운다면 [빠른 수정](#빠른-수정-체험하기)을 �
 
 ## Jihoop으로 설치하기
 
-Jem 0.9.0을 설치하거나 빌드하려면 Git과
+Jem 0.10.0을 설치하거나 빌드하려면 Git과
 [Jihoop 0.26.0 이상](https://jihoop-lang.github.io/jihoop/#install)을 `PATH`에 추가하세요.
 Git에서 바로 설치하려면 `jihoop install jem` 또는
 `jihoop install https://github.com/jihoop-lang/jem.git`을 실행하세요.
@@ -491,7 +491,7 @@ NUL이 없는 8 MiB 이하의 일반 UTF-8 파일을 엽니다. 커서를 옮기
 
 ## 명령 만들기
 
-Jem 0.9.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
+Jem 0.10.0은 0.4.0에서 도입한 타입이 있는 콜백을 그대로 사용합니다.
 0.4.0보다 오래된 버전에서 명령을 옮길 때는
 `fn(*Context) -> Reply` 타입의 함수로 작성한 뒤 `command(jem, name, callback)`으로
 등록하세요. 확장 실행에는 Jihoop 0.26.0 이상을 사용하세요.
