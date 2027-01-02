@@ -2,6 +2,33 @@
 
 Open `examples/hello.jhp` with Ctrl+O. Create a note with Ctrl+N and paste a line into it. Press Alt+B, then Enter with an empty query to return to the file. Each tab keeps its own undo history.
 
+## Markdown preview
+
+Run `jem --markdown-preview . examples/notes.md` in a Jem checkout to try the
+file tree and preview together. In any text buffer, press **Ctrl+Shift+M**,
+click the split icon or run **Alt+X** → `toggle-markdown-preview`.
+Each tab remembers its setting. Drag the divider to resize the preview.
+If the space to the right of the sidebar drops below 580 px, widen the window
+or hide the sidebar to see the preview again.
+
+![File tree, editable source and rendered Markdown side by side](@/markdown-preview.png)
+
+Type without saving. The preview uses the same
+[Markdown parser](https://github.com/jihoop-lang/markdown) as Folio.
+It follows the caret and also scrolls independently with the wheel.
+Click a block to move into the source, a `#heading` link to follow it in the
+document, or a task box to toggle it. **Ctrl+Z** undoes a checkbox change.
+Other links select their location in the source. They never start a browser.
+
+Headings, quotes, lists, emphasis, tables and fenced code render in the window.
+Math keeps its TeX notation. **Partial** indicates the 1 MiB source limit or
+a parsing or layout limit. The rest of the buffer remains editable.
+For saved files, Jem can display up to eight relative images under the file's
+directory. External URLs, absolute paths, parent traversal and symbolic links
+fall back to labels, as do images in scratch buffers and safe mode.
+Each file is limited to 4 MiB and 2,097,152 pixels, with a combined limit of
+4,194,304 pixels. Animated images show their first frame.
+
 ## File explorer
 
 Run `jem .` to browse the current folder. Use `jem . README.md` to keep a
@@ -30,7 +57,7 @@ special files stay visible but cannot be opened from the tree.
 
 ## Choose and close a buffer
 
-`jem [--buffer-title] [--explorer] [--git] [--lsp] [--safe-mode] [--] [DIR] [FILE ...]` opens the first file in front. Use
+`jem [--buffer-title] [--explorer] [--markdown-preview] [--git] [--lsp] [--safe-mode] [--] [DIR] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
 `*scratch*`. Safe mode disables extensions and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
@@ -43,7 +70,8 @@ including custom names and duplicate suffixes. Unsaved edits add a leading
 `* ` until you save or undo back to the saved version.
 
 Hover over a tab to see its path in the status line. The controls at the
-right open the explorer, a terminal, Git, the buffer list and the command list.
+right open the explorer, Markdown preview, a terminal, Git, the buffer list
+and the command list.
 Hover to see a shortcut. On narrow windows the active tab stays visible
 and the magnifying glass opens Commands.
 
@@ -57,6 +85,7 @@ Small arrows at the edges of a line indicate text outside the viewport.
 | Ctrl+O | Visit a file or a new path | `open-file` |
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle through all buffers | `next-buffer` / `previous-buffer` |
 | Alt+B or Buffers | Filter by name or path | `switch-buffer` |
+| Ctrl+Shift+M | Toggle Markdown preview | `toggle-markdown-preview` |
 | Alt+E or folder | Toggle the file explorer | `toggle-file-explorer` |
 | Alt+G or Git | Show Git for the working directory and its direct children | `workspace-git` |
 | Ctrl+W in text or images, Ctrl+Shift+W anywhere or × | Close the active buffer | `kill-buffer` |

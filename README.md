@@ -8,6 +8,7 @@ while a build or an agent runs. Change commands and key bindings
 with Jihoop code while you work. The editor uses gui for Wayland,
 Vulkan, clipboard and desktop IME input, and jterm for terminal sessions.
 
+Open a [file tree](#file-explorer) with **Alt+E** and a [live Markdown preview](#markdown-preview) with **Ctrl+Shift+M**.
 Press **Alt+B** to [switch buffers](#buffers) by name or path. Use **Alt+X**
 to look up a command and its current shortcut.
 
@@ -40,7 +41,7 @@ From the Jihoop Project workspace with the sibling repositories available, run
 
 ```sh
 export PATH="$PWD/jihoop/out:$PATH"
-(cd jem && jihoop fetch --locked --local canvas ../canvas --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
+(cd jem && jihoop fetch --locked --local markdown ../markdown --local canvas ../canvas --local compress ../compress --local image ../image --local gui ../gui --local tui ../tui --local jterm ../jterm)
 jihoop -C jem build --offline
 jem/out/jem --check-config jem/examples/init.jhp
 jem/out/jem jem/examples/init.jhp jem/examples/hello.jhp
@@ -55,7 +56,7 @@ configuration.
 Use Linux x86-64 or AArch64 with glibc 2.34+, libxkbcommon, Vulkan 1.1
 and a Wayland session. The Git dependencies in [project.jhp](project.jhp)
 use the commits in [jihoop.lock](jihoop.lock). To fetch those from the
-published repositories, run `jihoop fetch` from Jem.
+published repositories, run `jihoop fetch --locked` from Jem.
 Development builds link the compiler next to Jem. An explicit
 `JIHOOP` takes precedence. If neither is available, Jem searches `PATH`.
 The interface uses Jihoop Gori. The editor and embedded terminals share
@@ -64,6 +65,33 @@ Set `JEM_FONT` to a monospaced TrueType file to change the primary face.
 For extra emoji, set `JIHOOP_GUI_EMOJI_FONT` to a TrueType outline file or
 enable system fonts through PangoCairo with `JIHOOP_GUI_SYSTEM_EMOJI=1`. Run
 `jihoop test emoji/terminal` on a private jway display to check color and copying.
+
+## Markdown preview
+
+Run `jem --markdown-preview . examples/notes.md` in a Jem checkout to try the
+file tree and preview together. In any text buffer, press **Ctrl+Shift+M**,
+click the split icon or run **Alt+X** → `toggle-markdown-preview`.
+Each tab remembers its setting. Drag the divider to resize the preview.
+If the space to the right of the sidebar drops below 580 px, widen the window
+or hide the sidebar to see the preview again.
+
+![File tree, editable source and rendered Markdown side by side](examples/markdown-preview.png)
+
+Type without saving. The preview uses the same
+[Markdown parser](https://github.com/jihoop-lang/markdown) as Folio.
+It follows the caret and also scrolls independently with the wheel.
+Click a block to move into the source, a `#heading` link to follow it in the
+document, or a task box to toggle it. **Ctrl+Z** undoes a checkbox change.
+Other links select their location in the source. They never start a browser.
+
+Headings, quotes, lists, emphasis, tables and fenced code render in the window.
+Math keeps its TeX notation. **Partial** indicates the 1 MiB source limit or
+a parsing or layout limit. The rest of the buffer remains editable.
+For saved files, Jem can display up to eight relative images under the file's
+directory. External URLs, absolute paths, parent traversal and symbolic links
+fall back to labels, as do images in scratch buffers and safe mode.
+Each file is limited to 4 MiB and 2,097,152 pixels, with a combined limit of
+4,194,304 pixels. Animated images show their first frame.
 
 ## File explorer
 
@@ -93,7 +121,7 @@ special files stay visible but cannot be opened from the tree.
 
 ## Buffers
 
-`jem [--buffer-title] [--explorer] [--git] [--lsp] [--safe-mode] [--] [DIR] [FILE ...]` opens the first file in front. Use
+`jem [--buffer-title] [--explorer] [--markdown-preview] [--git] [--lsp] [--safe-mode] [--] [DIR] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
 `*scratch*`. Safe mode disables extensions and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
@@ -106,7 +134,8 @@ including custom names and duplicate suffixes. Unsaved edits add a leading
 `* ` until you save or undo back to the saved version.
 
 Hover over a tab to see its path in the status line. The controls at the
-right open the explorer, a terminal, Git, the buffer list and the command list.
+right open the explorer, Markdown preview, a terminal, Git, the buffer list
+and the command list.
 Hover to see a shortcut. On narrow windows the active tab stays visible
 and the magnifying glass opens Commands.
 
@@ -120,6 +149,7 @@ Small arrows at the edges of a line indicate text outside the viewport.
 | Ctrl+O | Visit a file or a new path | `open-file` |
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle through all buffers | `next-buffer` / `previous-buffer` |
 | Alt+B or Buffers | Filter by name or path | `switch-buffer` |
+| Ctrl+Shift+M | Toggle Markdown preview | `toggle-markdown-preview` |
 | Alt+E or folder | Toggle the file explorer | `toggle-file-explorer` |
 | Alt+G or Git | Show Git for the working directory and its direct children | `workspace-git` |
 | Ctrl+W in text or images, Ctrl+Shift+W anywhere or × | Close the active buffer | `kill-buffer` |
@@ -730,6 +760,9 @@ method and field names.
   changed. Compiler errors and slow callbacks leave keyboard input available.
 
 ## Focused verification
+
+Run `jihoop test --offline markdown` for layout and navigation. On a private
+jway display, run `jihoop test --offline markdown_ui explorer_ui/preview`.
 
 Run `jihoop test explorer` for the file tree. On a private jway display,
 `jihoop test explorer_ui/project` checks navigation, terminals and resizing.

@@ -18,3 +18,5 @@ pub import "open_search.jhp" as open_search
 pub import "git.jhp" as git
 // Directory trees, focus, resizable panes and file identity.
 pub import "explorer.jhp" as explorer
+// Markdown document snapshots, inline styles and interaction.
+pub import "markdown.jhp" as markdown

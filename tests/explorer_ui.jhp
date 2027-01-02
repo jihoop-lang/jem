@@ -5,7 +5,7 @@ import "../testing/pixels.jhp" as px
 import "../src/editor.jhp" as ed
 import "../src/panes.jhp" as pane
 import "../src/tabs.jhp" as tabs
-import std.build { Context, mkdir, write, getenv }
+import std.build { Context, mkdir, write, read, getenv }
 import gui.design as design
 
 // A private Wayland window. Open a project directory, select a file by
@@ -43,6 +43,54 @@ pub fn test_project(ctx: *Context) {
     screenshot(d, "explorer")
     way.key(w, "Alt+e")
     way.wait_pixels(w, fn img => px.caret(img, 980, 3, 10))
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}
+
+// An editor, file tree and live Markdown preview share a private desktop.
+// Drag the preview split without changing the tree or the PTY width.
+pub fn test_preview(ctx: *Context) {
+    let notes = read(ctx, "examples/notes.md")
+    let hello = read(ctx, "examples/hello.jhp")
+    let d = shell(ctx, 1280, 768)
+    mkdir(ctx, "night-garden")
+    mkdir(ctx, "night-garden/images")
+    mkdir(ctx, "night-garden/observations")
+    write(ctx, "night-garden/notes.md", notes)
+    write(ctx, "night-garden/hello.jhp", hello)
+    write(ctx, "night-garden/README.md", "# Night garden")
+    write(ctx, "night-garden/project.jhp", "")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--markdown-preview",
+                             "night-garden", "night-garden/notes.md", "night-garden/hello.jhp"])
+    let w = way.window(d, "Jem", app)
+    way.resize(w, 1280, 768)
+    let left = pane.sidebar_width(1280, 0)
+    let right = 1280 - pane.preview_width(1280 - left, 0)
+    way.wait_pixels(w, fn img => px.at(img, 1280, 1235, 53) == design.GREEN &&
+        px.at(img, 1280, right, 250) == design.RULE && px.at(img, 1280, left - 20, 161) == design.ACCENT &&
+        px.at(img, 1280, left + ed.LEFT, ed.TOP + 8) == design.ACCENT)
+    screenshot(d, "markdown-preview")
+    way.drag(w, right, 160, 820, 160, 6)
+    way.motion(w, 650, 240)
+    way.wait_pixels(w, fn img => px.at(img, 1280, 820, 250) == design.RULE &&
+        px.at(img, 1280, 1235, 53) == design.GREEN)
+    way.key(w, "Ctrl+Shift+\x60")
+    line(w, "echo ok > terminal-ready")
+    wait_file("terminal-ready", "ok\n")
+    way.wait_pixels(w, fn img => px.at(img, 1280, 820, 250) == design.RULE &&
+        px.at(img, 1280, 820, 600) != design.RULE &&
+        px.at(img, 1280, left - 1, 600) == design.RULE)
+    way.motion(w, 847, 105)
+    // Even at the top scroll limit a wheel gesture cancels a pending
+    // click. The following line must still go to the terminal.
+    way.button(w, "left", true)
+    way.scroll(w, -2560, 0)
+    way.button(w, "left", false)
+    line(w, "echo here > still-focused")
+    wait_file("still-focused", "here\n")
+    way.click(w)
+    way.wait_pixels(w, fn img => px.at(img, 1280, left + ed.LEFT + ed.CW * 2, ed.TOP + 8) == design.ACCENT)
     way.key(w, "Ctrl+q")
     way.key(w, "Ctrl+q")
     finish(w)

@@ -1,0 +1,86 @@
+// Included by markdown.jhp. Draw only visible runs using the editor's
+// existing interface and monospace families, palette and emoji atlas.
+struct Canvas {
+    w: *ui.Window, fonts: *jterm.Fonts, faces: layout.Faces, right: i64
+}
+
+fn font(c: *Canvas, s: layout.Style) -> ui.CellFont {
+    var face = if s.bold { c.fonts.bold } else { c.fonts.regular }
+    if s.italic { face = if s.bold { c.fonts.bold_italic } else { c.fonts.italic } }
+    else if !s.mono { face.face = if s.bold { c.faces.bold } else { c.faces.regular } }
+    face.pixels = s.pixels
+    face
+}
+
+fn text(c: *Canvas, box: ui.Rect, s: layout.Style, data: *u8, n: i64) -> bool {
+    let w = c.w
+    let face = font(c, s)
+    let middle = box.y + box.height / 2
+    if s.code && !ui.rounded(w, ui.rect(box.x - 3, middle - s.pixels / 2 - 3, box.width + 6, s.pixels + 6),
+                            RADIUS, CONTROL) { return false }
+    var i = 0
+    var x = box.x
+    while i < n {
+        let g = tui.glyph(data + i, n - i)
+        let dx = layout.advance(c.faces, s, data + i, g)
+        // Keep whole clusters visible while waiting for a narrower reflow.
+        if x + dx > c.right { break }
+        let cell = ui.rect(x, box.y, dx, box.height)
+        if g.safe && g.bytes <= 1024 && data[i] != ' ' &&
+           !ui.cell_text(w, face, cell, data + i, g.bytes, s.color) { return false }
+        i += g.bytes
+        x += dx
+    }
+    if s.link && !ui.fill(w, ui.rect(box.x, middle + s.pixels / 2 + 1, box.width, 1), s.color) { return false }
+    !s.strike || ui.fill(w, ui.rect(box.x, middle, box.width, 1), SECONDARY)
+}
+
+fn caption(c: *Canvas, x: i64, y: i64, name: *u8, color: i64, bold: bool) -> bool {
+    var s = zeroed(layout.Style)
+    s.color = color
+    s.pixels = 14
+    s.bold = bold
+    text(c, ui.rect(x, y, 0, HEADER), s, name, length(name))
+}
+
+fn paint(c: *Canvas, run: *layout.Run, ox: i64, oy: i64) -> bool {
+    let w = c.w
+    var box = run.box
+    box.x += ox
+    box.y += oy
+    let color = run.style.color
+    match run.kind {
+        layout.Rule => ui.fill(w, box, color)
+        layout.Panel => ui.rounded(w, box, 6, color)
+        layout.Bullet => ui.rounded(w, box, 3, color)
+        layout.Box => ui.stroke(w, box, 3, 1.5, SECONDARY)
+        layout.Check => ui.rounded(w, box, 3, GREEN) && icons.draw(w, icons.Check, box, ON_ACCENT)
+        layout.ImageLabel => icons.draw(w, icons.Image, box, QUIET)
+        layout.Photo => images.draw(w, run.photo, box) || icons.draw(w, icons.Image, box, QUIET)
+        layout.Words => text(c, box, run.style, run.data, run.bytes)
+    }
+}
+
+fn content(c: *Canvas, p: *layout.Page, v: *View, area: ui.Rect) -> bool {
+    let w = c.w
+    let top = v.scroll
+    let bottom = top + area.height
+    for group in vec.view(p.groups) {
+        if group.bottom <= top || group.top >= bottom { continue }
+        for i in group.first..group.end {
+            let run = p.runs.data[i]
+            let box = run.box
+            if box.y + box.height <= top || box.y >= bottom || box.height <= 0 { continue }
+            if !paint(c, run, area.x, area.y - top) { return false }
+        }
+    }
+    let height = p.height
+    let travel = height - area.height
+    if travel > 0 && height > 0 && area.height >= 40 {
+        var thumb = area.height * area.height / height
+        if thumb < 18 { thumb = 18 }
+        let y = area.y + (area.height - thumb) * top / travel
+        if !ui.rounded(w, ui.rect(area.x + area.width - 7, y, 4, thumb), 2, RULE) { return false }
+    }
+    true
+}

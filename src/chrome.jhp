@@ -34,11 +34,18 @@ fn action_button(e: *Editor, x: i64, width: i64, action: tabs.Action, hot: tabs.
     let hover = hot.action == action
     let selected = (action == tabs.Git && (e.prompt == GIT || e.prompt == MESSAGE)) ||
         (action == tabs.Explorer && e.tree.shown && e.prompt != GIT && e.prompt != MESSAGE) ||
+        (action == tabs.Markdown && e.buffers.active.markdown.enabled && e.prompt != GIT && e.prompt != MESSAGE) ||
         (action == tabs.Commands && e.prompt == COMMAND) || (action == tabs.Buffers && e.prompt == BUFFERS)
     if hover && !ui.rounded(w, ui.rect(x + 3, 4, width - 6, tabs.HEIGHT - 8), RADIUS,
         if e.press.action == action { HOVER } else { CONTROL }) { return false }
     if selected && !ui.fill(w, ui.rect(x + 4, 0, width - 8, 2), ACCENT) { return false }
     let color = if selected { ACCENT } else if hover { TEXT } else { SECONDARY }
+    if action == tabs.Markdown {
+        return ui.stroke(w, ui.rect(x + 9, 10, 18, 16), 2, 1.5, color) &&
+            ui.fill(w, ui.rect(x + 17, 11, 2, 14), color) &&
+            ui.fill(w, ui.rect(x + 21, 15, 4, 1), color) &&
+            ui.fill(w, ui.rect(x + 21, 18, 3, 1), color)
+    }
     let icon = match action {
         tabs.New => icons.Add
         tabs.Explorer => icons.Folder
@@ -65,6 +72,7 @@ fn header(e: *Editor) -> bool {
     }
     action_button(e, r.plus, tabs.BUTTON, tabs.New, hot) &&
         (r.explorer < 0 || action_button(e, r.explorer, tabs.BUTTON, tabs.Explorer, hot)) &&
+        (r.markdown < 0 || action_button(e, r.markdown, tabs.BUTTON, tabs.Markdown, hot)) &&
         action_button(e, r.terminal, tabs.BUTTON, tabs.Terminal, hot) &&
         action_button(e, r.git, tabs.BUTTON, tabs.Git, hot) &&
         action_button(e, r.buffers, r.commands - r.buffers, tabs.Buffers, hot) &&
@@ -93,7 +101,14 @@ fn hint(e: *Editor) -> *u8 {
         if key[0] == 0 { return mem.join(e.temp, state, "   Alt+X  reload-config") }
         return mem.join(e.temp, mem.join(e.temp, state, "   "), mem.join(e.temp, key, "  Reload"))
     }
-    if e.tree.shown && e.pointer_y >= tabs.HEIGHT { return tree_hint(e) }
+    if e.pointer_y >= tabs.HEIGHT {
+        let area = panes(e).preview
+        if area.width > 0 && e.prompt != GIT {
+            if pointed(e, pane.preview_grip(area)) { return "Drag to resize preview" }
+            if pointed(e, mdview.close_button(area)) { return action_hint(e, "Hide Markdown preview", "toggle-markdown-preview") }
+        }
+        if e.tree.shown { return tree_hint(e) }
+    }
     if e.pointer_y < 0 || e.pointer_y >= tabs.HEIGHT { return null }
     let r = tabs.layout(&e.buffers, e.window.width)
     let hit = tabs.hit(&e.buffers, r, e.pointer_x, e.pointer_y)
@@ -107,6 +122,7 @@ fn hint(e: *Editor) -> *u8 {
         tabs.Close => action_hint(e, "Close buffer", "kill-buffer")
         tabs.New => action_hint(e, "New buffer", "new-buffer")
         tabs.Explorer => action_hint(e, "File explorer", "toggle-file-explorer")
+        tabs.Markdown => action_hint(e, "Markdown preview", "toggle-markdown-preview")
         tabs.Terminal => "Terminal   Ctrl+`   Shift+click for split"
         tabs.Git => action_hint(e, "Git workspace", "workspace-git")
         tabs.Buffers => action_hint(e, "Switch buffer", "switch-buffer")
@@ -225,10 +241,15 @@ fn text_footer(e: *Editor, b: *ws.Buffer, x: i64, y: i64) -> bool {
     let room = right - x - 20
     if e.language.enabled && lsp.supported(b) { return language_footer(e, x, y, room) }
     if e.watching { return stream_footer(e, x, y, room) }
-    let mode = if has_suffix(b.file.path, ".jhp") { "Jihoop" } else if b.file.path[0] == 0 { "Scratch" } else { "Plain text" }
+    let markdown = has_suffix(b.file.path, ".md") || has_suffix(b.file.path, ".markdown") || b.markdown.enabled
+    let mode = if has_suffix(b.file.path, ".jhp") { "Jihoop" } else if markdown { "Markdown" }
+               else if b.file.path[0] == 0 { "Scratch" } else { "Plain text" }
     var tail: *u8 = ""
     if e.safe { tail = "    Safe mode" }
-    else if b.file.path[0] == 0 && d.size == 0 {
+    else if markdown && !b.markdown.enabled {
+        let key = binding(e, "toggle-markdown-preview")
+        if key[0] != 0 { tail = mem.join(e.temp, mem.join(e.temp, "    ", key), "  Preview") }
+    } else if b.file.path[0] == 0 && d.size == 0 {
         let key = binding(e, "open-file")
         tail = if key[0] == 0 { "    Alt+X  open-file" }
                else { mem.join(e.temp, mem.join(e.temp, "    ", key), "  Open a file") }

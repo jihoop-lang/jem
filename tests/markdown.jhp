@@ -1,0 +1,246 @@
+// Exercise the same background layout and hit targets used by the private
+// display tests. Null interface faces use deterministic monospace metrics.
+import gui as ui
+import gui.design { CYAN, VIOLET, GREEN, YELLOW }
+import "../src/markdown.jhp" as preview
+import "../src/markdown/layout.jhp" as layout
+import "../src/buffer.jhp" as doc
+import "../testing/editing.jhp" { contents }
+import std.arena as mem
+import std.bytes { equal_bytes, length }
+import std.string { to_c }
+import std.task { Context, run }
+import std.testing { expect, expect_equal, fail }
+import std.text { repeat }
+import std.time { millis, sleep_ms }
+import std.vec
+
+struct Fixture {
+    d: doc.Doc, view: preview.View, state: preview.State
+    area: ui.Rect, path: *u8
+}
+
+fn fixture(a: *mem.Arena, source: *u8) -> *Fixture {
+    let f = mem.alloc_one(Fixture, a)
+    f.d.id = 17
+    doc.init(&f.d, a)
+    expect(doc.load(&f.d, source, length(source)))
+    f.view.enabled = true
+    f.area = ui.rect(324, 36, 375, 900)
+    f
+}
+
+fn request(f: *Fixture) -> *layout.Page {
+    preview.prepare(&f.state, &f.view, &f.d, f.path, f.area, null, null)
+}
+
+fn ready(f: *Fixture) -> *layout.Page {
+    let deadline = millis() + 10000
+    while millis() < deadline {
+        let p = request(f)
+        if !preview.busy(&f.state) && p != null { return p }
+        if !preview.poll(&f.state) { sleep_ms(1) }
+    }
+    fail("preview did not finish")
+    null
+}
+
+fn press(f: *Fixture, box: ui.Rect, dx: i64) -> bool {
+    preview.click(&f.state, &f.view, &f.d, f.area, f.area.x + box.x + dx,
+                  f.area.y + preview.HEADER + box.y + 3 - f.view.scroll)
+}
+
+fn find(p: *layout.Page, kind: layout.Kind, text: *u8) -> *layout.Run {
+    for r in vec.view(p.runs) {
+        if r.kind == kind && (text == null || (length(text) == r.bytes && equal_bytes(r.data, text, r.bytes))) {
+            return r
+        }
+    }
+    fail("expected a visible Markdown element")
+    null
+}
+
+// Preserve semantic styles across paragraphs, tables and unfinished code.
+pub fn test_styles(ctx: *Context) {
+    let code = "# Hello\n\n**bold** *italic* ~~strike~~ [link](dest) `code` $x$\n\n> quote\n\n---\n\n| A | B |\n| --- | ---: |\n| `a|b` | right |\n\n~~~jihoop\nlet answer = \"한글\""
+    let f = fixture(ctx.mem, code)
+    defer preview.close(&f.state)
+    let p = ready(f)
+    expect(!p.clipped && p.height > 200)
+    let title = find(p, layout.Words, "Hello")
+    expect(title.style.bold && title.style.pixels > 20)
+    expect(find(p, layout.Words, "bold").style.bold)
+    expect(find(p, layout.Words, "italic").style.italic)
+    expect(find(p, layout.Words, "strike").style.strike)
+    expect(find(p, layout.Words, "link").style.link)
+    expect(find(p, layout.Words, "code").style.color == CYAN)
+    expect(find(p, layout.Words, "x").style.color == VIOLET)
+    expect(find(p, layout.Words, "quote").box.x > title.box.x)
+    expect(find(p, layout.Words, "A").style.bold)
+    expect(find(p, layout.Words, "a|b").style.code)
+    expect(find(p, layout.Words, "right").box.x > 200)
+    expect(find(p, layout.Words, "let").style.color == YELLOW)
+    expect(find(p, layout.Words, "\"한글\"").style.color == GREEN)
+    expect(contents(&f.d, code) && f.d.index == 0)
+}
+
+// Click actual grapheme boundaries on either side of the gap and CRLF.
+pub fn test_source(ctx: *Context) {
+    let f = fixture(ctx.mem, "# Guide\r\n\r\n[한글](go)\r\n**👩‍💻é**\r\n\r\n~~~\r\nfirst\r\nsecond\r\n~~~")
+    defer preview.close(&f.state)
+    let d = &f.d
+    expect(doc.replace(d, 2, 7, "책", 3))
+    expect(d.gap < d.size)
+    let p = ready(f)
+    let word = find(p, layout.Words, "한글")
+    expect(press(f, word.box, word.box.width / 2))
+    expect(d.row == 2 && d.point == length("# 책\r\n\r\n[한"))
+    let joined = find(p, layout.Words, "👩‍💻é")
+    expect(press(f, joined.box, joined.box.width - 1))
+    expect(d.row == 3 && d.point == joined.source + joined.bytes)
+    expect(press(f, find(p, layout.Words, "second").box, 1))
+    expect(d.row == 7 && doc.column(d) == 0)
+    expect(press(f, find(p, layout.Words, "책").box, 1))
+    expect(d.point == 2 && d.mark == 2 && d.row == 0)
+    expect(ready(f) == p && d.index == 1)
+}
+
+// Visible labels, UTF-8 fragments and duplicate headings navigate within
+// this document. Other links only move to their own source position.
+pub fn test_links(ctx: *Context) {
+    let source = "[one](#%ED%95%9C%EA%B8%80-소개) [two](#한글-소개-1) [three](#한글-소개-3) [out](file.md#한글-소개) [bad](#%xx)\n\n- [ ] [go](#한글-소개)\n\n## **한글** [소개](url)!\n\n## 한글 소개\n\n## 한글 소개-2\n\n## 한글 `소개`\n"
+    let f = fixture(ctx.mem, source)
+    defer preview.close(&f.state)
+    let d = &f.d
+    expect(press(f, find(ready(f), layout.Words, "one").box, 1))
+    expect(d.row == 4)
+    expect(press(f, find(ready(f), layout.Words, "two").box, 1))
+    expect(d.row == 6)
+    expect(press(f, find(ready(f), layout.Words, "three").box, 1))
+    expect(d.row == 10)
+    expect(press(f, find(ready(f), layout.Words, "out").box, 1))
+    expect(d.row == 0 && d.index == 0)
+    expect(press(f, find(ready(f), layout.Words, "bad").box, 1))
+    let point = d.point
+    expect(press(f, find(ready(f), layout.Box, null).box, 1))
+    expect(d.index == 1 && d.point == point && d.row == 0)
+    expect(press(f, find(ready(f), layout.Words, "go").box, 1))
+    expect(d.row == 4 && d.index == 1)
+    doc.undo(d)
+    expect(contents(d, source))
+}
+
+// Check one task through the undo log. An old frame must never edit a
+// different buffer, version or location after a resize.
+pub fn test_tasks(ctx: *Context) {
+    let source = "- [ ] 첫째\r\n- [x] 둘째\r\n"
+    let f = fixture(ctx.mem, source)
+    defer preview.close(&f.state)
+    let d = &f.d
+    doc.move(d, d.size, false)
+    doc.move(d, 2, true)
+    let box = find(ready(f), layout.Box, null).box
+    let original = d.version
+    d.id += 1
+    expect(!press(f, box, 1))
+    d.id -= 1
+    f.area.width += 10
+    expect(!press(f, box, 1))
+    f.area.width -= 10
+    expect(press(f, box, 1))
+    expect(!press(f, box, 1))
+    expect(contents(d, "- [x] 첫째\r\n- [x] 둘째\r\n"))
+    expect(d.point == 2 && d.mark == d.size && d.version == original + 1)
+    doc.undo(d)
+    expect(contents(d, source) && d.point == 2 && d.mark == d.size)
+    doc.redo(d)
+    expect(press(f, find(ready(f), layout.Check, null).box, 1))
+    expect(contents(d, source))
+}
+
+// Reflow for a new width, scroll independently,
+// then move the source caret to reveal the end of the current document.
+pub fn test_refresh(ctx: *Context) {
+    let f = fixture(ctx.mem, "old")
+    defer preview.close(&f.state)
+    let sample = repeat(ctx.mem, "한글 wraps several words to a second line with more text.\n\n", 60)
+    expect(doc.replace(&f.d, 0, 3, to_c(ctx.mem, sample), sample.len))
+    doc.move(&f.d, 0, false)
+    f.area = ui.rect(100, 20, 770, 240)
+    let first = ready(f)
+    let height = first.height
+    expect(first.width == 770 && first.runs.len >= 60 && f.view.scroll == 0)
+    f.area.width = 300
+    let next = ready(f)
+    expect(next.width == 300 && next.height > height)
+    preview.scroll(&f.view, 2560)
+    expect(ready(f) == next && f.view.scroll > 0)
+    let pos = f.view.scroll
+    expect(ready(f) == next && f.view.scroll == pos)
+    doc.move(&f.d, f.d.size, false)
+    expect(ready(f) == next && f.view.scroll > pos)
+    doc.move(&f.d, 0, false)
+    expect(ready(f) == next && f.view.scroll == 0)
+}
+
+// Report a partial preview instead of cutting a multibyte source glyph.
+pub fn test_limit(ctx: *Context) {
+    let prefix = repeat(ctx.mem, " ", preview.LIMIT - 1)
+    let f = fixture(ctx.mem, to_c(ctx.mem, format(ctx.mem, f"{prefix}한글\n")))
+    defer preview.close(&f.state)
+    expect(ready(f).clipped)
+    expect(f.d.size > preview.LIMIT && f.d.index == 0)
+}
+
+// Read only regular images under the document directory. Retain the
+// alternative text for remote URLs, parents, symlinks and safe mode.
+pub fn test_images(ctx: *Context) {
+    let dir = format(ctx.mem, f"{ctx.tmp}/doc")
+    let src = format(ctx.mem, f"{ctx.root}/tests/data/rgba.png")
+    let local = format(ctx.mem, f"{dir}/assets")
+    run(ctx, ["mkdir", "-p", local])
+    run(ctx, ["cp", src, format(ctx.mem, f"{local}/한.png")])
+    run(ctx, ["cp", src, format(ctx.mem, f"{ctx.tmp}/other.png")])
+    run(ctx, ["ln", "-s", local, format(ctx.mem, f"{dir}/alias")])
+    run(ctx, ["ln", "-s", src, format(ctx.mem, f"{dir}/file.png")])
+    let f = fixture(ctx.mem, "![local](./assets/한.png)\n\n![parent](../other.png)\n\n![symlink](file.png)\n\n![folder](alias/한.png)\n\n![network](https://example.org/image.png)")
+    defer preview.close(&f.state)
+    f.path = to_c(ctx.mem, format(ctx.mem, f"{dir}/guide.md"))
+    let p = ready(f)
+    expect(find(p, layout.Photo, null).photo.width > 0)
+    let labels: [4]*u8 = ["parent", "symlink", "folder", "network"]
+    for name in labels {
+        expect(find(p, layout.Words, name).box.width > 0)
+    }
+    f.area.width += 20
+    expect(find(ready(f), layout.Photo, null).photo.height > 0)
+    f.path = null
+    let plain = ready(f)
+    expect(find(plain, layout.Words, "local").box.width > 0)
+    for r in vec.view(plain.runs) { expect(r.kind != layout.Photo) }
+}
+
+// Supersede a running worker before publication, then close during a new parse.
+pub fn test_shutdown(ctx: *Context) {
+    let f = fixture(ctx.mem, "first")
+    defer preview.close(&f.state)
+    let deadline = millis() + 5000
+    var step = 0
+    while millis() < deadline {
+        let page = request(f)
+        if step == 0 {
+            expect(page == null && preview.busy(&f.state))
+            expect(doc.replace(&f.d, 0, 5, "second", 6))
+            step += 1
+            continue
+        }
+        if step == 1 {
+            if preview.poll(&f.state) { step += 1 }
+            else { sleep_ms(1); }
+        } else {
+            expect(page == null && preview.busy(&f.state))
+            return
+        }
+    }
+    fail("worker did not stop")
+}

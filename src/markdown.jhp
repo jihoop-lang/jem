@@ -1,0 +1,276 @@
+// A preview is a view of the buffer, never a second editable document.
+// The UI owns the gap buffer and textures. A single worker parses a
+// bounded copy and builds a display list for the latest requested width.
+import gui as ui
+import gui.icons as icons
+import gui.design { CANVAS, PANEL, CONTROL, RULE, TEXT, SECONDARY, QUIET, HOVER, GREEN,
+                    ON_ACCENT, YELLOW, RADIUS }
+import jterm
+import markdown as md
+import tui
+import std.arena as mem
+import std.bytes { length, equal }
+import std.thread
+import std.vec
+import "buffer.jhp" as doc
+import "markdown/anchors.jhp" as anchors
+import "markdown/layout.jhp" as layout
+import "markdown/images.jhp" as images
+
+pub const HEADER = 34
+pub const LIMIT = 1024 * 1024
+
+// Per-buffer state is small. Only the visible document retains a syntax
+// tree, avoiding an unbounded number of cached Markdown pages across tabs.
+pub struct View {
+    enabled: bool, scroll: i64
+    private wheel: i64, private point: i64, private followed: bool
+}
+
+struct Snapshot {
+    storage: *mem.Arena, id: i64, version: i64, path: *u8
+    data: *u8, text: str, clipped: bool, tree: *md.Document
+}
+
+struct Job {
+    thread: thread.Thread, source: *Snapshot, old: *images.Gallery
+    width: i64, faces: layout.Faces, page: *layout.Page
+}
+
+pub struct State {
+    private window: *ui.Window, private job: Job, private obsolete: bool
+    private source: *Snapshot, private page: *layout.Page, private failed: bool
+    private area: ui.Rect, private position: i64
+}
+
+pub fn busy(s: *State) -> bool { thread.joinable(&s.job.thread) }
+
+fn worker(j: *Job) {
+    let src = j.source
+    if src.tree == null {
+        var opts = md.defaults()
+        opts.max_nodes = layout.MAX_RUNS
+        src.tree = md.parse_with(src.storage, src.text, opts)
+        var warning = src.tree.diagnostics
+        while warning != null {
+            if warning.kind == md.NodeLimit || warning.kind == md.ScanLimit { src.clipped = true }
+            warning = warning.next
+        }
+    }
+    let a = mem.arena()
+    let gallery = images.gallery(a, src.path)
+    j.page = layout.build(a, src.tree, src.data, j.width, j.faces, gallery, j.old)
+    if src.clipped { j.page.clipped = true }
+}
+
+fn matches(src: *Snapshot, d: *doc.Doc, path: *u8) -> bool {
+    src != null && src.id == d.id && src.version == d.version &&
+        (src.path == path || (src.path != null && path != null && equal(src.path, path)))
+}
+
+fn request(s: *State, d: *doc.Doc, path: *u8, width: i64, faces: layout.Faces) {
+    let j = &s.job
+    if busy(s) {
+        s.obsolete = !matches(j.source, d, path) || j.width != width
+        return
+    }
+    let reuse = matches(s.source, d, path)
+    if reuse && s.page.width == width { return }
+    j.width = width
+    j.faces = faces
+    j.old = if s.page == null { null } else { s.page.gallery }
+    if reuse {
+        // Dividers change line wrapping without changing the syntax tree.
+        j.source = s.source
+    } else {
+        let a = mem.arena()
+        let src = mem.alloc_one(Snapshot, a)
+        src.storage = a
+        src.id = d.id
+        src.version = d.version
+        if path != null { src.path = mem.substring(a, path, length(path)) }
+        src.clipped = d.size > LIMIT
+        let size = if src.clipped { doc.boundary_at_or_before(d, LIMIT) } else { d.size }
+        let data = mem.alloc(a, size + 1)
+        src.data = data
+        doc.copy(d, 0, size, data)
+        if size > 0 && size <= LIMIT && data != null { src.text = str(slice_from(data, size)) }
+        j.source = src
+    }
+    s.obsolete = false
+    s.failed = thread.spawn(Job, &j.thread, j, worker) <= 0
+    if s.failed {
+        if !reuse { mem.release(j.source.storage) }
+        *j = zeroed(Job)
+    }
+}
+
+fn drop(w: *ui.Window, page: *layout.Page) {
+    if page == null { return }
+    images.close(w, page.gallery)
+    mem.release(page.a)
+}
+
+fn finish(s: *State) {
+    let j = &s.job
+    thread.join(&j.thread)
+    if s.obsolete {
+        drop(s.window, j.page)
+        if j.source != s.source { mem.release(j.source.storage) }
+    } else {
+        images.transfer(j.old, j.page.gallery)
+        drop(s.window, s.page)
+        if s.source != null && s.source != j.source { mem.release(s.source.storage) }
+        s.page = j.page
+        s.source = j.source
+        // A click between publication and painting belongs to the old frame.
+        s.area = zeroed(ui.Rect)
+    }
+    *j = zeroed(Job)
+}
+
+pub fn poll(s: *State) -> bool {
+    if !thread.finished(&s.job.thread) { return false }
+    finish(s)
+    true
+}
+
+pub fn close(s: *State) {
+    if busy(s) { s.obsolete = true; finish(s) }
+    drop(s.window, s.page)
+    if s.source != null { mem.release(s.source.storage) }
+    *s = zeroed(State)
+}
+
+pub fn close_button(area: ui.Rect) -> ui.Rect {
+    ui.rect(area.x + area.width - 32, area.y + 4, 26, 26)
+}
+
+pub fn scroll(v: *View, dy: i64) {
+    v.wheel += if dy < -51200 { -51200 } else if dy > 51200 { 51200 } else { dy }
+    v.scroll += v.wheel / 64
+    v.wheel = v.wheel % 64
+    if v.scroll < 0 { v.scroll = 0 }
+}
+
+fn follow(v: *View, p: *layout.Page, point: i64, height: i64) {
+    // Wheel scrolling is independent until the source caret moves again.
+    if !v.followed || v.point != point {
+        v.followed = true
+        v.point = point
+        var best = -1
+        var top = 0
+        for r in vec.view(p.runs) {
+            if r.source >= 0 && r.source <= point && r.source > best {
+                top = r.box.y
+                best = r.source
+            }
+        }
+        if top < v.scroll { v.scroll = top - 18 }
+        else if top + 32 > v.scroll + height { v.scroll = top - height / 2 }
+    }
+    if v.scroll + height > p.height { v.scroll = p.height - height }
+    if v.scroll < 0 { v.scroll = 0 }
+}
+
+// Tests can prepare the same geometry and hit targets without a display.
+pub fn prepare(s: *State, v: *View, d: *doc.Doc, path: *u8, area: ui.Rect,
+               regular: *ui.Face, bold: *ui.Face) -> *layout.Page {
+    if !v.enabled || area.width < 100 || area.height <= HEADER { return null }
+    request(s, d, path, area.width, layout.Faces { regular, bold })
+    s.area = zeroed(ui.Rect)
+    if s.source == null || s.source.id != d.id { return null }
+    if matches(s.source, d, path) && s.page.width == area.width {
+        follow(v, s.page, d.point, area.height - HEADER)
+        s.area = area
+        s.position = v.scroll
+    }
+    s.page
+}
+
+fn offset(p: *layout.Page, r: *layout.Run, x: i64) -> i64 {
+    if !r.direct { return r.source }
+    var i = 0
+    var left = r.box.x
+    while i < r.bytes {
+        let g = tui.glyph(r.data + i, r.bytes - i)
+        let w = layout.advance(p.faces, r.style, r.data + i, g)
+        if x < left + w / 2 { break }
+        left += w
+        i += g.bytes
+    }
+    r.source + i
+}
+
+// Both press and release must apply to a current, painted layout.
+pub fn current(s: *State, v: *View, d: *doc.Doc, area: ui.Rect) -> bool {
+    v.enabled && s.source != null && d.id == s.source.id && d.version == s.source.version &&
+        s.area.x == area.x && s.area.y == area.y && s.area.width == area.width &&
+        s.area.height == area.height && v.scroll == s.position
+}
+
+// A checkbox writes exactly one byte through the normal undo log,
+// preserving the selection and line endings.
+pub fn click(s: *State, v: *View, d: *doc.Doc, area: ui.Rect, x: i64, y: i64) -> bool {
+    if !current(s, v, d, area) || !ui.contains(area, x, y) || y < area.y + HEADER { return false }
+    let p = s.page
+    let left = x - area.x
+    let top = y - area.y - HEADER + v.scroll
+    for group in vec.view(p.groups) {
+        if group.top > top || group.bottom <= top { continue }
+        for i in group.first..group.end {
+            let r = p.runs.data[i]
+            let pos = r.source
+            if pos < 0 || !ui.contains(r.box, left, top) { continue }
+            if r.kind == layout.Check || r.kind == layout.Box {
+                if pos <= 0 || pos + 1 >= d.size || *doc.at(d, pos - 1) != '[' || *doc.at(d, pos + 1) != ']' { return false }
+                let ch = *doc.at(d, pos)
+                if ch != ' ' && ch != 'x' && ch != 'X' { return false }
+                return doc.replace_with_selection(d, pos, pos + 1, if ch == ' ' { "x" } else { " " }, 1, d.point, d.mark)
+            }
+            let heading = anchors.find(&p.headings, r.style.fragment)
+            if heading != null {
+                doc.move(d, doc.boundary_at_or_before(d, heading.source), false)
+                v.scroll = if heading.top > 18 { heading.top - 18 } else { 0 }
+                v.followed = true
+                v.point = d.point
+            } else {
+                doc.move(d, doc.boundary_at_or_before(d, offset(p, r, left)), false)
+            }
+            return true
+        }
+    }
+    false
+}
+
+include "markdown/paint.jhp"
+pub fn draw(s: *State, v: *View, d: *doc.Doc, path: *u8, w: *ui.Window, area: ui.Rect,
+            fonts: *jterm.Fonts, regular: *ui.Face, bold: *ui.Face, x: i64, y: i64) -> bool {
+    if !v.enabled || area.width < 100 || area.height <= HEADER { return true }
+    s.window = w
+    let p = prepare(s, v, d, path, area, regular, bold)
+    var c = Canvas { w, fonts, faces: layout.Faces { regular, bold }, right: area.x + area.width - 3 }
+    let bar = ui.rect(area.x, area.y, area.width, HEADER)
+    let panel = ui.rect(area.x, area.y + HEADER, area.width, area.height - HEADER)
+    let close = close_button(area)
+    let over = ui.contains(close, x, y)
+    if !ui.clip(w, area) || !ui.fill(w, bar, PANEL) || !ui.fill(w, panel, CANVAS) ||
+       !ui.fill(w, ui.rect(area.x, panel.y - 1, area.width, 1), RULE) ||
+       !caption(&c, area.x + 16, area.y, "Markdown Preview", TEXT, true) { return false }
+    if over && !ui.rounded(w, close, RADIUS, HOVER) { return false }
+    if !icons.draw(w, icons.Close, close, if over { TEXT } else { SECONDARY }) { return false }
+    if p != null && area.width >= 258 {
+        if p.clipped {
+            if !caption(&c, close.x - 59, area.y, "Partial", YELLOW, false) { return false }
+        } else if !ui.rounded(w, ui.rect(close.x - 16, area.y + 14, 6, 6), 3,
+                             if busy(s) || s.failed { YELLOW } else { GREEN }) { return false }
+    }
+    if !ui.unclip(w) || !ui.clip(w, panel) { return false }
+    var ok = true
+    if s.failed || p == null || p.runs.len == 0 {
+        let msg = if s.failed { "Preview unavailable" } else if p == null { "Preparing preview…" }
+                  else { "Start typing Markdown" }
+        ok = caption(&c, panel.x + 18, panel.y + 14, msg, QUIET, false)
+    } else { ok = content(&c, p, v, panel) }
+    ui.unclip(w) && ok
+}

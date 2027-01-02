@@ -22,3 +22,5 @@ pub import "emoji.jhp" as emoji
 pub import "git_ui.jhp" as git_ui
 // Browse folders and resize the explorer on a private display.
 pub import "explorer_ui.jhp" as explorer_ui
+// Interact with the rendered Markdown alongside the source on private jway.
+pub import "markdown_ui.jhp" as markdown_ui

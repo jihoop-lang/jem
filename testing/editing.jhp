@@ -4,6 +4,7 @@ import "../src/buffer.jhp" as doc
 import "../src/editor.jhp" as ed
 import "../src/workspace.jhp" as ws
 import "../src/explorer.jhp" as explorer
+import "../src/markdown.jhp" as mdview
 import std.arena as mem
 import std.bytes { length, equal_bytes }
 import libjihoop.linux { os_millis }
@@ -20,6 +21,7 @@ pub fn editor(a: *mem.Arena) -> *ed.Editor {
 
 pub fn finish(e: *ed.Editor) {
     explorer.close(&e.tree)
+    mdview.close(&e.preview)
     ed.release_picker(e)
     ws.close(&e.buffers)
     mem.release(e.temp)

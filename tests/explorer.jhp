@@ -238,3 +238,89 @@ pub fn test_cancel(ctx: *Context) {
     step(e)
     finish(e)
 }
+
+// The preview is per buffer. Each divider changes only its own pane,
+// leaving enough space for the caret and a whole wide glyph at the edge.
+pub fn test_preview_layout(ctx: *Context) {
+    let e = project(ctx)
+    defer finish(e)
+    loaded(e)
+    let b = e.buffers.active
+    let r = tabs.layout(&e.buffers, e.window.width)
+    expect(tabs.hit(&e.buffers, r, r.markdown + 4, 12).action == tabs.Markdown)
+    expect_equal(commands.binding(e.temp, &e.host.active, false, "toggle-markdown-preview"), "Ctrl+Shift+M")
+    expect_equal(commands.binding(e.temp, &e.host.active, true, "toggle-markdown-preview"), "")
+    ed.event(e, ui.Click(r.markdown + 4, 12))
+    ed.event(e, ui.Release(r.markdown + 4, 12))
+    expect(b.markdown.enabled && e.prompt == 0)
+    let g = ed.panes(e)
+    expect(g.source.x == g.sidebar.width && g.source.x + g.source.width == g.preview.x)
+    expect(g.preview.width == g.source.width && g.preview.width + g.preview.x == 980)
+    text(e, "abcdefghijklmnopqrstuvwxyz0123456789한")
+    ed.key(e, ui.LEFT, 0)
+    ed.reveal(e, b)
+    expect(b.left > 0 && ed.text_left(e, b) + (38 - b.left) * ed.CW <= g.preview.x - 16)
+    ed.event(e, ui.Click(g.preview.x + 1, 150))
+    ed.event(e, ui.Motion(541, 220))
+    ed.event(e, ui.Release(541, 220))
+    let resized = ed.panes(e)
+    expect_equal(resized.sidebar.width, g.sidebar.width)
+    expect_equal(resized.preview.x, 540)
+    expect_equal(resized.preview.width, 440)
+    e.panel = true
+    let split = ed.panes(e)
+    expect_equal(split.preview.height, split.source.height)
+    expect_equal(split.terminal.width, split.source.width + split.preview.width)
+    expect_equal(split.terminal.y, split.preview.y + split.preview.height + ed.DIVIDER)
+    e.panel = false
+    e.window.width = 360
+    ed.event(e, ui.Redraw)
+    expect(b.markdown.enabled && ed.panes(e).preview.width == 0)
+    e.window.width = 980
+    ed.event(e, ui.Redraw)
+    expect_equal(ed.panes(e).preview.width, 440)
+    ed.run(e, "new-buffer")
+    expect(!e.buffers.active.markdown.enabled && ed.panes(e).preview.width == 0)
+    ed.run(e, "previous-buffer")
+    expect(e.buffers.active == b && ed.panes(e).preview.width == 440)
+    ed.event(e, ui.Stroke('M', ui.CTRL | ui.SHIFT))
+    ed.reveal(e, b)
+    expect(!b.markdown.enabled && b.left == 0 && ed.panes(e).source.width == 980 - g.sidebar.width)
+}
+
+// A wheel event over Markdown must not move either neighboring pane.
+// A lost button press and IME composition cannot move or edit the source.
+pub fn test_preview_input(ctx: *Context) {
+    let e = project(ctx)
+    defer finish(e)
+    loaded(e)
+    ed.key(e, 27, 0)
+    ed.run(e, "toggle-markdown-preview")
+    let b = e.buffers.active
+    let area = ed.panes(e).preview
+    let x = area.x + 60
+    ed.event(e, ui.Motion(x, 125))
+    ed.event(e, ui.Scroll(0, 2560))
+    expect(b.markdown.scroll > 0 && b.scroll == 0 && b.top == 0 && e.tree.top == 0)
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    ed.event(e, ui.Click(x, 125))
+    expect(e.sides.press.action == pane.Idle && e.pending.len == 3)
+    ed.event(e, ui.Release(x, 125))
+    text(e, "한")
+    expect(contents(&b.d, "한"))
+    ed.event(e, ui.Click(x, 125))
+    expect(e.sides.press.action == pane.Idle)
+    ed.event(e, ui.Release(x, 125))
+    let close = e.window.width - 19
+    ed.event(e, ui.Click(close, tabs.HEIGHT + 15))
+    ed.event(e, ui.Release(x, 125))
+    expect(b.markdown.enabled)
+    ed.event(e, ui.Click(close, tabs.HEIGHT + 15))
+    ed.event(e, ui.Focus(false))
+    ed.event(e, ui.Focus(true))
+    ed.event(e, ui.Release(close, tabs.HEIGHT + 15))
+    expect(b.markdown.enabled)
+    ed.event(e, ui.Click(close, tabs.HEIGHT + 15))
+    ed.event(e, ui.Release(close, tabs.HEIGHT + 15))
+    expect(!b.markdown.enabled && contents(&b.d, "한"))
+}

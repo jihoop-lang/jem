@@ -10,13 +10,14 @@ const TREE_MIN = 164
 const TREE_DEFAULT = 236
 
 pub struct Panes {
-    sidebar: ui.Rect, source: ui.Rect, terminal: ui.Rect, rows: i64, label_width: i64
+    sidebar: ui.Rect, source: ui.Rect, preview: ui.Rect, terminal: ui.Rect, rows: i64, label_width: i64
 }
 
 pub type SideAction = Idle | ResizeTree | DragThumb | Browse | Dotfiles | RefreshTree | CloseTree
+                    | ResizePreview | ClosePreview | ClickPreview
 pub struct SideHit { action: SideAction, index: i64 }
 pub struct Sides {
-    width: i64, press: SideHit, generation: i64, grab: i64
+    width: i64, right: i64, press: SideHit, generation: i64, grab: i64, press_y: i64
 }
 
 pub fn sidebar_width(width: i64, desired: i64) -> i64 {
@@ -25,9 +26,22 @@ pub fn sidebar_width(width: i64, desired: i64) -> i64 {
     if side < TREE_MIN { TREE_MIN } else if side > max { max } else { side }
 }
 
+// A narrow window temporarily returns the full width to the editor.
+// Remember both the per-buffer toggle and the user's preferred split.
+pub fn preview_width(available: i64, desired: i64) -> i64 {
+    if available < 580 { return 0 }
+    let right = if desired == 0 { available / 2 } else { desired }
+    if right < 300 { 300 } else if right > available - 280 { available - 280 } else { right }
+}
+
+pub fn preview_grip(area: ui.Rect) -> ui.Rect {
+    if area.width == 0 { return zeroed(ui.Rect) }
+    ui.rect(area.x - 3, area.y, 7, area.height)
+}
+
 // The lower panel spans everything to the right of the explorer.
 // Reserve a draggable grip between its title and Hide at narrow widths.
-pub fn layout(width: i64, height: i64, left: i64, bar: i64, divider: i64) -> Panes {
+pub fn layout(width: i64, height: i64, left: i64, right: i64, bar: i64, divider: i64) -> Panes {
     let size = width - left
     let bottom = height - tabs.FOOTER
     let cut = if bar > 0 { bar } else { bottom }
@@ -35,7 +49,8 @@ pub fn layout(width: i64, height: i64, left: i64, bar: i64, divider: i64) -> Pan
     let rows = (bottom - tabs.HEIGHT - TREE_HEADER) / TREE_ROW
     Panes {
         sidebar: ui.rect(0, tabs.HEIGHT, left, bottom - tabs.HEIGHT),
-        source: ui.rect(left, tabs.HEIGHT, size, cut - tabs.HEIGHT),
+        source: ui.rect(left, tabs.HEIGHT, size - right, cut - tabs.HEIGHT),
+        preview: ui.rect(width - right, tabs.HEIGHT, right, cut - tabs.HEIGHT),
         terminal: ui.rect(left, shell, size, bottom - shell),
         rows: if rows > 0 { rows } else { 1 },
         label_width: if size < 272 { size - 112 } else { 160 },

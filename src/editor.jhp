@@ -9,6 +9,7 @@ import "newline.jhp" as newline
 import "workspace.jhp" as ws
 import "explorer.jhp" as explorer
 import "panes.jhp" as pane
+import "markdown.jhp" as mdview
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
 import "commands.jhp" as commands
@@ -65,7 +66,7 @@ pub struct Editor {
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
-    tree: explorer.Tree, sides: pane.Sides
+    tree: explorer.Tree, sides: pane.Sides, preview: mdview.State
     host: ext.Host, safe: bool, monitor: stream.Monitor
     language: lsp.Client, hover: [2049]u8, navigation: Navigation
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
@@ -98,7 +99,10 @@ fn sidebar_width(e: *Editor) -> i64 {
 }
 
 pub fn panes(e: *Editor) -> pane.Panes {
-    pane.layout(e.window.width, e.window.height, sidebar_width(e), if split(e) { divider(e) } else { 0 }, DIVIDER)
+    let b = visible(e, false)
+    let left = sidebar_width(e)
+    let right = if b != null && b.markdown.enabled { pane.preview_width(e.window.width - left, e.sides.right) } else { 0 }
+    pane.layout(e.window.width, e.window.height, left, right, if split(e) { divider(e) } else { 0 }, DIVIDER)
 }
 
 pub fn rows(e: *Editor) -> i64 {
@@ -140,7 +144,8 @@ pub fn reveal(e: *Editor, b: *ws.Buffer) {
     b.top = doc.start(d, d.point)
     b.line = d.row
     scroll(e, b, top - row)
-    let width = (e.window.width - text_left(e, b) - 16) / CW
+    let area = panes(e).source
+    let width = (area.x + area.width - text_left(e, b) - 16) / CW
     let col = doc.column(d)
     // The renderer clips whole clusters. Reserve all cells of the one
     // under the caret so a wide glyph cannot vanish behind the edge arrow.
@@ -219,6 +224,7 @@ fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
 include "buffer_picker.jhp"
 include "sessions.jhp"
 include "explorer_panel.jhp"
+include "preview_panel.jhp"
 include "git_panel.jhp"
 include "search.jhp"
 include "open_search.jhp"
@@ -262,6 +268,7 @@ pub fn divider(e: *Editor) -> i64 {
 
 pub fn visible(e: *Editor, terminal: bool) -> *ws.Buffer {
     let active = e.buffers.active
+    if active == null { return null }
     if (active.terminal != null) == terminal { return active }
     if split(e) { return ws.recent(&e.buffers, terminal) }
     null
@@ -554,6 +561,7 @@ pub fn run(e: *Editor, name: *u8) {
     let config = equal(name, "reload-config")
     if b.image != null && !config { e.notice = "Image buffers are read-only"; return }
     if b.terminal != null && !config { e.notice = "Select a text buffer first"; return }
+    if equal(name, "toggle-markdown-preview") { toggle_preview(e, b); return }
     if equal(name, "go-back") { navigate(e, false); return }
     if equal(name, "go-forward") { navigate(e, true); return }
     let fold = equal(name, "fold-region") || equal(name, "fold-all")
@@ -980,6 +988,7 @@ fn header_release(e: *Editor, x: i64, y: i64) {
         tabs.Buffers => { start_picker(e) }
         tabs.Git => { run(e, "workspace-git") }
         tabs.Explorer => { run(e, "toggle-file-explorer") }
+        tabs.Markdown => { run(e, "toggle-markdown-preview") }
         tabs.Terminal => {
             run(e, if (ui.modifiers(&e.window) & ui.SHIFT) != 0 { "toggle-terminal-panel" } else { "terminal" })
         }
@@ -1035,6 +1044,7 @@ fn click(e: *Editor, x: i64, y: i64) {
     e.notice = null
     e.dirty = true
     if y >= e.window.height - tabs.FOOTER { return }
+    if preview_click(e, panes(e).preview, x, y) { return }
     if split(e) {
         let cut = divider(e)
         if y >= cut && y < cut + DIVIDER {
@@ -1071,6 +1081,12 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
         return
     }
     let b = if split(e) { visible(e, e.pointer_y >= divider(e)) } else { e.buffers.active }
+    if b.markdown.enabled && ui.contains(panes(e).preview, e.pointer_x, e.pointer_y) {
+        if e.sides.press.action == pane.ClickPreview { e.sides.press = zeroed(pane.SideHit) }
+        mdview.scroll(&b.markdown, dy)
+        e.dirty = true
+        return
+    }
     if b.terminal != null {
         if !jterm.event(b.terminal, ev) { e.notice = "Terminal input failed" }
         if b.terminal.dirty { e.dirty = true }
@@ -1104,6 +1120,8 @@ fn interactive(e: *Editor, x: i64, y: i64) -> bool {
     if e.prompt == GIT { return true }
     if y >= e.window.height - tabs.FOOTER { return true }
     if e.tree.shown && x <= sidebar_width(e) + 3 { return true }
+    let area = panes(e).preview
+    if area.width > 0 && (ui.contains(pane.preview_grip(area), x, y) || ui.contains(mdview.close_button(area), x, y)) { return true }
     if lists_choices(e.prompt) { return y >= menu_top(e, menu_rows(e) - 1) }
     split(e) && y >= divider(e) && y < divider(e) + DIVIDER
 }
@@ -1183,7 +1201,8 @@ pub fn event(e: *Editor, ev: ui.Event) {
             // The initial Wayland enter also arrives as Motion. Keep the
             // status line intact until the user actually moves or clicks.
             e.hovering = e.pointer_x >= 0
-            if e.sides.press.action == pane.ResizeTree || e.sides.press.action == pane.DragThumb { side_drag(e, x, y) }
+            if e.sides.press.action == pane.ResizePreview { preview_drag(e, x) }
+            else if e.sides.press.action == pane.ResizeTree || e.sides.press.action == pane.DragThumb { side_drag(e, x, y) }
             else if e.resizing && split(e) {
                 e.panel_height = e.window.height - y + DIVIDER / 2
                 resize_terminals(e)
@@ -1199,6 +1218,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
         }
         ui.Release(x, y) => {
             if e.press.action != tabs.None { header_release(e, x, y) }
+            else if preview_pressed(e) { preview_release(e, x, y) }
             else if e.sides.press.action != pane.Idle { side_release(e, x, y) }
             else if e.resizing { e.resizing = false }
             else if term && e.terminal_drag { terminal_event(e, ev); e.terminal_drag = false }

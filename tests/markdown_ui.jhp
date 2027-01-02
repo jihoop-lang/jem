@@ -1,0 +1,73 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { wait_file }
+import "../testing/window.jhp" { desktop, finish, screenshot }
+import "../testing/pixels.jhp" as px
+import gui.design as design
+import std.task { Context, read, write, getenv }
+import std.testing { expect_equal }
+
+fn shown(img: str) -> bool { px.at(img, 980, 935, 53) == design.GREEN }
+
+fn checked(img: str) -> bool {
+    px.has(img, 980, 515, 150, 535, 170, design.GREEN)
+}
+
+// Toggle one CRLF task in the preview, verify the unsaved change in both
+// panes, undo it, click back into the title and preserve the narrow layout.
+pub fn test_live(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    let rest = " 문서 정리\r\n- [x] Review the [guide](guide.md)\r\n\r\n## A quick example\r\n\r\n> **Tip**  Edit the source and preview it here.\r\n\r\n~~~jihoop\r\nlet score = 42\r\nprintln(score)\r\n~~~\r\n\r\n| Package | Status |\r\n| --- | ---: |\r\n| Jem | Ready |\r\n| Folio | Ready |\r\n"
+    let before = format(ctx.mem, f"# Project notes\r\n\r\n- [ ]{rest}")
+    write(ctx, "notes.md", before)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "--markdown-preview", "notes.md"])
+    let w = way.window(d, "Jem", app)
+    way.wait_pixels(w, fn img => shown(img) && !checked(img) &&
+        px.has(img, 980, 540, 170, 830, 207, design.BLUE))
+    screenshot(d, "markdown")
+    way.motion(w, 524, 160)
+    way.click(w)
+    way.wait_pixels(w, fn img => shown(img) && checked(img))
+    expect_equal(read(ctx, "notes.md"), before)
+    way.key(w, "Ctrl+s")
+    wait_file("notes.md", format(ctx.mem, f"# Project notes\r\n\r\n- [x]{rest}"))
+    way.key(w, "Ctrl+z")
+    way.wait_pixels(w, fn img => shown(img) && !checked(img))
+    way.motion(w, 517, 105)
+    way.click(w)
+    way.wait_pixels(w, fn img => px.caret(img, 980, 0, 2))
+    way.text(w, "새 ", "", -1, -1)
+    way.key(w, "Ctrl+s")
+    wait_file("notes.md", format(ctx.mem, f"# 새 Project notes\r\n\r\n- [ ]{rest}"))
+    way.key(w, "Ctrl+Shift+m")
+    way.wait_pixels(w, fn img => !shown(img))
+    way.key(w, "Ctrl+Shift+m")
+    way.wait_pixels(w, shown)
+    way.resize(w, 360, 300)
+    way.wait_pixels(w, fn img => px.caret(img, 360, 0, 5))
+    way.resize(w, 980, 660)
+    way.wait_pixels(w, shown)
+    way.motion(w, 961, 53)
+    way.click(w)
+    way.wait_pixels(w, fn img => !shown(img))
+    way.request_close(w)
+    finish(w)
+}
+
+// Upload a local RGBA thumbnail, then reuse it as the document changes.
+pub fn test_image(ctx: *Context) {
+    let sample = read(ctx, "tests/data/rgba.png")
+    let d = desktop(ctx, 980, 660)
+    write(ctx, "pixel.png", sample)
+    write(ctx, "post.md", "![sample](pixel.png)\n\n")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--markdown-preview", "post.md"])
+    let w = way.window(d, "Jem", app)
+    way.wait_pixels(w, fn img => shown(img) && px.has(img, 980, 514, 89, 520, 96, 0xff0000))
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "[New](#here)")
+    way.wait_pixels(w, fn img => shown(img) && px.has(img, 980, 514, 89, 520, 96, 0xff0000) &&
+        px.has(img, 980, 514, 105, 650, 154, design.BLUE))
+    way.key(w, "Ctrl+s")
+    wait_file("post.md", "![sample](pixel.png)\n\n[New](#here)")
+    way.request_close(w)
+    finish(w)
+}

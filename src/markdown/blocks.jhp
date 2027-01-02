@@ -1,0 +1,242 @@
+// Included by layout.jhp. All block positions are relative to the
+// document, independent of scroll, viewport height and monitor scale.
+
+fn code_style(role: syntax.Role) -> Style {
+    var s = style(TEXT, 14)
+    s.mono = true
+    s.color = match role {
+        syntax.Keyword => YELLOW
+        syntax.Literal => GREEN
+        syntax.Value => BLUE
+        syntax.Comment => QUIET
+        syntax.Punctuation => SECONDARY
+        _ => TEXT
+    }
+    s.bold = role == syntax.Declaration
+    s.italic = role == syntax.Comment
+    s
+}
+
+fn code_line(f: *Flow, data: *u8, n: i64, start: i64, direct: bool,
+             syntax_state: *syntax.State, initial: bool, math: bool) {
+    if n == 0 { newline(f); return }
+    if data == null || n < 0 || n > f.page.size + 1 { return }
+    let bytes = slice_from(data, n)
+    var line = syntax.begin(if syntax_state == null { zeroed(syntax.State) } else { *syntax_state }, initial)
+    let cell = 8
+    var i = 0
+    var column = 0
+    while i < n && !f.page.clipped {
+        if data[i] == 9 {
+            let tab = 4 - column % 4
+            f.x += tab * cell
+            column += tab
+            if f.x >= f.right { newline(f) }
+            i += 1
+            continue
+        }
+        let role = if syntax_state == null { syntax.Plain } else { syntax.at(&line, bytes, i) }
+        let start_i = i
+        while i < n && data[i] != 9 {
+            if syntax_state != null && syntax.at(&line, bytes, i) != role { break }
+            let g = tui.glyph(data + i, n - i)
+            i += g.bytes
+            column += g.cells
+        }
+        var s = code_style(role)
+        if math { s.color = VIOLET }
+        emit(f, s, data + start_i, i - start_i, if direct { start + start_i } else { start }, direct)
+    }
+    if syntax_state != null { *syntax_state = syntax.after(*syntax_state, bytes, initial) }
+    newline(f)
+}
+
+fn fence(p: *Page, n: *md.Node, x: i64, y: i64, right: i64) -> i64 {
+    let panel = shape(p, Panel, x, y, right - x, 0, PANEL)
+    let math = n.kind == md.DisplayMath
+    let text = to_c(p.a, n.text)
+    let size = n.text.len
+    var top = y + 10
+    var language: str = ""
+    let info = n.info
+    for i, c in info {
+        if c == ' ' || c == 9 { break }
+        language = info[..i + 1]
+    }
+    if language.len > 0 {
+        let data = to_c(p.a, language)
+        var s = style(SECONDARY, 13)
+        s.mono = true
+        s.bold = true
+        var len = 0
+        var w = 0
+        while data != null && len < language.len {
+            let g = tui.glyph(data + len, language.len - len)
+            let dx = advance(p.faces, s, data + len, g)
+            if w + dx > right - x - 24 { break }
+            w += dx
+            len += g.bytes
+        }
+        words(p, ui.rect(x + 12, y + 4, w, 21), s, data, len, n.start, false)
+        shape(p, Rule, x, y + 29, right - x, 1, RULE)
+        top += 28
+    }
+    var state = zeroed(syntax.State)
+    let highlight = language == "jihoop" || language == "jhp"
+    var f = flow(p, x + 12, top, right - 12, 22)
+    var pos = 0
+    var raw = n.inner_start
+    while text != null && pos < size && !p.clipped {
+        var end = pos
+        while end < size && text[end] != 10 { end += 1 }
+        let count = end - pos
+        var next = raw
+        while next < n.inner_end && next < p.size && p.raw[next] != 10 { next += 1 }
+        let stop = if next > raw && p.raw[next - 1] == 13 { next - 1 } else { next }
+        // Nested markers and CRLF can differ from the parser's normalized body.
+        let direct = stop - raw >= count && equal_bytes(text + pos, p.raw + stop - count, count)
+        code_line(&f, text + pos, count, if direct { stop - count } else { raw }, direct,
+                  if highlight { &state } else { null }, pos == 0, math)
+        pos = end + 1
+        raw = min(next + 1, n.inner_end)
+    }
+    if f.y == top { newline(&f) }
+    panel.box.height = f.y + 10 - y
+    f.y + 10
+}
+
+fn list(p: *Page, n: *md.Node, x: i64, y: i64, right: i64, color: i64) -> i64 {
+    var item = n.first
+    var index = n.level
+    var top = y
+    while item != null && !p.clipped {
+        var indent = 23
+        if item.task != md.NoTask {
+            let kind = if item.task == md.Checked { Check } else { Box }
+            add(p, kind, ui.rect(x + 1, top + 5, 15, 15), style(GREEN, 0), item.task_offset);
+        } else if n.ordered {
+            var s = style(SECONDARY, 15)
+            s.bold = true
+            let text = mem.join(p.a, mem.int_string(p.a, index), ".")
+            let w = width(p.faces, s, text, length(text))
+            if w + 9 <= right - 60 - x {
+                indent = max(indent, w + 9)
+                words(p, ui.rect(x, top, w, 25), s, text, length(text), item.start, false)
+            } else { shape(p, Bullet, x + 6, top + 10, 5, 5, ACCENT); }
+        } else { shape(p, Bullet, x + 6, top + 10, 5, 5, ACCENT); }
+        let inset = min(x + indent, right - 60)
+        top = max(top + 25, blocks(p, item.first, inset, top, right, color, 5))
+        item = item.next
+        if item != null { top += 4 }
+        index += 1
+    }
+    top
+}
+
+// Prefer the measured width of each column. When space runs short,
+// share the available room in proportion to the text above a minimum.
+fn columns(p: *Page, n: *md.Node, x: i64, right: i64, edges: *i64, limit: i64) -> i64 {
+    if limit <= 0 { return 0 }
+    var row = n.first
+    var count = 1
+    let floor = 56
+    while row != null {
+        var col = 0
+        var c = row.first
+        while c != null {
+            var s = style(TEXT, 15)
+            s.bold = row == n.first
+            if c.first != null && c.first.kind == md.Code { s.mono = true; s.pixels = 14 }
+            let size = c.inner_end - c.inner_start
+            let w = width(p.faces, s, p.raw + c.inner_start, size) + 16
+            edges[col + 1] = max(edges[col + 1], max(floor, min(260, w)))
+            count = max(count, col + 1)
+            col = (col + 1) % limit
+            c = c.next
+        }
+        row = row.next
+    }
+    edges[0] = x
+    var total = 0
+    for i in 1..count + 1 { total += edges[i] }
+    let space = right - x
+    let weight = total - floor * count
+    var used = 0
+    if count <= 0 { return 0 }
+    for i in 1..count {
+        used += edges[i]
+        edges[i] = if total <= space || weight <= 0 { x + used + (space - total) * i / count }
+                   else { x + floor * i + (space - floor * count) * (used - floor * i) / weight }
+    }
+    edges[count] = right
+    count
+}
+
+// On narrow pages, wrap a wide table onto additional bands rather than
+// collapsing its cells to single characters. Preserve every data cell.
+fn table(p: *Page, n: *md.Node, x: i64, y: i64, right: i64) -> i64 {
+    let limit = max(1, (right - x) / 66)
+    let edges = mem.alloc_array(i64, p.a, limit + 1)
+    let across = columns(p, n, x, right, edges, limit)
+    if across <= 0 || across > limit { return y }
+    table_rows(p, n, x, y, right, edges, across)
+}
+
+fn table_rows(p: *Page, n: *md.Node, x: i64, y: i64, right: i64, edges: *i64, across: i64) -> i64 {
+    var top = y
+    var row = n.first
+    var index = 0
+    while row != null && !p.clipped {
+        let header = index == 0
+        var c = row.first
+        var s = style(TEXT, 15)
+        s.bold = header
+        while c != null && !p.clipped {
+            let band = shape(p, Rule, x, top, right - x, 0, if header { CONTROL }
+                             else if index % 2 == 1 { PANEL } else { CANVAS })
+            var bottom = top + 35
+            var col = 0
+            while c != null && col < across && !p.clipped {
+                var f = flow(p, edges[col] + 8, top + 6, edges[col + 1] - 8, 23)
+                f.align = c.align
+                inlines(&f, c.first, s)
+                newline(&f)
+                bottom = max(bottom, f.y + 6)
+                col += 1
+                c = c.next
+            }
+            band.box.height = bottom - top
+            for i in 0..across { shape(p, Rule, edges[i], top, 1, bottom - top, RULE); }
+            shape(p, Rule, right - 1, top, 1, bottom - top, RULE)
+            shape(p, Rule, x, top, right - x, 1, RULE)
+            top = bottom
+        }
+        row = row.next
+        index += 1
+    }
+    shape(p, Rule, x, top, right - x, 1, RULE)
+    top + 1
+}
+
+fn blocks(p: *Page, first: *md.Node, x: i64, y: i64, right: i64, color: i64, gap: i64) -> i64 {
+    var n = first
+    var top = y
+    while n != null && !p.clipped {
+        if top > 1000000 { p.clipped = true; break }
+        if n.kind == md.ThematicBreak {
+            shape(p, Rule, x, top + 4, right - x, 1, RULE)
+            top += 9
+        } else if n.kind == md.BlockQuote {
+            let bar = shape(p, Rule, x, top, 3, 0, ACCENT)
+            let bottom = blocks(p, n.first, min(x + 15, right - 60), top + 3, right, SECONDARY, 6)
+            bar.box.height = bottom + 3 - top
+            top = bottom + 3
+        } else if n.kind == md.List { top = list(p, n, x, top, right, color) }
+        else if n.kind == md.Table { top = table(p, n, x, top, right) }
+        else if n.kind == md.CodeBlock || n.kind == md.DisplayMath { top = fence(p, n, x, top, right) }
+        else { top = paragraph(p, n, x, top, right, color) }
+        n = n.next
+        if n != null { top += gap }
+    }
+    top
+}

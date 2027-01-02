@@ -1,0 +1,163 @@
+// Preview local files relative to the document. Open each component from
+// its parent's descriptor. open_child refuses links, "." and ".." even
+// if another process substitutes a directory during the walk.
+import gui as ui
+import image as codec
+import std.arena as mem
+import std.directory { open_dir, open_child, close_dir }
+import std.vec
+import std.file
+import std.bytes { copy_bytes }
+import std.path
+import std.string { to_c }
+import std.text { starts_with, ends_with, lower }
+import libjihoop.linux { FileInfo, os_close, os_fd_info, OS_REGULAR }
+
+const IMAGE_BYTES = 4 * 1024 * 1024
+const IMAGE_PIXELS = 2 * 1024 * 1024
+const TOTAL_PIXELS = 4 * 1024 * 1024
+
+pub struct Picture {
+    private info: FileInfo, private pixels: *u8
+    private texture: ui.Image, private tried: bool
+    width: i64, height: i64
+}
+
+struct Entry { name: str, picture: *Picture }
+
+pub struct Gallery {
+    private dir: *u8, private items: *vec.Vec(Entry), private pixels: i64
+}
+
+pub fn gallery(a: *mem.Arena, source: *u8) -> *Gallery {
+    if source == null || source[0] == 0 { return null }
+    let g = mem.alloc_one(Gallery, a)
+    g.dir = path.dir(a, source)
+    g.items = vec.new(Entry, a)
+    g
+}
+
+fn local_name(a: *mem.Arena, link: str) -> bool {
+    if link.len == 0 || link.len > 4095 || starts_with(link, "/") { return false }
+    for byte in link {
+        if byte < 32 || byte == ':' || byte == 92 || byte == '?' || byte == '#' { return false }
+    }
+    let name = lower(a, link)
+    for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".qoi"] {
+        if ends_with(name, ext) { return true }
+    }
+    false
+}
+
+fn open_relative(a: *mem.Arena, dir: *u8, name: str) -> i64 {
+    let d = open_dir(a, dir)
+    if d.fd < 0 { return -1 }
+    var start = 0
+    for i, byte in name {
+        if byte != '/' { continue }
+        if start < 0 || start >= i { close_dir(d); return -1 }
+        let part = name[start..i]
+        start = i + 1
+        if part == "." { continue }
+        let next = open_child(d.fd, to_c(a, part))
+        close_dir(d)
+        if next < 0 { return -1 }
+        d.fd = next
+    }
+    if start < 0 || start >= name.len { close_dir(d); return -1 }
+    let fd = open_child(d.fd, to_c(a, name[start..]))
+    close_dir(d)
+    fd
+}
+
+fn same(x: FileInfo, y: FileInfo) -> bool {
+    x.device == y.device && x.inode == y.inode && x.mtime_ns == y.mtime_ns && x.size == y.size
+}
+
+fn close_file(fd: i64) { os_close(fd); }
+
+// Only the immutable metadata and decoded pixels may be shared with
+// a worker. Ownership of an existing texture moves after join.
+fn read(a: *mem.Arena, g: *Gallery, old: *Gallery, name: str) -> *Picture {
+    let fd = open_relative(a, g.dir, name)
+    if fd < 0 { return null }
+    defer close_file(fd)
+    let info = os_fd_info(fd)
+    if info.status != 0 || info.kind != OS_REGULAR || info.size < 8 || info.size > IMAGE_BYTES { return null }
+    let budget = TOTAL_PIXELS - g.pixels
+    if old != null {
+        for item in vec.view(old.items) {
+            let p = item.picture
+            if p != null && same(p.info, info) && p.width * p.height <= budget {
+                let copy = mem.alloc_one(Picture, g.items.mem)
+                copy.info = info
+                copy.width = p.width
+                copy.height = p.height
+                let bytes = p.width * p.height * 4
+                copy.pixels = mem.alloc(g.items.mem, bytes)
+                copy_bytes(copy.pixels, p.pixels, bytes)
+                return copy
+            }
+        }
+    }
+    let bytes = file.read_stream(a, fd, info.size)
+    if bytes == null || bytes.len != info.size || !same(info, os_fd_info(fd)) { return null }
+    let b = codec.decode_oriented(bytes.data, bytes.len, if budget < IMAGE_PIXELS { budget } else { IMAGE_PIXELS })
+    if b == null { return null }
+    let p = mem.alloc_one(Picture, g.items.mem)
+    p.info = info
+    p.pixels = mem.alloc(g.items.mem, b.width * b.height * 4)
+    copy_bytes(p.pixels, b.pixels, b.width * b.height * 4)
+    p.width = b.width
+    p.height = b.height
+    codec.free(b)
+    p
+}
+
+pub fn load(g: *Gallery, old: *Gallery, name: str) -> *Picture {
+    if g == null { return null }
+    for item in vec.view(g.items) {
+        if item.name == name { return item.picture }
+    }
+    if g.items.len >= 8 || g.pixels >= TOTAL_PIXELS { return null }
+    let tmp = mem.arena()
+    defer mem.release(tmp)
+    if !local_name(tmp, name) { return null }
+    let picture = read(tmp, g, old, name)
+    vec.push(g.items, Entry { name, picture })
+    if picture != null { g.pixels += picture.width * picture.height }
+    picture
+}
+
+pub fn draw(w: *ui.Window, p: *Picture, box: ui.Rect) -> bool {
+    if !p.tried {
+        p.tried = true
+        p.texture = ui.image_rgba(w, p.width, p.height, p.pixels, p.width * p.height * 4)
+    }
+    p.texture.width != 0 && ui.image(w, p.texture, box)
+}
+
+pub fn transfer(old: *Gallery, next: *Gallery) {
+    if old == null || next == null { return }
+    for item in vec.view(next.items) {
+        let p = item.picture
+        if p == null { continue }
+        for prior in vec.view(old.items) {
+            let other = prior.picture
+            if other != null && other.texture.width != 0 && same(p.info, other.info) {
+                p.texture = other.texture
+                other.texture = zeroed(ui.Image)
+                p.tried = true
+                break
+            }
+        }
+    }
+}
+
+pub fn close(w: *ui.Window, g: *Gallery) {
+    if g == null { return }
+    for item in vec.view(g.items) {
+        let p = item.picture
+        if p != null && p.texture.width != 0 { ui.free_image(w, p.texture); }
+    }
+}

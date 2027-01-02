@@ -2,6 +2,33 @@
 
 Ctrl+O로 `examples/hello.jhp`를 열고 Ctrl+N으로 만든 메모에 한 줄을 붙여 넣으세요. Alt+B를 누르고 검색어 없이 Enter를 누르면 방금 열었던 파일로 돌아옵니다. 실행 취소 이력은 탭마다 따로 남습니다.
 
+## Markdown 미리보기
+
+Jem 저장소에서 `jem --markdown-preview . examples/notes.md`를 실행하면 파일
+트리와 미리보기를 함께 볼 수 있습니다. 텍스트 탭에서 **Ctrl+Shift+M**을 누르거나
+상단의 분할 아이콘을 클릭하세요. **Alt+X** → `toggle-markdown-preview`로도
+열고 닫을 수 있습니다. 탭마다 설정을 기억합니다. 구분선을 끌면 너비가 바뀝니다.
+사이드바 오른쪽 공간이 580px보다 좁아지면 미리보기가 잠시 숨겨집니다.
+창을 넓히거나 사이드바를 닫으면 다시 나타납니다.
+
+![왼쪽 파일 트리와 가운데 원문, 오른쪽 Markdown 미리보기](@/markdown-preview.png)
+
+저장하기 전에도 입력한 내용이 반영됩니다. Folio와 같은
+[Markdown 파서](https://github.com/jihoop-lang/markdown)를 사용합니다.
+미리보기는 커서를 따라가며 휠로 따로 스크롤할 수도 있습니다. 문단을 클릭하면
+원문으로, `#heading` 링크를 클릭하면 같은 문서의 해당 제목으로 이동합니다.
+할 일의 체크박스를 누르면 원문도 바뀌며 **Ctrl+Z**로 되돌릴 수 있습니다.
+다른 링크를 누르면 원문에서 해당 위치로 이동합니다. 브라우저는 열지 않습니다.
+
+제목, 인용문, 목록, 강조, 표와 코드 블록을 창 안에 그립니다. 수식은 TeX 표기 그대로
+보여 줍니다. 원문이 1 MiB를 넘거나 파싱 또는 화면 배치 한도에 이르면 **Partial**이
+표시됩니다. 원문 전체는 계속 편집할 수 있습니다.
+파일이 있는 디렉터리 아래의 상대 경로 이미지는 최대 8개까지 표시합니다.
+외부 주소, 절대 경로, 상위 폴더 경로, 심볼릭 링크는 대체 텍스트로 보여 줍니다.
+메모용 버퍼와 안전 모드에서도 대체 텍스트를 사용합니다.
+각 이미지는 4 MiB와 2,097,152픽셀, 전체는 4,194,304픽셀까지 허용합니다.
+움직이는 이미지는 첫 프레임만 표시합니다.
+
 ## 파일 탐색기
 
 현재 폴더를 둘러보려면 `jem .`을 실행하세요. `jem . README.md`는 왼쪽에
@@ -30,7 +57,7 @@ Ctrl+O로 `examples/hello.jhp`를 열고 Ctrl+N으로 만든 메모에 한 줄�
 
 ## 버퍼 찾기와 닫기
 
-`jem [--buffer-title] [--explorer] [--git] [--lsp] [--safe-mode] [--] [DIR] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
+`jem [--buffer-title] [--explorer] [--markdown-preview] [--git] [--lsp] [--safe-mode] [--] [DIR] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
 이름이 하이픈으로 시작하는 파일 앞에는 `--`를 붙이세요. 파일을 지정하지
 않으면 `*scratch*`가 열립니다. 안전 모드에서는 확장이 꺼지고 기본 버퍼와
 터미널은 계속 쓸 수 있습니다. 텍스트 버퍼마다 편집 내용, 커서와 선택 영역,
@@ -45,7 +72,7 @@ Jem의 Wayland 앱 ID는 `io.github.jihoop-lang.jem`이며 기본 창 제목은
 실행 취소하면 사라집니다.
 
 탭에 포인터를 올리면 상태 줄에 파일 경로가 나타납니다. 오른쪽 버튼은
-순서대로 파일 탐색기, 터미널, Git, 버퍼 목록, 명령 목록을 엽니다. 버튼 위에 포인터를
+순서대로 파일 탐색기, Markdown 미리보기, 터미널, Git, 버퍼 목록, 명령 목록을 엽니다. 버튼 위에 포인터를
 올리면 단축키를 볼 수 있습니다. 창이 좁아져도 현재 탭은 계속 보이며
 돋보기 버튼으로 명령 목록을 열 수 있습니다.
 
@@ -59,6 +86,7 @@ Jem의 Wayland 앱 ID는 `io.github.jihoop-lang.jem`이며 기본 창 제목은
 | Ctrl+O | 파일 또는 새 경로 열기 | `open-file` |
 | Ctrl+Tab / Ctrl+Shift+Tab | 다음 또는 이전 버퍼로 순환 | `next-buffer` / `previous-buffer` |
 | Alt+B 또는 Buffers | 이름이나 경로로 찾기 | `switch-buffer` |
+| Ctrl+Shift+M | Markdown 미리보기 표시 전환 | `toggle-markdown-preview` |
 | Alt+E 또는 폴더 | 파일 탐색기 표시 전환 | `toggle-file-explorer` |
 | Alt+G 또는 Git | 실행 폴더와 바로 아래 폴더의 Git 상태 열기 | `workspace-git` |
 | 텍스트와 이미지에서 Ctrl+W, 어디서든 Ctrl+Shift+W 또는 × | 현재 버퍼 닫기 | `kill-buffer` |

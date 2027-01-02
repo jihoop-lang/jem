@@ -6,6 +6,7 @@ import tui
 import jterm
 import "workspace.jhp" as ws
 import "picture.jhp" as picture
+import "markdown.jhp" as mdview
 import libjihoop.linux { os_millis }
 import "tabs.jhp" as tabs
 import "tabs.jhp" { CELL }
@@ -115,32 +116,33 @@ fn glyph(e: *Editor, box: ui.Rect, bytes: *u8, n: i64, role: syntax.Role) -> boo
     ui.cell_text(&e.window, font, box, bytes, n, color)
 }
 
-fn fold_label(e: *Editor, x: i64, y: i64, count: i64, selected: bool, error: bool) -> bool {
+fn fold_label(e: *Editor, x: i64, y: i64, right: i64, count: i64, selected: bool, error: bool) -> bool {
     let s = mem.buffer(e.temp)
     mem.append_string(s, "… ")
     mem.append_int(s, count)
     mem.append_string(s, if count == 1 { " line" } else { " lines" })
     let text = mem.as_c_string(s)
     let width = tui.width(text, s.len) * CELL + 16
-    if x + width > e.window.width - 8 { return true }
+    if x + width > right - 8 { return true }
     let box = ui.rect(x, y + 2, width, CH - 4)
     let color = if error { RED } else if selected { TEXT } else { SECONDARY }
     ui.rounded(&e.window, box, RADIUS, if selected { SELECTION } else { CONTROL }) &&
         label(e, x + 8, y, text, color)
 }
 
-fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
+fn line(e: *Editor, b: *ws.Buffer, area: ui.Rect, y: i64, row: i64, start: i64, end: i64,
         result: *lsp.Result, matches: *doc.Highlights) -> bool {
     let w = &e.window
     let d = &b.d
     let left = text_left(e, b)
+    let right = area.x + area.width
     let active = row == d.row && b == e.buffers.active && e.focused && e.prompt != EXPLORER
     let error = result != null && result.ok && result.error[0] != 0 && result.row == row
     let region = folds.header(&d.folds, row)
     let closed = region != null && region.closed
     let issue = closed && result != null && result.ok && result.error[0] != 0 &&
         result.row > row && result.row <= region.last
-    if active && !ui.fill(w, ui.rect(0, y, w.width, CH), PANEL) { return false }
+    if active && !ui.fill(w, ui.rect(area.x, y, area.width, CH), PANEL) { return false }
     if b.left == 0 && region != null {
         let arrow = if closed { icons.Right } else { icons.Down }
         let color = if issue { RED } else if closed { ACCENT } else { QUIET }
@@ -161,9 +163,9 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
     let bytes = slice_from(data, size)
     let limit = if end < d.size { doc.next(d, end) } else { end }
     if b.left > 0 && p < end && !icons.draw(w, icons.Left, ui.rect(left - 17, y, 16, CH), QUIET) { return false }
-    while p < end && left + (col - b.left) * CW < w.width - 16 {
+    while p < end && left + (col - b.left) * CW < right - 16 {
         let g = doc.glyph(d, p, col)
-        if left + (col - b.left + g.cells) * CW > w.width - 16 { break }
+        if left + (col - b.left + g.cells) * CW > right - 16 { break }
         let role = if colors { syntax.at(&state, bytes, p - start) } else { syntax.Plain }
         if indent && data[p - start] != ' ' && data[p - start] != 9 { indent = false }
         if col >= b.left {
@@ -181,7 +183,7 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
         col += g.cells
         p += g.bytes
     }
-    if p < end && !icons.draw(w, icons.Right, ui.rect(w.width - 16, y, 16, CH), QUIET) { return false }
+    if p < end && !icons.draw(w, icons.Right, ui.rect(right - 16, y, 16, CH), QUIET) { return false }
     if p == end && col >= b.left {
         let x = left + (col - b.left) * CW
         let selected = end >= doc.first(d) && end < doc.last(d)
@@ -193,16 +195,16 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
         let x = left + (if col > b.left { col - b.left + 1 } else { 1 }) * CW
         let selected = d.mark != d.point && doc.last(d) > end &&
             (region.after < 0 || doc.first(d) < region.after)
-        if !fold_label(e, x, y, region.last - row, selected, issue) { return false }
+        if !fold_label(e, x, y, right, region.last - row, selected, issue) { return false }
     }
     if active && e.prompt == 0 {
         let x = left + (doc.column(d) - b.left) * CW
-        if x >= left && x < w.width && !cursor(e, x, y, CW, e.fonts.regular) { return false }
+        if x >= left && x < right && !cursor(e, x, y, CW, e.fonts.regular) { return false }
     }
     true
 }
 
-fn document(e: *Editor, b: *ws.Buffer) -> bool {
+fn document(e: *Editor, b: *ws.Buffer, source: ui.Rect) -> bool {
     let w = &e.window
     if b.image != null {
         let area = image_area(e)
@@ -212,6 +214,7 @@ fn document(e: *Editor, b: *ws.Buffer) -> bool {
         }
         return true
     }
+    if !ui.clip(w, source) { return false }
     reveal(e, b)
     let result = if b == e.buffers.active { lsp.report(&e.language, &e.buffers) } else { null }
     let query = if (!search_prompt(e.prompt) && e.prompt != OPEN_SEARCH) || e.prompt_error != null { null }
@@ -220,12 +223,21 @@ fn document(e: *Editor, b: *ws.Buffer) -> bool {
     var pos = doc.Line { offset: b.top, row: b.line }
     for i in 0..rows(e) {
         let end = doc.finish(&b.d, pos.offset)
-        if !line(e, b, TOP + i * CH, pos.row, pos.offset, end, result, &matches) { return false }
+        if !line(e, b, source, TOP + i * CH, pos.row, pos.offset, end, result, &matches) { return false }
         let previous = pos.row
         if !doc.below(&b.d, &pos, end) { break }
         if pos.row > previous + 1 { doc.resume_highlights(&matches, &b.d, pos.offset) }
     }
-    true
+    ui.unclip(w)
+}
+
+fn preview_pane(e: *Editor, b: *ws.Buffer, area: ui.Rect) -> bool {
+    let w = &e.window
+    let path = if e.safe { null } else { b.file.path }
+    let x = if e.focused && e.hovering { e.pointer_x } else { -1 }
+    let hot = pointed(e, pane.preview_grip(area)) || e.sides.press.action == pane.ResizePreview
+    mdview.draw(&e.preview, &b.markdown, &b.d, path, w, area, &e.fonts, e.regular, e.bold, x, e.pointer_y) &&
+        ui.fill(w, ui.rect(area.x, area.y, if hot { 2 } else { 1 }, area.height), if hot { ACCENT } else { RULE })
 }
 
 pub fn draw(e: *Editor) -> bool {
@@ -235,7 +247,9 @@ pub fn draw(e: *Editor) -> bool {
     let shell = visible(e, true)
     if !ui.clear(w, CANVAS) || !header(e) { return false }
     if e.prompt == GIT || e.prompt == MESSAGE { return git_view(e) && footer(e) && ui.present(w) }
-    if b != null && !document(e, b) { return false }
+    let g = panes(e)
+    if b != null && !document(e, b, g.source) { return false }
+    if g.preview.width > 0 && !preview_pane(e, b, g.preview) { return false }
     if shell != null {
         if split(e) && !panel_bar(e, shell) { return false }
         if !jterm.paint(shell.terminal) { return false }

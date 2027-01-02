@@ -4,6 +4,7 @@ import "buffer.jhp" as doc
 import "folds.jhp" as folds
 import "files.jhp" as files
 import "picture.jhp" as picture
+import "markdown.jhp" as mdview
 import image as codec
 import jterm
 import tui
@@ -15,7 +16,7 @@ import std.string { view }
 pub struct Buffer {
     storage: *mem.Arena, title: *mem.Buffer, custom: bool, visited: i64
     d: doc.Doc, file: files.File, terminal: *jterm.Terminal, program: **u8
-    image: *picture.Picture, query: *mem.Buffer
+    image: *picture.Picture, query: *mem.Buffer, markdown: mdview.View
     top: i64, line: i64, left: i64, scroll: i64, follow: bool
 }
 

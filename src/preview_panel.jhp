@@ -1,0 +1,67 @@
+// Included by editor.jhp. The preview belongs to the document even
+// while a terminal has focus. Resizing or hiding it never sends input.
+fn toggle_preview(e: *Editor, b: *ws.Buffer) {
+    b.markdown.enabled = !b.markdown.enabled
+    b.follow = true
+    if b.markdown.enabled && panes(e).preview.width == 0 {
+        e.notice = "Widen the window to show the preview"
+    }
+    e.dirty = true
+}
+
+fn preview_pressed(e: *Editor) -> bool {
+    let action = e.sides.press.action
+    action == pane.ResizePreview || action == pane.ClosePreview || action == pane.ClickPreview
+}
+
+fn preview_click(e: *Editor, area: ui.Rect, x: i64, y: i64) -> bool {
+    if area.width == 0 { return false }
+    let p = &e.sides
+    if ui.contains(pane.preview_grip(area), x, y) {
+        p.press.action = pane.ResizePreview
+        p.grab = x - area.x
+        return true
+    }
+    if !ui.contains(area, x, y) { return false }
+    let close = ui.contains(mdview.close_button(area), x, y)
+    let b = visible(e, false)
+    // The user must have seen this version at both press and release.
+    if !close && (y < area.y + mdview.HEADER || e.pending.len != 0 || e.paste_id != 0 ||
+       !mdview.current(&e.preview, &b.markdown, &b.d, area)) { return true }
+    p.press.action = if close { pane.ClosePreview } else { pane.ClickPreview }
+    p.press.index = b.d.id
+    p.generation = b.d.version
+    p.grab = x
+    p.press_y = y
+    true
+}
+
+fn preview_drag(e: *Editor, x: i64) {
+    let width = e.window.width
+    let target = width - x + e.sides.grab
+    e.sides.right = pane.preview_width(width - sidebar_width(e), if target == 0 { 1 } else { target })
+    visible(e, false).follow = true
+    e.dirty = true
+}
+
+fn preview_release(e: *Editor, x: i64, y: i64) {
+    let p = &e.sides
+    let start = p.press
+    p.press = zeroed(pane.SideHit)
+    e.dirty = true
+    if start.action == pane.ResizePreview { return }
+    let b = visible(e, false)
+    let area = panes(e).preview
+    if b == null || start.index != b.d.id || !ui.contains(area, x, y) { return }
+    if start.action == pane.ClosePreview {
+        if ui.contains(mdview.close_button(area), x, y) { toggle_preview(e, b) }
+        return
+    }
+    if e.pending.len != 0 || e.paste_id != 0 || p.generation != b.d.version ||
+       x < p.grab - 4 || x > p.grab + 4 || y < p.press_y - 4 || y > p.press_y + 4 { return }
+    if mdview.click(&e.preview, &b.markdown, &b.d, area, p.grab, p.press_y) {
+        if e.buffers.active != b { select_buffer(e, b) }
+        lsp.dismiss(&e.language)
+        b.follow = true
+    }
+}

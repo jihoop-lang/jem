@@ -1,0 +1,85 @@
+// Heading IDs are editor navigation policy, separate from Markdown syntax.
+// Use visible text, including inline code, link labels and image alt text.
+import markdown as md
+import std.arena as mem
+import std.bytes { ascii_digit, ascii_lower, ascii_space }
+import std.hashmap
+import std.option { value_or }
+import std.string
+import std.text { casefold_nfc }
+
+pub struct Heading { source: i64, top: i64, private suffix: i64 }
+pub struct Index { private entries: *hashmap.Map([]u8, *Heading) }
+
+pub fn find(index: *Index, name: str) -> *Heading {
+    if name.len == 0 || index.entries == null { return null }
+    value_or(hashmap.get(index.entries, name), null)
+}
+
+fn label(b: *mem.Buffer, first: *md.Node) {
+    var n = first
+    while n != null {
+        if n.kind == md.SoftBreak || n.kind == md.HardBreak { mem.push(b, ' ') }
+        else if n.kind == md.Text || n.kind == md.Code || n.kind == md.Math { string.append(b, n.text) }
+        else { label(b, n.first) }
+        n = n.next
+    }
+}
+
+fn slug(a: *mem.Arena, text: str) -> str {
+    let out = mem.buffer(a)
+    var space = false
+    for c in casefold_nfc(a, text) {
+        if ascii_space(c) { space = out.len != 0; continue }
+        if c < 128 && !(c >= 'a' && c <= 'z') && !ascii_digit(c) && c != '-' && c != '_' { continue }
+        if space { mem.push(out, '-'); space = false }
+        mem.push(out, c as i64)
+    }
+    str(string.view(out))
+}
+
+pub fn add(a: *mem.Arena, index: *Index, n: *md.Node, top: i64) {
+    let text = mem.buffer(a)
+    label(text, n.first)
+    let base = slug(a, str(string.view(text)))
+    if base.len == 0 { return }
+    if index.entries == null { index.entries = hashmap.new([]u8, *Heading, a, string.hash, string.equal) }
+    var id = base
+    let first = find(index, base)
+    if first != null {
+        // Resume from the last suffix, skipping explicit IDs like "part-1".
+        while find(index, id) != null {
+            first.suffix += 1
+            id = format(a, f"{base}-{first.suffix}")
+        }
+    }
+    let h = mem.alloc_one(Heading, a)
+    h.source = n.inner_start
+    h.top = top
+    hashmap.put(index.entries, id, h);
+}
+
+fn hex(c: u8) -> i64 {
+    if ascii_digit(c) { return (c - '0') as i64 }
+    let lower = ascii_lower(c)
+    if lower >= 'a' && lower <= 'f' { return ((lower - 'a') as i64) + 10 }
+    -1
+}
+
+// Ignore all URLs except same-document references. Accept both raw and
+// percent-encoded UTF-8 so Korean TOC links work when copied from a URL.
+pub fn fragment(a: *mem.Arena, dest: str) -> str {
+    if dest.len <= 1 || dest[0] != '#' { return "" }
+    let b = mem.buffer(a)
+    var i = 1
+    while i >= 0 && i < dest.len {
+        if dest[i] != '%' { mem.push(b, dest[i] as i64); i += 1; continue }
+        if i + 1 < 0 || i + 1 >= dest.len || i + 2 < 0 || i + 2 >= dest.len { return "" }
+        let high = hex(dest[i + 1])
+        let low = hex(dest[i + 2])
+        if high < 0 || low < 0 { return "" }
+        mem.push(b, high * 16 + low)
+        i += 3
+    }
+    slug(a, str(string.view(b)))
+}
