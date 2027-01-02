@@ -2,6 +2,8 @@
 import gui as ui
 import "tabs.jhp" as tabs
 import "explorer.jhp" as explorer
+import "outline_panel.jhp" as outline
+import "buffer.jhp" as doc
 
 pub const TREE_HEADER = 34
 pub const TREE_ROW = 26
@@ -18,7 +20,9 @@ pub type SideAction = Idle | ResizeTree | DragThumb | Browse | Dotfiles | Refres
 pub struct SideHit { action: SideAction, index: i64 }
 pub struct Sides {
     width: i64, right: i64, press: SideHit, generation: i64, grab: i64, press_y: i64
+    panel: outline.State
 }
+pub struct Sidebar { files: bool, top: i64, count: i64, thumb: ui.Rect }
 
 pub fn sidebar_width(width: i64, desired: i64) -> i64 {
     let side = if desired == 0 { TREE_DEFAULT } else { desired }
@@ -57,18 +61,29 @@ pub fn layout(width: i64, height: i64, left: i64, right: i64, bar: i64, divider:
     }
 }
 
-pub fn thumb(g: Panes, t: *explorer.Tree) -> ui.Rect {
-    let count = t.rows.len
+fn scrollbar(g: Panes, top: i64, count: i64) -> ui.Rect {
     let remaining = count - g.rows
     if count <= 0 || remaining <= 0 { return zeroed(ui.Rect) }
     let track = g.rows * TREE_ROW
     var height = track * g.rows / count
     if height < 24 { height = 24 }
-    let start = t.top * (track - height) / remaining
+    let start = top * (track - height) / remaining
     ui.rect(g.sidebar.width - 10, tabs.HEIGHT + TREE_HEADER + start, 5, height)
 }
 
-pub fn hit(g: Panes, t: *explorer.Tree, x: i64, y: i64) -> SideHit {
+pub fn thumb(g: Panes, t: *explorer.Tree) -> ui.Rect { scrollbar(g, t.top, t.rows.len) }
+
+// Hide stale targets from hit testing and drawing at the same time.
+pub fn sidebar(g: Panes, s: *Sides, t: *explorer.Tree, d: *doc.Doc) -> Sidebar {
+    let p = &s.panel
+    if p.storage == null {
+        return Sidebar { files: true, top: t.top, count: t.rows.len, thumb: thumb(g, t) }
+    }
+    let count = if outline.current(p, d) { p.rows.len } else { 0 }
+    Sidebar { files: false, top: p.top, count, thumb: scrollbar(g, p.top, count) }
+}
+
+pub fn hit(g: Panes, side: Sidebar, x: i64, y: i64) -> SideHit {
     var result = zeroed(SideHit)
     if y < g.sidebar.y || y >= g.sidebar.y + g.sidebar.height { return result }
     let width = g.sidebar.width
@@ -77,12 +92,12 @@ pub fn hit(g: Panes, t: *explorer.Tree, x: i64, y: i64) -> SideHit {
     else if y < tabs.HEIGHT + TREE_HEADER {
         if x >= width - 4 - TREE_BUTTON { result.action = CloseTree }
         else if x >= width - 4 - 2 * TREE_BUTTON { result.action = RefreshTree }
-        else if x >= width - 4 - 3 * TREE_BUTTON { result.action = Dotfiles }
-    } else if x >= width - 13 && thumb(g, t).height > 0 { result.action = DragThumb }
+        else if side.files && x >= width - 4 - 3 * TREE_BUTTON { result.action = Dotfiles }
+    } else if x >= width - 13 && side.thumb.height > 0 { result.action = DragThumb }
     else {
         let row = (y - tabs.HEIGHT - TREE_HEADER) / TREE_ROW
-        let index = t.top + row
-        if row < g.rows && index >= 0 && index < t.rows.len {
+        let index = side.top + row
+        if row < g.rows && index >= 0 && index < side.count {
             result.action = Browse
             result.index = index
         }

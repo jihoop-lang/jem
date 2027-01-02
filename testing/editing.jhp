@@ -20,6 +20,7 @@ pub fn editor(a: *mem.Arena) -> *ed.Editor {
 }
 
 pub fn finish(e: *ed.Editor) {
+    ed.close_panel(e)
     explorer.close(&e.tree)
     mdview.close(&e.preview)
     ed.release_picker(e)

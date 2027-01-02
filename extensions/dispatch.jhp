@@ -21,7 +21,14 @@ fn respond(j: *Editor, a: *mem.Arena) -> bool {
     let header = receive(a, request.SIZE)
     if header == null { return false }
     let h = request.decode(header)
-    if h.name_size > 80 || h.path_size >= 4096 || h.text_size > 65536 { return false }
+    if h.name_size > 80 || h.path_size >= 4096 || h.text_size > request.BUFFER_LIMIT { return false }
+    let extra = receive(a, request.EXTRA)
+    if extra == null { return false }
+    let d = request.positions(extra)
+    if d.mode_size > 80 || d.event_size > 80 { return false }
+    let mode = receive(a, d.mode_size)
+    let event = receive(a, d.event_size)
+    if mode == null || event == null { return false }
     let name = receive(a, h.name_size)
     let path = receive(a, h.path_size)
     let text = receive(a, h.text_size)
@@ -29,10 +36,15 @@ fn respond(j: *Editor, a: *mem.Arena) -> bool {
     var c = Context {
         mem: a, editor: j, compiler: j.compiler, text: str(text), path: str(path),
         buffer_id: h.buffer_id, line: h.line, selected: h.selected, modified: h.modified,
+        point: d.point, mark: d.mark, start: d.start, version: d.version,
+        mode: str(mode), event: str(event),
         newline: if h.crlf { "\r\n" } else { "\n" },
     }
-    var result = invoke(&c, str(name), c.text)
-    if result.text.len > 65536 || (result.kind != 'T' && contains(result.text, "\0")) {
+    let cmd = find_command(j, str(name))
+    var result = if cmd == null { failed() } else { cmd.callback(&c) }
+    let change = result.kind == 'E' || result.kind == 'I'
+    let limit = if cmd != null && cmd.whole && change { request.BUFFER_LIMIT } else { 65536 }
+    if result.text.len > limit || (result.kind != 'T' && result.kind != 'P' && contains(result.text, "\0")) {
         result = failed()
     }
     let reply = mem.buffer(a)
@@ -45,14 +57,31 @@ fn respond(j: *Editor, a: *mem.Arena) -> bool {
 fn dispatch(j: *Editor) {
     let a = mem.arena()
     let ready = mem.buffer(a)
+    append(ready, "@context 1\n")
+    for i in 0..j.modes.len {
+        if i >= j.types { break }
+        let m = j.modes[i]
+        append(ready, format(a, f"@mode {m.suffix} {m.name}\n"))
+    }
+    for i in 0..j.hooks.len {
+        if i >= j.events { break }
+        let h = j.hooks[i]
+        if find_command(j, h.name) == null { fatal("hook refers to an unknown command") }
+        append(ready, format(a, f"@hook {h.scope} {h.event} {h.name}\n"))
+    }
     for i in 0..j.bindings.len {
         if i >= j.keys { break }
         let binding = j.bindings[i]
-        append(ready, format(a, f"@key {binding.key} {binding.name}\n"))
+        if binding.second.len > 0 {
+            append(ready, format(a, f"@chord {binding.scope} {binding.first} {binding.second} {binding.name}\n"))
+        } else if binding.scope != "*" {
+            append(ready, format(a, f"@local {binding.scope} {binding.first} {binding.name}\n"))
+        } else { append(ready, format(a, f"@key {binding.first} {binding.name}\n")) }
     }
     for i in 0..j.commands.len {
         if i >= j.count { break }
-        append(ready, format(a, f"@command {j.commands[i].name}\n"))
+        let prefix = if j.commands[i].whole { "@buffer" } else { "@command" }
+        append(ready, format(a, f"{prefix} {j.commands[i].name}\n"))
     }
     append(ready, "@ready\n")
     if write_all(4, ready.data, ready.len) {

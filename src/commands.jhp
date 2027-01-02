@@ -3,7 +3,7 @@
 import gui as ui
 import std.arena as mem
 import "extensions.jhp" as ext
-import std.bytes { equal, has_prefix }
+import std.bytes { equal, has_prefix, length }
 
 fn common(i: i64) -> *u8 {
     var names: [16]*u8 = ["new-buffer", "switch-buffer", "next-buffer", "previous-buffer", "kill-buffer",
@@ -65,19 +65,56 @@ pub fn palette(term: bool, c: u8, mods: i64) -> bool {
     (mods == ui.ALT && c == 'x') || (!term && mods == ui.CTRL && c == 'p')
 }
 
+// Encode only the strokes accepted by bind() into a six-byte buffer.
+pub fn stroke(key: *u8, c: u8, mods: i64) -> bool {
+    if c < 'a' || c > 'z' { return false }
+    key[0] = if mods == ui.ALT { 'M' } else { 'C' }
+    key[1] = '-'
+    if mods == ui.CTRL || mods == ui.ALT { key[2] = c; key[3] = 0; return true }
+    if mods != (ui.CTRL | ui.SHIFT) { return false }
+    key[2] = 'S'
+    key[3] = '-'
+    key[4] = c
+    key[5] = 0
+    true
+}
+
+fn key_label(s: *mem.Buffer, key: *u8) {
+    let n = length(key)
+    if n < 3 { return }
+    mem.append_string(s, if key[0] == 'M' { "Alt+" } else if n == 5 { "Ctrl+Shift+" } else { "Ctrl+" })
+    mem.push(s, (key[n - 1] as i64) - 32)
+}
+
+// Display only completions that resolve in the current mode.
+pub fn prefix_hint(a: *mem.Arena, m: *ext.Map, first: *u8) -> *u8 {
+    let s = mem.buffer(a)
+    key_label(s, first)
+    mem.append_string(s, " …    Esc Cancel")
+    for i in 0..m.keys.len {
+        if i >= m.count { break }
+        let second = ext.second_key(m, i)
+        if second == null || !equal(m.keys[i], first) { continue }
+        if ext.chord(m, first, second) != m.names[i] { continue }
+        mem.append_string(s, "    ")
+        key_label(s, second)
+        mem.append_string(s, " ")
+        mem.append_string(s, m.names[i])
+    }
+    mem.as_c_string(s)
+}
+
 pub fn shortcut(m: *ext.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
     if palette(term, c, mods) { return null }
     if code == 9 && mods == ui.CTRL { return "next-buffer" }
     if code == 9 && mods == (ui.CTRL | ui.SHIFT) { return "previous-buffer" }
     if code == 96 && mods == ui.CTRL { return "terminal" }
     if (code == 96 || code == 126) && mods == (ui.CTRL | ui.SHIFT) { return "toggle-terminal-panel" }
-    var key: [6]u8 = ['C', '-', 'S', '-', c, 0]
-    if mods == ui.CTRL || mods == ui.ALT {
-        if mods == ui.ALT { key[0] = 'M' }
-        key[2] = c
-        key[3] = 0
-    } else if mods != (ui.CTRL | ui.SHIFT) { return null }
-    let bound = ext.lookup(m, &key[0])
+    if mods != ui.CTRL && mods != ui.ALT && mods != (ui.CTRL | ui.SHIFT) { return null }
+    var key = zeroed([6]u8)
+    let letter = stroke(&key[0], c, mods)
+    if !term && letter && ext.prefix(m, &key[0]) { return null }
+    let bound = if letter { ext.lookup(m, &key[0]) } else { null }
     if bound != null && (!term || buffer_command(bound)) { return bound }
     if mods == ui.ALT && c == 'b' { return "switch-buffer" }
     if mods == ui.ALT && c == 'e' { return "toggle-file-explorer" }
@@ -145,6 +182,17 @@ pub fn binding(a: *mem.Arena, m: *ext.Map, term: bool, name: *u8) -> *u8 {
         }
     }
     if term { return "" }
+    for i in 0..m.keys.len {
+        if i >= m.count { break }
+        let second = ext.second_key(m, i)
+        if second == null || !equal(m.names[i], name) { continue }
+        if ext.chord(m, m.keys[i], second) != m.names[i] { continue }
+        let s = mem.buffer(a)
+        key_label(s, m.keys[i])
+        mem.push(s, ' ')
+        key_label(s, second)
+        return mem.as_c_string(s)
+    }
     if equal(name, "indent-lines") { return "Tab (selection)" }
     if equal(name, "unindent-lines") { return "Shift+Tab" }
     if equal(name, "fold-region") { return "Ctrl+[" }

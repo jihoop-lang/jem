@@ -7,8 +7,10 @@ pub fn build(ctx: *Context, dest: str) {
     let a = ctx.mem
     executable(ctx, "src/main.jhp", format(a, f"{dest}/bin/jem"))
     let gui = trim(capture(ctx, [ctx.compiler, "path", "gui"]))
+    let markdown = trim(capture(ctx, [ctx.compiler, "path", "markdown"]))
     run(ctx, ["ln", "-sfnT", format(a, f"{gui}/assets"), format(a, f"{dest}/assets")])
     run(ctx, ["ln", "-sfnT", format(a, f"{ctx.root}/extensions"), format(a, f"{dest}/extensions")])
+    run(ctx, ["ln", "-sfnT", format(a, f"{markdown}/src"), format(a, f"{dest}/markdown")])
     run(ctx, ["ln", "-sfnT", ctx.compiler, format(a, f"{dest}/bin/jihoop")])
     run(ctx, ["ln", "-sfnT", "bin/jem", format(a, f"{dest}/jem")])
 }

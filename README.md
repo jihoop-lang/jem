@@ -93,6 +93,24 @@ fall back to labels, as do images in scratch buffers and safe mode.
 Each file is limited to 4 MiB and 2,097,152 pixels, with a combined limit of
 4,194,304 pixels. Animated images show their first frame.
 
+### Document outline
+
+Try [the coffee recipe](examples/outline.md) with `jem --markdown-preview examples/outline.md`.
+With extensions enabled, use **Ctrl+Shift+O** in a `.md` or `.markdown`
+tab to open the document outline. **Alt+X** → `markdown-outline` works
+in any text tab. The [outline extension](extensions/outline.jhp) reads the
+current buffer, including unsaved headings, through the same parser as the
+preview. It ignores headings inside fenced code.
+
+![A Markdown outline, the source and the live preview](examples/markdown-outline.png)
+
+Use **↑** and **↓** or **J** and **K** to move. **←** selects the parent
+and **→** the first child. **Enter**, **Space** or a click jumps to the
+source. **Alt+Left** goes back. **Esc** or **Tab** returns focus to the text.
+After editing, click the panel title and press **R** to refresh, or run the
+command again. **Q** or **×** restores the previous sidebar. **Alt+E** switches
+to the file tree.
+
 ## File explorer
 
 Run `jem .` to browse the current folder. Use `jem . README.md` to keep a
@@ -511,6 +529,61 @@ Bind built-in or extension commands to `C-`, `C-S-` or `M-` followed by
 a lowercase ASCII letter. `M-x`, `C-p` and `C-g` are reserved. Later
 bindings to the same key take precedence. See the [defaults](extensions/defaults.jhp).
 
+### Modes, key sequences and hooks
+
+Try [the writing example](examples/writing.jhp) alongside
+[notes.md](examples/notes.md). Check the example with
+`out/jem --check-config examples/writing.jhp`. Then open the two files,
+select the entire example, press **Ctrl+Enter** and switch to the notes.
+Press **Alt+M**, release it and press **Alt+T** for a list of unfinished
+tasks. **Alt+M** then **Alt+P** toggles the preview. Save to see a task count.
+
+```jihoop
+mode(jem, "markdown", [".mdown"])
+bind_mode(jem, "markdown", "M-m M-o", "markdown-outline")
+command(jem, "saved-line", fn c => message(format(c.mem, f"Saved at line {c.line}")))
+on_mode(jem, "markdown", "after-save", "saved-line")
+```
+
+The built-in modes are `markdown` for `.md` and `.markdown`, `jihoop` for
+`.jhp` and `text` otherwise. Mode detection uses the longest matching
+suffix, ignoring ASCII case. The last declaration wins a tie. A mode-local
+binding takes precedence over a global one, including all continuations of
+the first key. Both `bind` and `bind_mode` accept one or two strokes. The
+status bar lists continuations. Cancel with **Esc** or **Ctrl+G**.
+
+Use `on(jem, event, name)` for all modes or `on_mode` to restrict a hook
+to one mode. Register a named extension command for each handler.
+
+| Event | When it runs |
+| --- | --- |
+| `file-opened` | The first time a named text buffer is active with extensions ready |
+| `buffer-enter` | After selecting a text tab or successfully loading the configuration |
+| `after-save` | After a successful write of the active text tab, including Save As and Save All |
+
+Jem coalesces pending events for the active tab and runs handlers in order
+when the editor is ready. Switching tabs retires pending work. A hook can
+return an edit, message or navigation panel. Jem rejects terminal requests
+from hooks. The configuration itself runs with your user permissions.
+
+### Whole buffers and navigation panels
+
+Use `buffer_command(jem, name, callback)` to receive the whole unsaved
+buffer in `c.text`. Then `edit` replaces the full snapshot in one undo step.
+`insert` still acts at the cursor or selection. The worker provides
+`markdown.parse(c.mem, c.text)` for navigating the document tree.
+
+- `c.point`, `c.mark` and `c.start` are zero-based UTF-8 byte offsets in the
+  buffer for the cursor, selection anchor and beginning of `c.text`.
+  Both bytes of CRLF count. `c.version` is the document revision.
+- `c.mode` names the active file mode. `c.event` is the hook name or an
+  empty string for a direct invocation.
+- Create `var p = panel(c.mem, "Bookmarks")`, call
+  `row(&p, label, depth, offset)` for each target and return `show(&p)`.
+  Use nonempty single-line UTF-8 labels without control characters.
+  Depth runs from 0 to 32. Each target must be a valid cursor position.
+  A stale panel cannot jump until refreshed.
+
 ### Reload the keymap
 
 Jem starts a fresh `jihoop run --offline -` child with the defaults,
@@ -519,9 +592,12 @@ state. A failed load leaves the old keymap available. The status dot at
 the bottom left is gold during a job, green when ready and gray without
 a worker. Safe mode hides it.
 
-Jem runs one command at a time. It accepts up to 128 registrations including
-bindings. Names contain 1 to 80 printable non-space ASCII bytes. The init
-file, command input and reply are each limited to 64 KiB. **Ctrl+G** cancels
+Jem runs one command at a time and accepts 128 registrations in total,
+including defaults, keys, suffixes and hooks. Names contain 1 to 80 printable
+non-space ASCII bytes. The init file, ordinary command input and replies
+each fit in 64 KiB. Whole-buffer commands can receive and return up to
+8 MiB of editable text. Panels, messages and terminal arguments keep the
+64 KiB limit. **Ctrl+G** cancels
 a busy command. After cancellation or a three-second timeout, reload with
 **F5**.
 
@@ -760,6 +836,9 @@ method and field names.
   changed. Compiler errors and slow callbacks leave keyboard input available.
 
 ## Focused verification
+
+Use `jihoop test --offline modes panels extensions` for user settings and
+`jihoop test --offline outline_ui` for the packaged outline on private jway.
 
 Run `jihoop test --offline markdown` for layout and navigation. On a private
 jway display, run `jihoop test --offline markdown_ui explorer_ui/preview`.

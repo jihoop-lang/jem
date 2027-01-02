@@ -2,17 +2,26 @@
 // the original path and identity when opening an entry.
 import "explorer.jhp" as explorer
 import "panes.jhp" as pane
+import "outline_panel.jhp" as outline
 import "path_label.jhp" { display as path_label }
 
 fn tree_hint(e: *Editor) -> *u8 {
-    let hit = pane.hit(panes(e), &e.tree, e.pointer_x, e.pointer_y)
+    let g = panes(e)
+    let side = pane.sidebar(g, &e.sides, &e.tree, &e.buffers.active.d)
+    let hit = pane.hit(g, side, e.pointer_x, e.pointer_y)
     match hit.action {
-        pane.CloseTree => action_hint(e, "Hide files", "toggle-file-explorer")
-        pane.RefreshTree => "Refresh files    R"
+        pane.CloseTree => if side.files { action_hint(e, "Hide files", "toggle-file-explorer") }
+            else { "Close panel    Q" }
+        pane.RefreshTree => if side.files { "Refresh files    R" } else { "Refresh panel    R" }
         pane.Dotfiles => if e.tree.hidden { "Hide dotfiles    ." } else { "Show dotfiles    ." }
-        pane.ResizeTree => "Drag to resize files"
+        pane.ResizeTree => "Drag to resize sidebar"
         pane.Browse => {
             let i = hit.index
+            if !side.files {
+                let targets = e.sides.panel.rows
+                if i < 0 || i >= targets.len { return null }
+                return mem.join(e.temp, "Jump to ", targets[i].label)
+            }
             let rows = e.tree.rows
             if i < 0 || i >= rows.len { return null }
             let row = rows[i]
@@ -25,6 +34,14 @@ fn tree_hint(e: *Editor) -> *u8 {
 
 fn tree_footer(e: *Editor, x: i64, y: i64) -> bool {
     let w = e.window.width
+    if e.sides.panel.storage != null {
+        let hint = if !outline.current(&e.sides.panel, &e.buffers.active.d) {
+            "R  Refresh    Q  Close    Esc  Editor"
+        } else if w >= 690 {
+            "↑ ↓  Move    ← →  Parent / child    Enter  Jump    R  Refresh    Q  Close    Esc  Editor"
+        } else { "Enter  Jump    R  Refresh    Q  Close    Esc  Editor" }
+        return clipped(e, x, y, w - x - 14, hint, SECONDARY)
+    }
     if e.tree.warning != null && e.tree.rows.len != 0 {
         return clipped(e, x, y, w - x - 14, e.tree.warning, YELLOW)
     }
@@ -45,14 +62,44 @@ fn tree_header(e: *Editor, width: i64, hot: pane.SideHit) -> bool {
     let w = &e.window
     let y = tabs.HEIGHT
     let size = pane.TREE_BUTTON
-    let controls = width - 4 - 3 * size
-    let title = tabs.shorten(e.temp, e.tree.title, (controls - 20) / CELL, false)
-    let busy = explorer.busy(&e.tree)
+    let p = &e.sides.panel
+    let files = p.storage == null
+    let refresh = width - 4 - 2 * size
+    let end = if files { refresh - size } else { refresh }
+    let title = tabs.shorten(e.temp, if files { e.tree.title } else { p.title }, (end - 20) / CELL, false)
+    let busy = if files { explorer.busy(&e.tree) } else { !outline.current(p, &e.buffers.active.d) }
     cells(e, 12, y + (pane.TREE_HEADER - CH) / 2, title, TEXT, e.strong) &&
-        tree_control(e, controls, icons.More, hot.action == pane.Dotfiles, e.tree.hidden) &&
-        tree_control(e, controls + size, icons.Refresh, hot.action == pane.RefreshTree, busy) &&
-        tree_control(e, controls + 2 * size, icons.Close, hot.action == pane.CloseTree, false) &&
+        (!files || tree_control(e, end, icons.More, hot.action == pane.Dotfiles, e.tree.hidden)) &&
+        tree_control(e, refresh, icons.Refresh, hot.action == pane.RefreshTree, busy) &&
+        tree_control(e, refresh + size, icons.Close, hot.action == pane.CloseTree, false) &&
         ui.fill(w, ui.rect(0, y + pane.TREE_HEADER - 1, width, 1), RULE)
+}
+
+fn side_row(e: *Editor, width: i64, y: i64, depth: i64, selected: bool, hot: bool, current: bool) -> bool {
+    let w = &e.window
+    let h = pane.TREE_ROW
+    if selected || hot || current {
+        let bg = if selected { SELECTION } else if hot { HOVER } else { CONTROL }
+        if !ui.fill(w, ui.rect(0, y, width - 1, h), bg) { return false }
+        if selected && !ui.fill(w, ui.rect(0, y, 2, h), if e.focused { ACCENT } else { QUIET }) { return false }
+    }
+    for i in 0..depth {
+        if !ui.fill(w, ui.rect(15 + i * 14, y, 1, h), RULE) { return false }
+    }
+    true
+}
+
+fn panel_row(e: *Editor, row: outline.Row, width: i64, y: i64, index: i64, hot: bool, current: bool) -> bool {
+    let selected = e.prompt == EXPLORER && index == e.sides.panel.index
+    let depth = if row.depth * 14 > width - 110 { (width - 110) / 14 } else { row.depth }
+    if !side_row(e, width, y, depth, selected, hot, current) { return false }
+    let x = 15 + depth * 14
+    let color = if current { ACCENT } else if selected || hot { TEXT } else if depth == 0 { BLUE } else { QUIET }
+    let r = if current || depth == 0 { 3 } else { 2 }
+    if !ui.rounded(&e.window, ui.rect(x - r, y + pane.TREE_ROW / 2 - r, r * 2, r * 2), r, color) { return false }
+    let title = tabs.shorten(e.temp, row.label, (width - x - 27) / CELL, false)
+    let ink = if selected || current || hot || depth == 0 { TEXT } else { SECONDARY }
+    cells(e, x + 11, y + (pane.TREE_ROW - CH) / 2, title, ink, if current || depth == 0 { e.strong } else { e.small })
 }
 
 fn tree_row(e: *Editor, row: *explorer.Row, width: i64, y: i64, index: i64, hot: bool) -> bool {
@@ -60,16 +107,9 @@ fn tree_row(e: *Editor, row: *explorer.Row, width: i64, y: i64, index: i64, hot:
     let h = pane.TREE_ROW
     let current = index == e.tree.current
     let selected = e.prompt == EXPLORER && index == e.tree.index
-    if selected || hot || current {
-        let bg = if selected { SELECTION } else if hot { HOVER } else { CONTROL }
-        if !ui.fill(w, ui.rect(0, y, width - 1, h), bg) { return false }
-        if selected && !ui.fill(w, ui.rect(0, y, 2, h), if e.focused { ACCENT } else { QUIET }) { return false }
-    }
     // Keep a readable basename even in a deep, narrow tree.
     let depth = if row.depth * 14 > width - 124 { (width - 124) / 14 } else { row.depth }
-    for i in 0..depth {
-        if !ui.fill(w, ui.rect(15 + i * 14, y, 1, h), RULE) { return false }
-    }
+    if !side_row(e, width, y, depth, selected, hot, current) { return false }
     let x = 6 + depth * 14
     if row.directory {
         let arrow = if row.expanded { icons.Down } else { icons.Right }
@@ -107,24 +147,38 @@ fn file_explorer(e: *Editor) -> bool {
     let t = &e.tree
     let w = &e.window
     let g = panes(e)
+    let p = &e.sides.panel
+    let d = &e.buffers.active.d
+    let side = pane.sidebar(g, &e.sides, t, d)
     let width = g.sidebar.width
     let enabled = e.hovering && e.focused && !e.dragging && !e.terminal_drag && (e.prompt == 0 || e.prompt == EXPLORER)
-    let hot = if enabled { pane.hit(g, t, e.pointer_x, e.pointer_y) } else { zeroed(pane.SideHit) }
+    let hot = if enabled { pane.hit(g, side, e.pointer_x, e.pointer_y) } else { zeroed(pane.SideHit) }
     if !ui.fill(w, g.sidebar, PANEL) || !tree_header(e, width, hot) { return false }
     let top = tabs.HEIGHT + pane.TREE_HEADER
-    if t.rows.len == 0 {
-        let message = if t.warning != null { t.warning } else { "Loading…" }
+    if side.count == 0 {
+        let stale = !side.files && !outline.current(p, d)
+        let message = if stale { "Buffer changed" } else if !side.files { "No entries" }
+            else if t.warning != null { t.warning } else { "Loading…" }
         let title = tabs.shorten(e.temp, message, (width - 24) / CELL, false)
-        if !label(e, 12, top + 6, title, QUIET) { return false }
+        if !label(e, 12, top + 6, title, if stale { YELLOW } else { QUIET }) { return false }
+        if stale && g.rows > 1 {
+            let hint = if e.prompt == EXPLORER { "R  Refresh" } else { "Click refresh" }
+            if !label(e, 12, top + 6 + pane.TREE_ROW, hint, SECONDARY) { return false }
+        }
     }
     let items = t.rows
+    let targets = p.rows
+    let current = if side.files || side.count == 0 { -1 } else { outline.nearest(p, d.point) }
     for line in 0..g.rows {
-        let i = t.top + line
-        if i < 0 || i >= items.len { break }
+        let i = side.top + line
+        if i < 0 || i >= side.count { break }
         let hover = hot.action == pane.Browse && hot.index == i
-        if !tree_row(e, items[i], width, top + line * pane.TREE_ROW, i, hover) { return false }
+        let y = top + line * pane.TREE_ROW
+        if side.files {
+            if i >= items.len || !tree_row(e, items[i], width, y, i, hover) { return false }
+        } else if i >= targets.len || !panel_row(e, targets[i], width, y, i, hover, i == current) { return false }
     }
-    let thumb = pane.thumb(g, t)
+    let thumb = side.thumb
     let scroll = hot.action == pane.DragThumb || e.sides.press.action == pane.DragThumb
     if thumb.height > 0 && !ui.rounded(w, thumb, 2, if scroll { SECONDARY } else { RULE }) { return false }
     let active = e.sides.press.action == pane.ResizeTree || hot.action == pane.ResizeTree

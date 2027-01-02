@@ -491,6 +491,17 @@ pub fn boundary_at_or_before(d: *Doc, target: i64) -> i64 {
     boundary(d, 0, target, false)
 }
 
+// Validate sorted cursor positions in one pass, including repeated offsets.
+// Reuse the last known boundary so long runs of flag pairs are scanned once.
+pub fn boundaries(d: *Doc, offsets: []i64) -> bool {
+    var from = 0
+    for target in offsets {
+        if target < from || target > d.size || boundary(d, from, target, false) != target { return false }
+        from = target
+    }
+    true
+}
+
 fn match_boundary(d: *Doc, from: i64, target: i64) -> i64 {
     boundary(d, from, target, true)
 }

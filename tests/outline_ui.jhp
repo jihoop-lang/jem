@@ -1,0 +1,145 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { wait_file }
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/extensions.jhp" as ext
+import "../src/outline_panel.jhp" as outline
+import "../src/panes.jhp" as pane
+import "../src/tabs.jhp" as tabs
+import "../testing/binary.jhp" { binary }
+import "../testing/window.jhp" { desktop, ready, finish, screenshot }
+import "../testing/pixels.jhp" as px
+import gui.design as design
+import std.build { Context, environment, cd, mkdir, getenv, write, read }
+import std.bytes { length, has_suffix }
+import std.string { to_c }
+import std.text { repeat }
+import std.testing { expect, expect_equal }
+import std.time { sleep_ms }
+
+fn wait(h: *ext.Host, d: *doc.Doc) -> *u8 {
+    while true {
+        let notice = ext.poll(h, d)
+        if notice != null { return notice }
+        sleep_ms(1)
+    }
+    ""
+}
+
+fn request(h: *ext.Host, d: *doc.Doc, p: *outline.State, source: *u8) {
+    expect(doc.load(d, source, length(source)))
+    doc.move(d, 1, true)
+    expect(ext.submit(h, d, "markdown-outline", "book.MD", false, false))
+    expect_equal(wait(h, d), "Panel requested")
+    expect(h.size == d.size && d.point == 1 && d.mark == 0)
+    expect(outline.replace(p, d, h.name, h.result, h.panel_size, 20))
+}
+
+// Use Jem's packaged extension and parser, even in a broken local project.
+// Read the whole snapshot despite the selection and preserve byte offsets.
+pub fn test_headings(ctx: *Context) {
+    binary(ctx)
+    cd(ctx, ctx.tmp)
+    write(ctx, "project.jhp", "broken project")
+    mkdir(ctx, "markdown")
+    write(ctx, "markdown/parser.jhp", "broken parser")
+    var h = zeroed(ext.Host)
+    let base = to_c(ctx.mem, format(ctx.mem, f"{ctx.work}/extensions"))
+    ext.init(&h, ctx.mem, environment(ctx), base, null)
+    defer ext.close(&h)
+    h.runtime = to_c(ctx.mem, ctx.compiler)
+    var d = zeroed(doc.Doc)
+    doc.init(&d, ctx.mem)
+    expect(ext.submit(&h, &d, "", "", true, false))
+    expect_equal(wait(&h, &d), "Extensions ready")
+    expect(ext.has(&h.active, "markdown-outline"))
+    h.active.current = ext.mode_for(&h.active, "BOOK.Markdown")
+    expect_equal(ext.lookup(&h.active, "C-S-o"), "markdown-outline")
+    h.active.current = ext.mode_for(&h.active, "book.jhp")
+    expect(ext.lookup(&h.active, "C-S-o") == null)
+    var p = zeroed(outline.State)
+    defer outline.close(&p)
+    let before = "# **책** [Index](index.md)\r\n\r\n~~~\r\n# Not a heading\r\n~~~\r\n\r\n"
+    let after = "First\tline\r\nand second\r\n---\r\n\r\n> ### *Topic* ![🌙](moon.png)\r\n\r\n- #### Item\r\n\r\n##\r\n"
+    request(&h, &d, &p, to_c(ctx.mem, format(ctx.mem, f"{before}{after}")))
+    expect_equal(p.title, "Outline")
+    let rows = p.rows
+    expect_equal(rows.len, 5)
+    if rows.len != 5 { return }
+    expect_equal(rows[0].label, "책 Index")
+    expect_equal(rows[1].label, "First line and second")
+    expect_equal(rows[1].offset, before.len)
+    expect_equal(rows[2].label, "Topic 🌙")
+    expect_equal(rows[3].label, "Item")
+    expect_equal(rows[4].label, "(Untitled)")
+    for i in 0..4 { expect_equal(rows[i].depth, i) }
+    let tail = "\r\n\r\n## End"
+    let body = repeat(ctx.mem, "x", doc.LIMIT - tail.len)
+    request(&h, &d, &p, to_c(ctx.mem, format(ctx.mem, f"{body}{tail}")))
+    let last = p.rows
+    expect_equal(last.len, 1)
+    if last.len == 1 {
+        expect_equal(last[0].label, "End")
+        expect_equal(last[0].offset, doc.LIMIT - 6)
+    }
+    let line = repeat(ctx.mem, "한", 200)
+    let many = repeat(ctx.mem, format(ctx.mem, f"# {line}\n"), 500)
+    request(&h, &d, &p, to_c(ctx.mem, many))
+    let clipped = p.rows
+    expect(clipped.len > 200 && clipped.len < 500)
+    if clipped.len > 0 {
+        expect(has_suffix(clipped[0].label, "…"))
+        expect_equal(clipped[clipped.len - 1].label, "… More headings")
+    }
+}
+
+fn selected(img: str, index: i64) -> bool {
+    let y = tabs.HEIGHT + pane.TREE_HEADER + index * pane.TREE_ROW + pane.TREE_ROW / 2
+    px.at(img, 980, 0, y) == design.ACCENT
+}
+
+fn caret(img: str, row: i64) -> bool {
+    px.at(img, 980, pane.sidebar_width(980, 0) + ed.LEFT, ed.TOP + row * ed.CH + 8) == design.ACCENT
+}
+
+// Navigate unsaved headings by keyboard and mouse. Edits invalidate the
+// old panel until refreshed, and closing it restores the original tree.
+pub fn test_jump(ctx: *Context) {
+    let d = desktop(ctx, 980, 660)
+    mkdir(ctx, "book")
+    let source = "# Field notes\r\n\r\n## **오늘 밤**\r\n\r\n~~~\r\n# Sample\r\n~~~\r\n\r\n"
+    write(ctx, "book/guide.MD", source)
+    let app = way.launch(d, [getenv(ctx, "JEM"), "book", "book/guide.MD"])
+    let w = way.window(d, "Jem", app)
+    ready(w)
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "## 새 메모")
+    way.key(w, "Ctrl+Home")
+    way.key(w, "Ctrl+Shift+o")
+    way.wait_pixels(w, fn img => selected(img, 0))
+    way.key(w, "Right")
+    way.wait_pixels(w, fn img => selected(img, 1))
+    screenshot(d, "outline")
+    way.key(w, "Return")
+    way.wait_pixels(w, fn img => caret(img, 2))
+    way.key(w, "Alt+Left")
+    way.wait_pixels(w, fn img => caret(img, 0))
+    let y = tabs.HEIGHT + pane.TREE_HEADER + 2 * pane.TREE_ROW + pane.TREE_ROW / 2
+    way.motion(w, 80, y)
+    way.click(w)
+    way.wait_pixels(w, fn img => caret(img, 8))
+    way.key(w, "End")
+    way.type_text(w, "!")
+    way.wait_pixels(w, fn img => px.has(img, 980, 8, 74, 160, 103, design.YELLOW))
+    expect_equal(read(ctx, "book/guide.MD"), source)
+    let width = pane.sidebar_width(980, 0)
+    way.motion(w, width - 43, tabs.HEIGHT + pane.TREE_HEADER / 2)
+    way.click(w)
+    way.wait_pixels(w, fn img => selected(img, 2))
+    way.key(w, "q")
+    way.wait_pixels(w, fn img => px.at(img, 980, width - 20, 83) == design.YELLOW)
+    way.key(w, "Ctrl+s")
+    wait_file("book/guide.MD", format(ctx.mem, f"{source}## 새 메모!"))
+    way.request_close(w)
+    finish(w)
+}

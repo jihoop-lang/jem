@@ -52,6 +52,8 @@ pub fn defaults(compiler: str) -> *Editor {
     let j = mem.alloc_one(Editor, a)
     j.mem = a
     j.compiler = compiler
+    mode(j, "markdown", [".md", ".markdown"])
+    mode(j, "jihoop", [".jhp"])
     command(j, "duplicate-line", duplicate)
     command(j, "uppercase", fn c => edit(upper(c.mem, c.text)))
     command(j, "lowercase", fn c => edit(lower(c.mem, c.text)))

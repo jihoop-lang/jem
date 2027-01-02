@@ -2,6 +2,81 @@
 // clipboard and PTY input cannot leak into the document underneath.
 import std.path as paths
 import "path_label.jhp" { display as path_label }
+import "outline_panel.jhp" as outline
+
+fn side_content(e: *Editor) -> pane.Sidebar {
+    pane.sidebar(panes(e), &e.sides, &e.tree, &e.buffers.active.d)
+}
+
+// The file tree keeps its own scroll position, selection and open folders
+// while the extension temporarily occupies the same space.
+fn install_panel(e: *Editor, command: *u8, data: *u8, size: i64) -> bool {
+    let b = e.buffers.active
+    let open = sidebar_open(e)
+    if b == null || !ws.editable(b) ||
+        !outline.replace(&e.sides.panel, &b.d, command, data, size, panes(e).rows) { return false }
+    prompt(e, EXPLORER)
+    if !open { resize_terminals(e) }
+    true
+}
+
+fn drop_panel(e: *Editor) {
+    if e.sides.panel.storage == null { return }
+    // Closing the panel wins over a refresh that is still in flight.
+    if e.host.busy && equal(e.host.name, e.sides.panel.command) { ext.retire(&e.host) }
+    e.sides.press = zeroed(pane.SideHit)
+    if e.prompt == EXPLORER { prompt(e, 0) }
+    outline.close(&e.sides.panel)
+    if e.tree.shown { explorer.scroll(&e.tree, panes(e).rows, 0) }
+    else { resize_terminals(e) }
+    e.dirty = true
+}
+
+fn refresh_side(e: *Editor) {
+    let p = &e.sides.panel
+    if p.storage == null { explorer.refresh(&e.tree); return }
+    if e.host.busy { e.notice = "Extension busy"; return }
+    if !ext.has(&e.host.active, p.command) { e.notice = "Panel command unavailable"; return }
+    prompt(e, 0)
+    run(e, p.command)
+}
+
+fn visit_target(e: *Editor) {
+    let p = &e.sides.panel
+    let b = e.buffers.active
+    if !outline.current(p, &b.d) { e.notice = "Buffer changed. Press R to refresh."; return }
+    let rows = p.rows
+    let i = p.index
+    if i < 0 || i >= rows.len { return }
+    let source = doc.bookmark(&b.d)
+    doc.move(&b.d, rows[i].offset, false)
+    if source.point != b.d.point || source.mark != b.d.mark {
+        remember_jump(&e.navigation, source, &b.d)
+    }
+    lsp.dismiss(&e.language)
+    prompt(e, 0)
+    b.follow = true
+}
+
+fn select_side(e: *Editor, index: i64) {
+    let rows = panes(e).rows
+    if e.sides.panel.storage != null { outline.select(&e.sides.panel, index, rows) }
+    else { explorer.select(&e.tree, index, rows) }
+}
+
+fn scroll_side_rows(e: *Editor, delta: i64) {
+    let rows = panes(e).rows
+    if e.sides.panel.storage != null { outline.scroll(&e.sides.panel, rows, delta) }
+    else { explorer.scroll(&e.tree, rows, delta) }
+}
+
+fn scroll_sidebar(e: *Editor, dy: i64) {
+    let wheel = if e.sides.panel.storage != null { &e.sides.panel.wheel } else { &e.tree.wheel }
+    *wheel += dy
+    scroll_side_rows(e, *wheel / 2560)
+    *wheel = *wheel % 2560
+    e.dirty = true
+}
 
 fn follow_file(e: *Editor) {
     if !e.tree.shown { return }
@@ -10,7 +85,7 @@ fn follow_file(e: *Editor) {
 }
 
 fn toggle_explorer(e: *Editor) {
-    if !e.tree.shown { open_explorer(e, ".", true); return }
+    if !e.tree.shown || e.sides.panel.storage != null { open_explorer(e, ".", true); return }
     if e.prompt == EXPLORER { prompt(e, 0) }
     e.tree.shown = false
     explorer.refresh(&e.tree)
@@ -45,6 +120,19 @@ fn toggle_hidden(e: *Editor) {
     explorer.refresh(&e.tree)
 }
 
+fn move_side(e: *Editor, code: i64, c: u8) -> bool {
+    let p = &e.sides.panel
+    let index = if p.storage != null { p.index } else { e.tree.index }
+    if code == ui.UP || c == 'k' { select_side(e, index - 1) }
+    else if code == ui.DOWN || c == 'j' { select_side(e, index + 1) }
+    else if code == ui.HOME { select_side(e, 0) }
+    else if code == ui.END { select_side(e, side_content(e).count - 1) }
+    else if code == ui.PAGE_UP { select_side(e, index - panes(e).rows) }
+    else if code == ui.PAGE_DOWN { select_side(e, index + panes(e).rows) }
+    else { return false }
+    true
+}
+
 fn explorer_key(e: *Editor, code: i64, c: u8, mods: i64) {
     if code == 27 || (mods == 0 && code == 9) || (mods == ui.CTRL && c == 'g') {
         prompt(e, 0)
@@ -59,20 +147,20 @@ fn explorer_key(e: *Editor, code: i64, c: u8, mods: i64) {
         run(e, name)
         return
     }
-    if mods != 0 { return }
+    if mods != 0 || move_side(e, code, c) { return }
+    if c == 'r' { refresh_side(e); return }
     let t = &e.tree
     let rows = panes(e).rows
-    let r = explorer.selected(t)
-    if c == 'r' { explorer.refresh(t) }
-    else if c == '.' { toggle_hidden(e) }
+    let p = &e.sides.panel
+    if p.storage != null {
+        if c == 'q' { drop_panel(e) }
+        else if code == 13 || code == 32 { visit_target(e) }
+        else if code == ui.LEFT || code == ui.RIGHT { outline.branch(p, code == ui.RIGHT, rows) }
+    } else if c == '.' { toggle_hidden(e) }
     else if c == 'n' { file_in_folder(e) }
-    else if code == ui.UP || c == 'k' { explorer.select(t, t.index - 1, rows) }
-    else if code == ui.DOWN || c == 'j' { explorer.select(t, t.index + 1, rows) }
-    else if code == ui.HOME { explorer.select(t, 0, rows) }
-    else if code == ui.END { explorer.select(t, t.rows.len - 1, rows) }
-    else if code == ui.PAGE_UP { explorer.select(t, t.index - rows, rows) }
-    else if code == ui.PAGE_DOWN { explorer.select(t, t.index + rows, rows) }
-    else if r != null {
+    else {
+        let r = explorer.selected(t)
+        if r == null { return }
         if code == 13 || code == 32 { visit_row(e, r) }
         else if code == ui.LEFT {
             if r.expanded { explorer.toggle(t, r) }
@@ -96,43 +184,52 @@ fn side_drag(e: *Editor, x: i64, y: i64) {
         resize_terminals(e)
     } else {
         let rows = panes(e).rows
-        let thumb = pane.thumb(panes(e), &e.tree)
+        let side = side_content(e)
+        let thumb = side.thumb
         let range = rows * pane.TREE_ROW - thumb.height
         if thumb.height == 0 || range <= 0 { return }
         let pos = y - tabs.HEIGHT - pane.TREE_HEADER - p.grab
-        let start = (pos * (e.tree.rows.len - rows) + range / 2) / range
-        explorer.scroll(&e.tree, rows, start - e.tree.top)
+        let start = (pos * (side.count - rows) + range / 2) / range
+        scroll_side_rows(e, start - side.top)
     }
     e.dirty = true
 }
 
 fn side_click(e: *Editor, x: i64, y: i64) -> bool {
     let p = &e.sides
-    let hit = pane.hit(panes(e), &e.tree, x, y)
+    let side = side_content(e)
+    let hit = pane.hit(panes(e), side, x, y)
     if hit.action == pane.Idle && !ui.contains(panes(e).sidebar, x, y) { return false }
     if hit.action != pane.ResizeTree && hit.action != pane.CloseTree { prompt(e, EXPLORER) }
     p.press = hit
     p.generation = e.tree.generation
     if hit.action == pane.ResizeTree { p.grab = x - sidebar_width(e) }
     else if hit.action == pane.DragThumb {
-        let thumb = pane.thumb(panes(e), &e.tree)
+        let thumb = side.thumb
         p.grab = if y >= thumb.y && y < thumb.y + thumb.height { y - thumb.y } else { thumb.height / 2 }
         side_drag(e, x, y)
-    } else if hit.action == pane.Browse { explorer.select(&e.tree, hit.index, panes(e).rows) }
+    } else if hit.action == pane.Browse { select_side(e, hit.index) }
     return true
 }
 
 fn side_release(e: *Editor, x: i64, y: i64) {
     let p = &e.sides
-    let hit = pane.hit(panes(e), &e.tree, x, y)
+    let side = side_content(e)
+    let hit = pane.hit(panes(e), side, x, y)
     let start = p.press
     p.press = zeroed(pane.SideHit)
     e.dirty = true
     if hit.action != start.action { return }
-    if hit.action == pane.CloseTree { toggle_explorer(e) }
-    else if hit.action == pane.RefreshTree { explorer.refresh(&e.tree) }
+    if hit.action == pane.CloseTree {
+        if side.files { toggle_explorer(e) } else { drop_panel(e) }
+    } else if hit.action == pane.RefreshTree { refresh_side(e) }
     else if hit.action == pane.Dotfiles { toggle_hidden(e) }
-    else if hit.action == pane.Browse && hit.index == start.index && p.generation == e.tree.generation {
+    else if hit.action == pane.Browse && hit.index == start.index {
+        if !side.files {
+            if hit.index == p.panel.index { visit_target(e) }
+            return
+        }
+        if p.generation != e.tree.generation { return }
         let r = explorer.selected(&e.tree)
         if r != null && hit.index == e.tree.index { visit_row(e, r) }
     }

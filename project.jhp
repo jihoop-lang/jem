@@ -19,5 +19,7 @@ pub fn dependencies() = [
 pub fn resources() = [
     tree("@gui/assets", "assets"),
     tree("extensions", "extensions"),
+    tree("@markdown/src", "markdown"),
+    file("@markdown/LICENSE", "licenses/markdown"),
     file("LICENSE", "LICENSE"),
 ]

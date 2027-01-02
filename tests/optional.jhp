@@ -24,3 +24,5 @@ pub import "git_ui.jhp" as git_ui
 pub import "explorer_ui.jhp" as explorer_ui
 // Interact with the rendered Markdown alongside the source on private jway.
 pub import "markdown_ui.jhp" as markdown_ui
+// Packaged Markdown outline and private navigation tests.
+pub import "outline_ui.jhp" as outline_ui

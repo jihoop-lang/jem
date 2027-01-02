@@ -1,0 +1,163 @@
+// The wire registry is built in isolation. Only a successful reload can
+// publish it, so the editor can keep dispatching while the next one loads.
+import std.arena as mem
+import std.bytes { ascii_lower, equal, length }
+
+type Kind = Binding | Document | Suffix | Hook
+struct Rule { kind: Kind, scope: *u8, second: *u8 }
+
+pub struct Map {
+    keys: [128]*u8, names: [128]*u8, count: i64, storage: *mem.Arena
+    private rules: [128]Rule, current: *u8, extended: bool
+}
+
+pub fn registration(m: *Map, line: *u8) -> bool {
+    if equal(line, "@context 1") {
+        if m.extended || m.count != 0 { return false }
+        m.extended = true
+        return true
+    }
+    let slot = m.count
+    if slot < 0 || slot >= m.names.len { return false }
+    var fields = zeroed([5]*u8)
+    var count = 0
+    var start = line
+    while true {
+        if count < 0 || count >= fields.len { return false }
+        var n = 0
+        while start[n] != 0 && start[n] != ' ' {
+            if n == 80 || start[n] < 33 || start[n] > 126 { return false }
+            n += 1
+        }
+        if n == 0 { return false }
+        fields[count] = mem.substring(m.storage, start, n)
+        count += 1
+        if start[n] == 0 { break }
+        start += n + 1
+    }
+    let tag = fields[0]
+    var r = zeroed(Rule)
+    var key: *u8 = null
+    var name: *u8 = null
+    if count == 2 && equal(tag, "@command") { name = fields[1] }
+    else if count == 3 && equal(tag, "@key") { key = fields[1]; name = fields[2] }
+    else if !m.extended { return false }
+    else if count == 2 && equal(tag, "@buffer") { name = fields[1]; r.kind = Document }
+    else if count == 3 && equal(tag, "@mode") { key = fields[1]; name = fields[2]; r.kind = Suffix }
+    else if count == 4 && (equal(tag, "@hook") || equal(tag, "@local")) {
+        if equal(tag, "@hook") { r.kind = Hook }
+        r.scope = fields[1]
+        key = fields[2]
+        name = fields[3]
+    } else if count == 5 && equal(tag, "@chord") {
+        r.scope = fields[1]
+        key = fields[2]
+        r.second = fields[3]
+        name = fields[4]
+    } else { return false }
+    if r.scope != null && equal(r.scope, "*") { r.scope = null }
+    m.keys[slot] = key
+    m.names[slot] = name
+    m.rules[slot] = r
+    m.count = slot + 1
+    true
+}
+
+fn matches(s: *u8, suffix: *u8) -> bool {
+    var i = 0
+    while suffix[i] != 0 {
+        if ascii_lower(s[i]) != ascii_lower(suffix[i]) { return false }
+        i += 1
+    }
+    true
+}
+
+// A later declaration can replace an earlier match of equal specificity.
+pub fn mode_for(m: *Map, path: *u8) -> *u8 {
+    let n = length(path)
+    var best = 0
+    var name = "text"
+    for i in 0..m.keys.len {
+        if i >= m.count { break }
+        if m.rules[i].kind != Suffix { continue }
+        let size = length(m.keys[i])
+        if size >= best && size <= n && matches(path + (n - size), m.keys[i]) {
+            name = m.names[i]
+            best = size
+        }
+    }
+    name
+}
+
+fn applies(m: *Map, r: Rule) -> bool {
+    r.scope == null || (m.current != null && equal(r.scope, m.current))
+}
+
+// A mode owns a prefix as a unit. Within one scope, the latest definition
+// of the first stroke decides whether it is a single key or a prefix.
+fn key_slot(m: *Map, key: *u8) -> i64 {
+    var best = -1
+    var local = false
+    for i in 0..m.keys.len {
+        if i >= m.count { break }
+        let r = m.rules[i]
+        if r.kind != Binding || m.keys[i] == null || !applies(m, r) || (local && r.scope == null) { continue }
+        if equal(m.keys[i], key) { best = i; local = r.scope != null }
+    }
+    best
+}
+
+pub fn lookup(m: *Map, key: *u8) -> *u8 {
+    let i = key_slot(m, key)
+    if i >= 0 && i < m.rules.len && m.rules[i].second == null { return m.names[i] }
+    null
+}
+
+pub fn prefix(m: *Map, key: *u8) -> bool {
+    let i = key_slot(m, key)
+    i >= 0 && i < m.rules.len && m.rules[i].second != null
+}
+
+pub fn chord(m: *Map, first: *u8, second: *u8) -> *u8 {
+    let k = key_slot(m, first)
+    if k < 0 || k >= m.rules.len || m.rules[k].second == null { return null }
+    let local = m.rules[k].scope != null
+    for i in 0..m.keys.len {
+        if i >= m.count { break }
+        let r = m.rules[i]
+        if r.second == null || !applies(m, r) || local != (r.scope != null) { continue }
+        if equal(m.keys[i], first) && equal(r.second, second) { return m.names[i] }
+    }
+    null
+}
+
+pub fn second_key(m: *Map, i: i64) -> *u8 {
+    if i < 0 || i >= m.rules.len || i >= m.count { return null }
+    m.rules[i].second
+}
+
+pub fn next_hook(m: *Map, event: *u8, index: *i64) -> *u8 {
+    while *index >= 0 && *index < m.count {
+        let i = *index
+        if i < 0 || i >= m.rules.len { break }
+        *index = i + 1
+        let r = m.rules[i]
+        if r.kind == Hook && applies(m, r) && equal(m.keys[i], event) { return m.names[i] }
+    }
+    null
+}
+
+fn command_slot(m: *Map, name: *u8) -> i64 {
+    for i in 0..m.keys.len {
+        if i >= m.count { break }
+        if m.keys[i] == null && equal(m.names[i], name) { return i }
+    }
+    -1
+}
+
+pub fn has(m: *Map, name: *u8) -> bool { command_slot(m, name) >= 0 }
+
+pub fn whole_buffer(m: *Map, name: *u8) -> bool {
+    let i = command_slot(m, name)
+    i >= 0 && i < m.rules.len && m.rules[i].kind == Document
+}

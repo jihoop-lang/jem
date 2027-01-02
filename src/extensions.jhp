@@ -5,6 +5,7 @@ import std.bytes *
 import std.env
 import std.file
 import std.process
+import std.path as paths
 import std.io { write_all }
 import std.string { from_c }
 import std.thread
@@ -16,16 +17,18 @@ import "../extensions/packet.jhp" { number }
 import "../extensions/request.jhp" as request
 
 const MAX_TEXT = 65536
-const MAX_OUTPUT = MAX_TEXT + 5
 struct Child { pid: i64, input: i64, output: i64, context_flags: bool }
-pub struct Map { keys: [128]*u8, names: [128]*u8, count: i64, storage: *mem.Arena }
+import "keymap.jhp" as keys
+pub import "keymap.jhp" { Map, lookup, prefix, chord, second_key, next_hook, mode_for, has }
+
 pub struct Host {
     entries: **u8, root: *u8, runtime: *u8, config: *u8, active: Map, child: Child
     task: thread.Thread, busy: bool, cancel: i64, deadline: i64
     reload: bool, candidate: Map, name: *u8, input: *u8, size: i64
     buffer_id: i64, version: i64, point: i64, mark: i64, start: i64, end: i64
     path: *u8, line: i64, modified: bool, crlf: bool, result: *u8, edit: bool, notice: *u8
-    argc: i64, args: [129]*u8
+    argc: i64, args: [129]*u8, panel_size: i64
+    whole: bool, retired: bool, mode: *u8, event: *u8, loaded: bool, message: *u8
 }
 
 pub fn init(h: *Host, a: *mem.Arena, entries: **u8, root: *u8, config: *u8) {
@@ -33,25 +36,11 @@ pub fn init(h: *Host, a: *mem.Arena, entries: **u8, root: *u8, config: *u8) {
     h.root = root
     h.config = config
     h.path = mem.alloc(a, 4096)
-    h.input = mem.alloc(a, MAX_TEXT + 1)
-    h.result = mem.alloc(a, MAX_TEXT + 1)
+    h.input = mem.alloc(a, doc.LIMIT + 1)
+    h.result = mem.alloc(a, doc.LIMIT + 1)
+    h.message = mem.alloc(a, MAX_TEXT + 1)
+    h.event = mem.alloc(a, 81)
     h.name = mem.alloc(a, 81)
-}
-
-pub fn lookup(m: *Map, key: *u8) -> *u8 {
-    for i in 0..m.keys.len {
-        if i >= m.count { break }
-        if m.keys[i] != null && equal(m.keys[i], key) { return m.names[i] }
-    }
-    null
-}
-
-pub fn has(m: *Map, name: *u8) -> bool {
-    for i in 0..m.keys.len {
-        if i >= m.count { break }
-        if m.keys[i] == null && equal(m.names[i], name) { return true }
-    }
-    false
 }
 
 fn stop(c: *Child) {
@@ -112,32 +101,6 @@ fn send(h: *Host, b: *mem.Buffer) -> bool {
     i == b.len
 }
 
-fn registration(m: *Map, line: *u8) -> bool {
-    let slot = m.count
-    if slot < 0 || slot >= m.names.len { return false }
-    var key: *u8 = null
-    var name = line
-    if has_prefix(line, "@key ") {
-        key = line + 5
-        name = key
-        while *name != 0 && *name != 32 { name += 1 }
-        if *name == 0 || name == key { return false }
-        *name = 0
-        name += 1
-    } else if has_prefix(line, "@command ") { name += 9 }
-    else { return false }
-    if length(name) == 0 || length(name) > 80 { return false }
-    var i = 0
-    while name[i] != 0 {
-        if name[i] <= 32 || name[i] >= 127 { return false }
-        i += 1
-    }
-    if key != null { m.keys[slot] = mem.substring(m.storage, key, length(key)) }
-    m.names[slot] = mem.substring(m.storage, name, length(name))
-    m.count = slot + 1
-    true
-}
-
 // The reply holds a bounded sequence of NUL-terminated UTF-8 arguments.
 // Preserve empty arguments, spaces and shell metacharacters verbatim.
 fn program(h: *Host, data: *u8, n: i64) -> bool {
@@ -162,10 +125,22 @@ fn program(h: *Host, data: *u8, n: i64) -> bool {
 fn response(h: *Host, data: *u8, count: i64) -> bool {
     let n = count - 5
     if data[0] == 'X' { h.notice = "Extension command failed"; return true }
-    if data[0] == 'T' { return program(h, data + 5, n) }
+    if data[0] == 'T' {
+        if h.event[0] != 0 { h.notice = "Hooks cannot launch terminals"; return true }
+        return program(h, data + 5, n)
+    }
+    if data[0] == 'P' {
+        if n == 0 { return false }
+        copy_bytes(h.result, data + 5, n)
+        h.panel_size = n
+        return true
+    }
     if data[0] != 'E' && data[0] != 'I' && data[0] != 'M' { return false }
     h.edit = data[0] != 'M'
-    if data[0] == 'I' && h.point == h.mark { h.start = h.point; h.end = h.point }
+    if data[0] == 'I' {
+        h.start = if h.point < h.mark { h.point } else { h.mark }
+        h.end = if h.point < h.mark { h.mark } else { h.point }
+    }
     if !doc.valid(data + 5, n) { return false }
     copy_bytes(h.result, data + 5, n)
     h.result[n] = 0
@@ -173,11 +148,12 @@ fn response(h: *Host, data: *u8, count: i64) -> bool {
 }
 
 fn receive(h: *Host, c: *Child, a: *mem.Arena) -> bool {
-    let data = mem.alloc(a, MAX_OUTPUT)
+    let capacity = if h.whole { doc.LIMIT + 5 } else { MAX_TEXT + 5 }
+    let data = mem.alloc(a, capacity)
     var pos = 0
     var begin = 0
-    while pos < MAX_OUTPUT && running(h) {
-        let n = os_read(c.output, data + pos, MAX_OUTPUT - pos)
+    while pos < capacity && running(h) {
+        let n = os_read(c.output, data + pos, capacity - pos)
         if n == -11 { os_wait_fd(c.output, POLLIN, 20); continue }
         if n == -4 { continue }
         if n <= 0 { return false }
@@ -186,7 +162,9 @@ fn receive(h: *Host, c: *Child, a: *mem.Arena) -> bool {
             pos = end
             if pos < 5 { continue }
             let size = number(data + 1)
-            if size > MAX_TEXT || pos > size + 5 { return false }
+            let change = data[0] == 'E' || data[0] == 'I'
+            let limit = if h.whole && change { doc.LIMIT } else { MAX_TEXT }
+            if size > limit || pos > size + 5 { return false }
             if pos == size + 5 { return response(h, data, pos) }
             continue
         }
@@ -196,7 +174,7 @@ fn receive(h: *Host, c: *Child, a: *mem.Arena) -> bool {
                 data[pos] = 0
                 let line = data + begin
                 if equal(line, "@ready") { return true }
-                if !registration(&h.candidate, line) { return false }
+                if !keys.registration(&h.candidate, line) { return false }
                 begin = pos + 1
             }
             pos += 1
@@ -241,9 +219,22 @@ fn configure(h: *Host, b: *mem.Buffer) -> bool {
     // directory. The API is imported from Jem's own installation.
     mem.append_string(b, "import ")
     literal(b, mem.join(a, h.root, "/defaults.jhp"))
-    mem.append_string(b, " *\nlet jem = defaults(")
+    mem.append_string(b, " *\n")
+    // Only a packaged absolute resource root can provide the optional
+    // Markdown API. Never resolve an import relative to an open project.
+    let parser = paths.join(a, paths.dir(a, h.root), "markdown/parser.jhp")
+    let outline = h.root[0] == '/' && os_file_info(parser, true).kind == OS_REGULAR
+    if outline {
+        mem.append_string(b, "import ")
+        literal(b, parser)
+        mem.append_string(b, " as markdown\ninclude ")
+        literal(b, mem.join(a, h.root, "/outline.jhp"))
+        mem.append_string(b, "\n")
+    }
+    mem.append_string(b, "let jem = defaults(")
     literal(b, compiler)
     mem.append_string(b, ")\n")
+    if outline { mem.append_string(b, "install_markdown_outline(jem)\n") }
     if h.config != null && os_file_info(h.config, true).status != -2 && !include_config(b, h) { return false }
     mem.append(b, h.input, h.size)
     mem.append_string(b, "\nlisten(jem)\n")
@@ -275,6 +266,14 @@ fn worker(h: *Host) {
             buffer_id: h.buffer_id, line: h.line, selected: h.mark != h.point,
             modified: h.modified, crlf: h.child.context_flags && h.crlf,
         })
+        if h.active.extended {
+            request.details(b, request.Details {
+                point: h.point, mark: h.mark, start: h.start, version: h.version,
+                mode_size: length(h.mode), event_size: length(h.event),
+            })
+            mem.append_string(b, h.mode)
+            mem.append_string(b, h.event)
+        }
         mem.append_string(b, h.name)
         mem.append_string(b, h.path)
         mem.append(b, h.input, h.size)
@@ -287,20 +286,32 @@ fn worker(h: *Host) {
 }
 
 pub fn submit(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region: bool) -> bool {
-    if h.busy || length(name) > 80 || (!reload && h.child.pid == 0) { return false }
+    begin(h, d, name, path, reload, region, "")
+}
+
+pub fn submit_event(h: *Host, d: *doc.Doc, name: *u8, path: *u8, event: *u8) -> bool {
+    begin(h, d, name, path, false, false, event)
+}
+
+fn begin(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region: bool, event: *u8) -> bool {
+    if h.busy || length(name) > 80 || length(event) > 80 || (!reload && h.child.pid == 0) { return false }
     let n = length(path)
     if n >= 4096 || !doc.valid(path, n) { return false }
     copy_bytes(h.path, path, n + 1)
     h.line = d.row + 1
     h.start = doc.first(d)
     h.end = doc.last(d)
-    if reload && !region { h.end = h.start }
+    h.whole = !reload && keys.whole_buffer(&h.active, name)
+    if h.whole { h.start = 0; h.end = d.size }
+    else if reload && !region { h.end = h.start }
     else if h.start == h.end {
         h.start = doc.start(d, d.point)
         h.end = doc.finish(d, d.point)
     }
     h.size = h.end - h.start
-    if h.size > MAX_TEXT { return false }
+    if h.size > doc.LIMIT || (!h.whole && h.size > MAX_TEXT) { return false }
+    copy_bytes(h.event, event, length(event) + 1)
+    h.mode = mode_for(&h.active, path)
     doc.copy(d, h.start, h.end, h.input)
     copy_bytes(h.name, name, length(name) + 1)
     h.point = d.point
@@ -311,6 +322,9 @@ pub fn submit(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region:
     h.crlf = !reload && doc.use_crlf(d)
     h.reload = reload
     h.cancel = 0
+    h.retired = false
+    h.loaded = false
+    h.panel_size = 0
     h.edit = false
     h.argc = 0
     h.notice = null
@@ -320,6 +334,11 @@ pub fn submit(h: *Host, d: *doc.Doc, name: *u8, path: *u8, reload: bool, region:
 }
 
 pub fn poll(h: *Host, d: *doc.Doc) -> *u8 {
+    poll_buffer(h, d, null)
+}
+
+// The UI also checks the path. Save As can change it without an edit.
+pub fn poll_buffer(h: *Host, d: *doc.Doc, path: *u8) -> *u8 {
     if !h.busy || !thread.finished(&h.task) { return null }
     thread.join(&h.task)
     h.busy = false
@@ -333,18 +352,34 @@ pub fn poll(h: *Host, d: *doc.Doc) -> *u8 {
     }
     if h.reload {
         if h.active.storage != null { mem.release(h.active.storage) }
+        h.loaded = true
         h.active = h.candidate
         h.candidate = zeroed(Map)
         return "Extensions ready"
     }
-    if !h.edit && h.argc == 0 { return h.result }
-    if d.id != h.buffer_id || d.version != h.version || d.point != h.point || d.mark != h.mark || h.cancel != 0 {
+    if h.retired || d.id != h.buffer_id || d.version != h.version || d.point != h.point || d.mark != h.mark ||
+       (path != null && !equal(h.path, path)) || h.cancel != 0 {
         if h.argc != 0 { h.argc = 0; return "Skipped outdated terminal request" }
-        return "Skipped outdated edit"
+        if h.panel_size != 0 { h.panel_size = 0; return "Skipped outdated panel" }
+        if h.edit { return "Skipped outdated edit" }
+        return "Skipped outdated message"
+    }
+    if h.panel_size > 0 { return "Panel requested" }
+    if !h.edit && h.argc == 0 {
+        // A queued hook may start a new worker job immediately. The UI
+        // owns this separate notice until it polls another complete reply.
+        copy_bytes(h.message, h.result, length(h.result) + 1)
+        return h.message
     }
     if h.argc > 0 { return "Terminal requested" }
     if !doc.replace(d, h.start, h.end, h.result, length(h.result)) { return "Edit exceeds buffer limit" }
     "Applied command"
+}
+
+// Switching away and back must not revive an old command. Only the UI
+// reads or writes this flag. The worker can finish without a restart.
+pub fn retire(h: *Host) {
+    if h.busy && !h.reload { h.retired = true }
 }
 
 pub fn cancel(h: *Host) {

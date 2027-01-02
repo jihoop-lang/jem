@@ -1,0 +1,110 @@
+// Included by editor.jhp. Coalesce notifications for the active text tab.
+// The UI owns these flags and dispatches at most one job at a time. No
+// event retains text, a worker pointer or a reference to a retired buffer.
+struct Hooks {
+    opened: bool, entered: bool, saved: bool, version: i64
+    event: *u8, index: i64
+}
+
+fn active_mode(e: *Editor) {
+    let b = e.buffers.active
+    let m = &e.host.active
+    m.current = if b != null && ws.editable(b) && m.extended { ext.mode_for(m, b.file.path) } else { null }
+}
+
+fn enter_buffer(e: *Editor) {
+    e.hooks = zeroed(Hooks)
+    e.prefix[0] = 0
+    active_mode(e)
+    let b = e.buffers.active
+    if e.safe || e.host.active.current == null { return }
+    e.hooks.opened = !b.opened && b.file.path[0] != 0
+    e.hooks.entered = true
+}
+
+fn saved_buffer(e: *Editor, changed: bool) {
+    if changed {
+        close_panel(e)
+        ext.retire(&e.host)
+        e.hooks = zeroed(Hooks)
+        active_mode(e)
+    }
+    if e.safe || e.host.active.current == null { return }
+    let b = e.buffers.active
+    if changed { b.opened = true }
+    e.hooks.saved = true
+    e.hooks.version = b.d.version
+}
+
+// Once the first callback for an event has been scheduled, finish its
+// remaining callbacks in registration order before consuming new events.
+fn next_event(q: *Hooks, b: *ws.Buffer) -> *u8 {
+    if q.opened { q.opened = false; b.opened = true; return "file-opened" }
+    if q.entered { q.entered = false; return "buffer-enter" }
+    if q.saved {
+        q.saved = false
+        if b.d.version == q.version { return "after-save" }
+    }
+    null
+}
+
+fn ready_for_hook(e: *Editor) -> bool {
+    !e.safe && !e.quit && e.prompt == 0 && e.confirm == 0 && e.pending.len == 0 &&
+        e.paste_id == 0 && e.prefix[0] == 0 && ws.editable(e.buffers.active)
+}
+
+fn dispatch_hooks(e: *Editor) {
+    let h = &e.host
+    if h.busy || h.active.current == null || !ready_for_hook(e) { return }
+    let q = &e.hooks
+    let b = e.buffers.active
+    while true {
+        if q.event == null {
+            q.event = next_event(q, b)
+            q.index = 0
+            if q.event == null { return }
+        }
+        if equal(q.event, "after-save") && q.version != b.d.version { q.event = null; continue }
+        let name = ext.next_hook(&h.active, q.event, &q.index)
+        if name == null { q.event = null; continue }
+        if ext.submit_event(h, &b.d, name, b.file.path, q.event) { return }
+        e.notice = "Hook unavailable or selection over 64 KiB"
+        e.dirty = true
+    }
+}
+
+fn extension_reply(e: *Editor) -> *u8 {
+    let h = &e.host
+    let b = e.buffers.active
+    if !h.busy { return null }
+    let automatic = h.event[0] != 0
+    if automatic && !ready_for_hook(e) { ext.retire(h) }
+    let result = ext.poll_buffer(h, &b.d, b.file.path)
+    if result == null { return null }
+    if h.loaded {
+        close_panel(e)
+        enter_buffer(e)
+        return result
+    }
+    if h.child.pid == 0 {
+        e.prefix[0] = 0
+        e.hooks = zeroed(Hooks)
+        close_panel(e)
+    }
+    if h.panel_size != 0 {
+        if !ready_for_hook(e) { return "Skipped outdated panel" }
+        if !show_panel(e, h.name, h.result, h.panel_size) { return "Invalid extension panel" }
+        if automatic { prompt(e, 0) }
+        return null
+    }
+    if h.argc == 0 { return result }
+    if e.prompt != 0 || e.confirm != 0 || e.pending.len != 0 || e.paste_id != 0 {
+        return "Skipped outdated terminal request"
+    }
+    let panel = e.panel
+    if e.window.height >= MIN_SPLIT { e.panel = true }
+    start_terminal(e, &h.args[0])
+    if e.buffers.active == b { e.panel = panel; return e.notice }
+    if !panel && e.panel { resize_terminals(e) }
+    null
+}

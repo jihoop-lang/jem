@@ -1,0 +1,44 @@
+// A panel contains navigation targets in the current buffer. Copy each
+// label as it is added so callers may reuse temporary strings and arrays.
+import std.arena as mem
+import std.string { append, view }
+import "packet.jhp" { field }
+
+pub struct Reply { kind: u8, text: str }
+pub struct Panel { private data: *mem.Buffer, private invalid: bool }
+
+fn caption(b: *mem.Buffer, text: str) -> bool {
+    if text.len == 0 || text.len >= 65536 - b.len { return false }
+    for ch in text {
+        if ch < 32 || ch == 127 { return false }
+    }
+    append(b, text)
+    mem.push(b, 0)
+    true
+}
+
+// Titles and labels are nonempty single lines without ASCII controls.
+// Use the command arena (c.mem) and show the finished panel once.
+pub fn panel(a: *mem.Arena, title: str) -> Panel {
+    let data = mem.buffer(a)
+    Panel { data, invalid: !caption(data, title) }
+}
+
+// Depth is 0 through 32. Use a cursor boundary in the original UTF-8 buffer,
+// including both bytes of CRLF. Each row is a u32 offset, depth and label.
+pub fn row(p: *Panel, label: str, depth: i64, offset: i64) {
+    if p.invalid || p.data == null { return }
+    if depth < 0 || depth > 32 || offset < 0 || offset > 4294967295 {
+        p.invalid = true
+        return
+    }
+    field(p.data, offset)
+    mem.push(p.data, depth)
+    if !caption(p.data, label) { p.invalid = true }
+}
+
+// An invalid row or a reply larger than 64 KiB leaves the prior panel intact.
+pub fn show(p: *Panel) -> Reply {
+    if p.invalid || p.data == null { return Reply { kind: 'X', text: "" } }
+    Reply { kind: 'P', text: str(view(p.data)) }
+}

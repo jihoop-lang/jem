@@ -1,0 +1,298 @@
+import "../extensions/panel.jhp" as api
+import "../src/buffer.jhp" as doc
+import "../src/editor.jhp" as ed
+import "../src/extensions.jhp" as ext
+import "../src/panes.jhp" as pane
+import "../src/tabs.jhp" as tabs
+import "../testing/editing.jhp" { editor, finish, contents, pending_paste, text }
+import gui as ui
+import std.arena as mem
+import std.bytes { equal, length }
+import std.string { append, to_c }
+import std.text { repeat }
+import std.task { Context, environment, write }
+import std.testing { expect, expect_equal }
+import std.time { millis, sleep_ms }
+
+fn packet(ctx: *Context, p: *api.Panel) -> *mem.Buffer {
+    let reply = api.show(p)
+    expect(reply.kind == 'P')
+    let wire = mem.buffer(ctx.mem)
+    append(wire, reply.text)
+    wire
+}
+
+fn show(e: *ed.Editor, wire: *mem.Buffer) -> bool {
+    ed.show_panel(e, "outline", wire.data, wire.len)
+}
+
+fn click(e: *ed.Editor, x: i64, y: i64) {
+    ed.event(e, ui.Click(x, y))
+    ed.event(e, ui.Release(x, y))
+}
+
+fn settle(e: *ed.Editor) {
+    let until = millis() + 12000
+    while e.host.busy && millis() < until {
+        ed.poll_extension(e);
+        if e.host.busy { sleep_ms(1) }
+    }
+    expect(!e.host.busy)
+}
+
+// A user-defined command finds digits in unsaved text and refreshes after edits.
+pub fn test_command(ctx: *Context) {
+    let path = format(ctx.mem, f"{ctx.tmp}/digits.jhp")
+    write(ctx, path, `fn digits(c: *Context) -> Reply {
+    var p = panel(c.mem, "Digits")
+    for i, ch in c.text {
+        if ch >= '0' && ch <= '9' { row(&p, format(c.mem, f"Byte {i}"), 0, i) }
+    }
+    show(&p)
+}
+buffer_command(jem, "find-digits", digits)
+bind(jem, "M-u", "find-digits")
+`)
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.window.height = 480
+    e.safe = false
+    e.entries = environment(ctx)
+    ext.init(&e.host, e.buffers.arena, e.entries, "extensions", to_c(ctx.mem, path))
+    defer ext.close(&e.host)
+    ed.run(e, "reload-config")
+    settle(e)
+    expect(ext.has(&e.host.active, "find-digits"))
+    let d = &e.buffers.active.d
+    text(e, "한1\r\nx2")
+    doc.move(d, 0, false)
+    ed.key(e, 'u', ui.ALT)
+    settle(e)
+    let p = &e.sides.panel
+    expect(e.prompt == ed.EXPLORER && p.rows.len == 2 && equal(p.title, "Digits"))
+    ed.key(e, 13, 0)
+    expect(d.point == 3 && d.row == 0)
+    doc.move(d, 0, false)
+    text(e, "9")
+    click(e, 30, tabs.HEIGHT + 15)
+    ed.key(e, 'r', 0)
+    settle(e)
+    expect(e.prompt == ed.EXPLORER && p.rows.len == 3 && p.version == d.version)
+    ed.key(e, ui.END, 0)
+    ed.key(e, 13, 0)
+    expect(d.point == 8 && d.row == 1)
+    // Change the revision after submission but before polling the worker.
+    ed.run(e, "find-digits")
+    expect(e.host.busy)
+    text(e, "!")
+    settle(e)
+    expect(e.prompt == 0 && d.point == 9 && p.version != d.version)
+    // A late refresh must not reopen a sidebar that the user closed.
+    click(e, 30, tabs.HEIGHT + 15)
+    ed.key(e, 'r', 0)
+    expect(e.host.busy)
+    click(e, ed.panes(e).sidebar.width - 16, tabs.HEIGHT + 15)
+    settle(e)
+    expect(!ed.sidebar_open(e))
+    ed.run(e, "find-digits")
+    settle(e)
+    expect(ed.sidebar_open(e))
+    ed.key(e, 27, 0)
+    ed.run(e, "reload-config")
+    settle(e)
+    expect(!ed.sidebar_open(e))
+}
+
+fn outline(ctx: *Context, e: *ed.Editor) -> *mem.Buffer {
+    let raw = "# A\r\n## 한글\r\n### Z\r\n"
+    expect(doc.load(&e.buffers.active.d, raw, length(raw)))
+    var p = api.panel(ctx.mem, "문서")
+    api.row(&p, "A", 0, 0)
+    api.row(&p, "한글", 1, 5)
+    api.row(&p, "Z", 2, 16)
+    packet(ctx, &p)
+}
+
+// Navigate a hierarchy without changing CRLF bytes or losing the old selection.
+pub fn test_navigation(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.window.height = 480
+    let wire = outline(ctx, e)
+    let d = &e.buffers.active.d
+    doc.move(d, 2, true)
+    pending_paste(e)
+    expect(show(e, wire))
+    expect(e.prompt == ed.EXPLORER && e.paste_id == 0 && ed.sidebar_open(e) && !e.tree.shown)
+    wire.data[0] = 'X'
+    let panel = &e.sides.panel
+    expect(equal(panel.title, "문서") && panel.rows.len == 3)
+    ed.key(e, ui.RIGHT, 0)
+    ed.key(e, ui.RIGHT, 0)
+    expect_equal(panel.index, 2)
+    ed.key(e, ui.LEFT, 0)
+    expect_equal(panel.index, 1)
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && d.point == 5 && d.mark == 5 && d.row == 1)
+    ed.key(e, ui.LEFT, ui.ALT)
+    expect(d.point == 2 && d.mark == 0)
+    ed.key(e, ui.RIGHT, ui.ALT)
+    expect(d.point == 5 && d.mark == 5)
+    click(e, 70, tabs.HEIGHT + pane.TREE_HEADER + 2 * pane.TREE_ROW + 5)
+    expect(e.prompt == 0 && d.point == 16 && d.row == 2)
+    expect(contents(d, "# A\r\n## 한글\r\n### Z\r\n"))
+}
+
+// Hide stale rows after edits. Ignore a press across replacement or a tab switch.
+pub fn test_stale(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.window.height = 480
+    let wire = outline(ctx, e)
+    let d = &e.buffers.active.d
+    let y = tabs.HEIGHT + pane.TREE_HEADER + pane.TREE_ROW + 5
+    expect(show(e, wire))
+    ed.event(e, ui.Click(60, y))
+    expect(show(e, wire))
+    ed.event(e, ui.Release(60, y))
+    expect(e.prompt == ed.EXPLORER && d.point == 0)
+    ed.key(e, 9, 0)
+    text(e, "X")
+    click(e, 60, y)
+    ed.key(e, 13, 0)
+    expect(e.notice != null && d.point == 1 && e.prompt == ed.EXPLORER)
+    ed.key(e, 'r', 0)
+    expect(equal(e.notice, "Panel command unavailable"))
+    var updated = api.panel(ctx.mem, "Updated")
+    api.row(&updated, "한글", 0, 6)
+    expect(show(e, packet(ctx, &updated)))
+    ed.key(e, 32, 0)
+    expect(d.point == 6 && d.row == 1)
+    ed.run(e, "new-buffer")
+    expect(e.buffers.active.d.id != d.id && !ed.sidebar_open(e))
+    expect(contents(d, "X# A\r\n## 한글\r\n### Z\r\n"))
+}
+
+// Keep file tree settings and sidebar geometry across a temporary panel.
+pub fn test_sidebar(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.window.width = 980
+    e.window.height = 320
+    ed.open_explorer(e, to_c(ctx.mem, ctx.tmp), true)
+    ed.key(e, '.', 0)
+    let root = e.tree.root
+    let raw = "0123456789012345678901234567890123456789"
+    let d = &e.buffers.active.d
+    expect(doc.load(d, raw, length(raw)))
+    var p = api.panel(ctx.mem, "Digits")
+    for i in 0..40 { api.row(&p, format(ctx.mem, i), 0, i) }
+    let wire = packet(ctx, &p)
+    expect(show(e, wire))
+    let panel = &e.sides.panel
+    ed.event(e, ui.Motion(80, 150))
+    ed.event(e, ui.Scroll(0, 3 * 2560))
+    expect(panel.top == 3 && e.tree.top == 0 && d.point == 0)
+    let g = ed.panes(e)
+    let thumb = pane.sidebar(g, &e.sides, &e.tree, d).thumb
+    ed.event(e, ui.Click(thumb.x, thumb.y + 1))
+    ed.event(e, ui.Motion(thumb.x, e.window.height))
+    ed.event(e, ui.Release(thumb.x, e.window.height))
+    expect_equal(panel.top, 40 - g.rows)
+    ed.key(e, ui.HOME, 0)
+    ed.key(e, ui.PAGE_DOWN, 0)
+    expect_equal(panel.index, g.rows)
+    ed.key(e, ui.END, 0)
+    expect_equal(panel.index, 39)
+    ed.event(e, ui.Click(g.sidebar.width - 1, 135))
+    ed.event(e, ui.Motion(299, 145))
+    ed.event(e, ui.Release(299, 145))
+    expect_equal(ed.panes(e).source.x, 300)
+    ed.key(e, 'q', 0)
+    expect(e.prompt == 0 && e.tree.shown && e.tree.hidden && panel.storage == null && root == e.tree.root)
+    expect(show(e, wire))
+    click(e, 300 - 16, tabs.HEIGHT + 15)
+    expect(e.tree.shown && panel.storage == null && ed.panes(e).source.x == 300)
+    ed.run(e, "toggle-file-explorer")
+    expect(show(e, wire))
+    click(e, 300 - 16, tabs.HEIGHT + 15)
+    expect(!ed.sidebar_open(e) && ed.panes(e).source.x == 0)
+}
+
+// Reject invalid packets as a unit, including offsets inside a glyph or CRLF.
+pub fn test_validation(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let raw = "한\r\né"
+    let d = &e.buffers.active.d
+    expect(doc.load(d, raw, length(raw)))
+    var p = api.panel(ctx.mem, "Good")
+    api.row(&p, "End", 0, d.size)
+    let wire = packet(ctx, &p)
+    expect(show(e, wire))
+    let storage = e.sides.panel.storage
+    for pos in [1, 4, 6, 9, 99999] {
+        var bad = api.panel(ctx.mem, "Bad")
+        api.row(&bad, "First", 0, 0)
+        api.row(&bad, "Second", 1, pos)
+        expect(!show(e, packet(ctx, &bad)))
+    }
+    wire.len -= 1
+    expect(!show(e, wire))
+    wire.len += 1
+    wire.data[0] = 255
+    expect(!show(e, wire))
+    wire.data[0] = 'G'
+    wire.data[9] = 33
+    expect(!show(e, wire))
+    expect(e.sides.panel.storage == storage && d.point == 0)
+    ed.key(e, 13, 0)
+    expect(d.point == d.size)
+    var empty = api.panel(ctx.mem, "No results")
+    expect(show(e, packet(ctx, &empty)))
+    ed.key(e, 13, 0)
+    expect(d.point == d.size && e.sides.panel.rows.len == 0)
+}
+
+// Reject invalid labels and out-of-range fields before sending a worker reply.
+pub fn test_limits(ctx: *Context) {
+    var blank = api.panel(ctx.mem, "")
+    expect(api.show(&blank).kind == 'X')
+    for label in ["two\nlines", "tab\there", "nul\0byte", ""] {
+        var p = api.panel(ctx.mem, "Results")
+        api.row(&p, label, 0, 0)
+        expect(api.show(&p).kind == 'X')
+    }
+    for value in [[-1, 0], [33, 0], [1, -1], [0, 4294967296]] {
+        var p = api.panel(ctx.mem, "Results")
+        api.row(&p, "Entry", value[0], value[1])
+        expect(api.show(&p).kind == 'X')
+    }
+    var full = api.panel(ctx.mem, "T")
+    api.row(&full, repeat(ctx.mem, "a", 65528), 32, 0)
+    expect_equal(packet(ctx, &full).len, 65536)
+    var too_long = api.panel(ctx.mem, "T")
+    api.row(&too_long, repeat(ctx.mem, "a", 65529), 0, 0)
+    expect(api.show(&too_long).kind == 'X')
+}
+
+// A grouped Unicode index may list flag pairs out of source order.
+pub fn test_flags(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let source = repeat(ctx.mem, "🇰🇷🇺🇸", 2048)
+    let d = &e.buffers.active.d
+    expect(doc.load(d, to_c(ctx.mem, source), source.len))
+    var p = api.panel(ctx.mem, "Countries")
+    for i in 0..2048 { api.row(&p, "US", 0, i * 16 + 8) }
+    for i in 0..2048 { api.row(&p, "KR", 0, i * 16) }
+    expect(show(e, packet(ctx, &p)))
+    expect_equal(e.sides.panel.index, 2048)
+    var invalid = api.panel(ctx.mem, "Split flag")
+    api.row(&invalid, "Between flags", 0, 8)
+    api.row(&invalid, "Inside the second flag", 0, 12)
+    expect(!show(e, packet(ctx, &invalid)))
+    ed.key(e, ui.HOME, 0)
+    ed.key(e, 13, 0)
+    expect_equal(d.point, 8)
+}

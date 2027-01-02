@@ -1,0 +1,291 @@
+import gui as ui
+import std.arena as mem
+import std.task { Context, environment, write, read, replace_file }
+import std.testing { expect, expect_equal }
+import std.bytes { equal, length, has_prefix }
+import std.string { to_c }
+import std.text { repeat }
+import std.time { millis, sleep_ms }
+import "../testing/editing.jhp" { editor, finish, text, contents }
+import "../testing/binary.jhp" { binary }
+import "../src/editor.jhp" as ed
+import "../src/buffer.jhp" as doc
+import "../src/extensions.jhp" as ext
+import "../src/commands.jhp" as commands
+import "../extensions/request.jhp" as request
+
+fn wait(e: *ed.Editor) -> *u8 {
+    let until = millis() + 10000
+    var result: *u8 = ""
+    while millis() < until {
+        let message = ed.poll_extension(e)
+        if message != null { result = message }
+        if !e.host.busy { return result }
+        sleep_ms(1)
+    }
+    expect(!e.host.busy)
+    result
+}
+
+fn load(ctx: *Context, e: *ed.Editor, config: str) {
+    let path = format(ctx.mem, f"{ctx.tmp}/init.jhp")
+    write(ctx, path, config)
+    e.entries = environment(ctx)
+    e.safe = false
+    ext.init(&e.host, e.buffers.arena, e.entries, "extensions", to_c(ctx.mem, path))
+    ed.run(e, "reload-config")
+    wait(e);
+    expect(e.host.active.extended)
+}
+
+// A mode overrides a global binding only for the most specific matching suffix.
+pub fn test_keys(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    load(ctx, e, `mode(jem, "draft", [".draft.md"])
+mode(jem, "journal", [".Journal", ".DRAFT.MD"])
+command(jem, "local", fn c => insert(c.mode))
+bind(jem, "M-m", "duplicate-line")
+bind_mode(jem, "journal", "M-m C-o", "local")
+bind_mode(jem, "journal", "M-m C-u", "uppercase")
+bind_mode(jem, "journal", "C-d", "local")
+bind(jem, "M-k C-a", "select-all")
+bind(jem, "M-q", "new-buffer")
+bind(jem, "M-q C-n", "new-buffer")
+bind(jem, "M-q", "open-file")
+bind(jem, "M-t C-r", "reload-config")
+bind(jem, "M-t C-u", "region")
+command(jem, "region", fn c => message(c.text))
+`)
+    defer ext.close(&e.host)
+    let m = &e.host.active
+    expect_equal(m.current, "text")
+    expect_equal(ext.mode_for(m, "a.Draft.Md"), "journal")
+    expect_equal(ext.mode_for(m, "a.MARKDOWN"), "markdown")
+    expect_equal(ext.mode_for(m, "dir.journal/main.jhp"), "jihoop")
+    expect_equal(ext.lookup(m, "C-d"), "duplicate-line")
+    expect_equal(ext.lookup(m, "M-m"), "duplicate-line")
+    expect(!ext.prefix(m, "M-m"))
+    expect_equal(ext.lookup(m, "M-q"), "open-file")
+    expect(ext.chord(m, "M-q", "C-n") == null)
+    expect_equal(commands.binding(ctx.mem, m, false, "region"), "Alt+T Ctrl+U")
+    let scratch = e.buffers.active
+    let path = format(ctx.mem, f"{ctx.tmp}/new.Journal")
+    write(ctx, path, "a")
+    expect(ed.visit(e, to_c(ctx.mem, path)))
+    expect_equal(m.current, "journal")
+    expect_equal(ext.lookup(m, "C-d"), "local")
+    expect_equal(commands.binding(ctx.mem, m, false, "local"), "Ctrl+D")
+    expect_equal(commands.binding(ctx.mem, m, false, "duplicate-line"), "")
+    expect_equal(commands.binding(ctx.mem, m, true, "local"), "")
+    expect_equal(commands.binding(ctx.mem, m, false, "select-all"), "Ctrl+A")
+    expect(ext.prefix(m, "M-m") && ext.lookup(m, "M-m") == null)
+    ed.key(e, 'M', ui.ALT)
+    expect(e.prefix[0] != 0 && !e.host.busy)
+    expect(has_prefix(commands.prefix_hint(ctx.mem, m, &e.prefix[0]), "Alt+M"))
+    ed.key(e, 'o', ui.CTRL)
+    expect(e.prefix[0] == 0 && e.host.busy)
+    expect_equal(wait(e), "Applied command")
+    let d = &e.buffers.active.d
+    expect(contents(d, "journala"))
+    ed.key(e, 'k', ui.ALT)
+    ed.key(e, 'a', ui.CTRL)
+    expect(doc.first(d) == 0 && doc.last(d) == d.size)
+    for key in [27, 103] {
+        ed.key(e, 'm', ui.ALT)
+        ed.key(e, key, if key == 27 { 0 } else { ui.CTRL })
+        expect(e.prefix[0] == 0 && d.point != d.mark && !e.host.busy)
+    }
+    ed.key(e, 'm', ui.ALT)
+    ed.key(e, 's', ui.CTRL)
+    expect_equal(e.notice, "Unbound key sequence")
+    expect_equal(read(ctx, path), "a")
+    ed.key(e, 'm', ui.ALT)
+    ed.event(e, ui.Focus(false))
+    expect(e.prefix[0] == 0)
+    ed.event(e, ui.Focus(true))
+    ed.key(e, 'm', ui.ALT)
+    ed.select_buffer(e, scratch)
+    expect(e.prefix[0] == 0 && equal(m.current, "text"))
+}
+
+// Whole-buffer input is explicit. An insert still targets the reversed
+// selection, while an edit replaces the snapshot in a single undo step.
+pub fn test_snapshot(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    load(ctx, e, `import std.text as text
+buffer_command(jem, "snapshot", fn c => message(format(c.mem, f"{c.text.len}/{c.mode}/{c.start}/{c.point}/{c.mark}/{c.line}/{c.version}")))
+buffer_command(jem, "place", fn c => insert(format(c.mem, c.text.len)))
+buffer_command(jem, "wrap", fn c => edit(format(c.mem, f"<{c.text}>")))
+command(jem, "region", fn c => message(format(c.mem, f"{c.start}/{c.text}")))
+command(jem, "excess", fn c => edit(text.repeat(c.mem, "x", 65537)))
+`)
+    defer ext.close(&e.host)
+    let d = &e.buffers.active.d
+    let data = repeat(ctx.mem, "z", 65536)
+    let source = format(ctx.mem, f"한\r\nabc{data}")
+    expect(doc.load(d, to_c(ctx.mem, source), source.len))
+    doc.move(d, 8, false)
+    doc.move(d, 5, true)
+    let version = d.version
+    ed.run(e, "snapshot")
+    expect_equal(str(wait(e)), format(ctx.mem, f"65544/text/0/5/8/2/{version}"))
+    ed.run(e, "region")
+    expect_equal(wait(e), "5/abc")
+    ed.run(e, "excess")
+    expect_equal(wait(e), "Extension command failed")
+    expect(d.version == version && e.host.child.pid > 0)
+    ed.run(e, "place")
+    expect_equal(wait(e), "Applied command")
+    expect(contents(d, to_c(ctx.mem, format(ctx.mem, f"한\r\n65544{data}"))))
+    doc.undo(d)
+    expect(d.point == 5 && d.mark == 8 && contents(d, to_c(ctx.mem, source)))
+    ed.run(e, "wrap")
+    expect_equal(wait(e), "Applied command")
+    expect(contents(d, to_c(ctx.mem, format(ctx.mem, f"<{source}>"))))
+    doc.undo(d)
+    expect(contents(d, to_c(ctx.mem, source)))
+    expect_equal(doc.LIMIT, request.BUFFER_LIMIT)
+}
+
+// A file opens once. Every activation can have mode-specific behavior.
+// Saving after an edit starts a hook only when the write succeeded.
+pub fn test_hooks(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    let path = format(ctx.mem, f"{ctx.tmp}/notes.md")
+    write(ctx, path, "x")
+    let scratch = e.buffers.active
+    expect(ed.visit(e, to_c(ctx.mem, path)))
+    load(ctx, e, `command(jem, "tag", fn c => insert(format(c.mem, f"[{c.event}]")))
+command(jem, "done", fn c => message(format(c.mem, f"{c.event}/{c.mode}/{c.modified}")))
+on_mode(jem, "markdown", "file-opened", "tag")
+on_mode(jem, "markdown", "file-opened", "tag")
+on_mode(jem, "markdown", "buffer-enter", "tag")
+on(jem, "after-save", "done")
+`)
+    defer ext.close(&e.host)
+    let b = e.buffers.active
+    expect(contents(&b.d, "[file-opened][buffer-enter]x"))
+    ed.select_buffer(e, scratch)
+    wait(e);
+    expect(contents(&scratch.d, ""))
+    ed.select_buffer(e, b)
+    wait(e);
+    expect(contents(&b.d, "[file-opened][buffer-enter][buffer-enter]x"))
+    ed.run(e, "save-buffer")
+    expect_equal(wait(e), "after-save/markdown/false")
+    expect_equal(read(ctx, path), "[file-opened][buffer-enter][buffer-enter]x")
+    text(e, "!")
+    ed.run(e, "save-all-buffers")
+    expect_equal(wait(e), "after-save/markdown/false")
+    text(e, "?")
+    replace_file(ctx, path, "External changes")
+    ed.run(e, "save-buffer")
+    expect_equal(wait(e), "")
+    expect_equal(read(ctx, path), "External changes")
+    let changed = format(ctx.mem, f"{ctx.tmp}/notes.jhp")
+    ed.run(e, "save-as")
+    text(e, to_c(ctx.mem, changed))
+    ed.key(e, 13, 0)
+    expect_equal(wait(e), "after-save/jihoop/false")
+    expect_equal(e.host.active.current, "jihoop")
+}
+
+// Prompt, safe-mode and buffer transitions cannot redirect a pending hook.
+pub fn test_stale(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    load(ctx, e, `command(jem, "tag", fn c => insert("!"))
+command(jem, "shell", fn c => terminal(c, ["unused"]))
+on_mode(jem, "markdown", "file-opened", "tag")
+on_mode(jem, "jihoop", "buffer-enter", "shell")
+`)
+    defer ext.close(&e.host)
+    let scratch = e.buffers.active
+    let path = format(ctx.mem, f"{ctx.tmp}/a.md")
+    write(ctx, path, "x")
+    expect(ed.visit(e, to_c(ctx.mem, path)))
+    let b = e.buffers.active
+    ed.poll_extension(e);
+    expect(e.host.busy)
+    ed.select_buffer(e, scratch)
+    ed.select_buffer(e, b)
+    expect_equal(wait(e), "Skipped outdated edit")
+    expect(contents(&b.d, "x"))
+    ed.run(e, "tag")
+    ed.run(e, "save-as")
+    let path2 = format(ctx.mem, f"{ctx.tmp}/b.jhp")
+    text(e, to_c(ctx.mem, path2))
+    ed.key(e, 13, 0)
+    expect_equal(wait(e), "Skipped outdated edit")
+    expect(contents(&b.d, "x") && equal(e.host.active.current, "jihoop"))
+    ed.select_buffer(e, scratch)
+    ed.select_buffer(e, b)
+    expect_equal(wait(e), "Hooks cannot launch terminals")
+    expect(e.buffers.count == 2)
+    ed.select_buffer(e, scratch)
+    e.safe = true
+    ed.select_buffer(e, b)
+    expect_equal(wait(e), "")
+    expect(!e.host.busy)
+}
+
+// A configuration error leaves the working mode and bindings in place.
+pub fn test_invalid(ctx: *Context) {
+    let e = editor(mem.arena())
+    defer finish(e)
+    load(ctx, e, `bind(jem, "M-m C-r", "uppercase")`)
+    defer ext.close(&e.host)
+    for config in [`bind(jem, "M-m C-g", "uppercase")`, `on(jem, "after-save", "missing")`,
+                   `mode(jem, "bad", ["md"])`, `on(jem, "file-closed", "uppercase")`] {
+        replace_file(ctx, format(ctx.mem, f"{ctx.tmp}/init.jhp"), config)
+        ed.run(e, "reload-config")
+        expect(has_prefix(wait(e), "Could not load extensions"))
+        expect_equal(ext.chord(&e.host.active, "M-m", "C-r"), "uppercase")
+        expect_equal(commands.binding(ctx.mem, &e.host.active, false, "uppercase"), "Ctrl+U")
+    }
+}
+
+// The writing example uses Jem's bundled parser, supports custom suffixes
+// and skips completed tasks and examples inside fences.
+pub fn test_writing(ctx: *Context) {
+    binary(ctx)
+    let e = editor(mem.arena())
+    defer finish(e)
+    e.entries = environment(ctx)
+    e.safe = false
+    let path = format(ctx.mem, f"{ctx.tmp}/book.mdown")
+    write(ctx, path, "# 정원\r\n\r\n- [x] Water\r\n- [ ] 별 찾기\r\n\r\n~~~\r\n- [ ] Code\r\n~~~\r\n")
+    expect(ed.visit(e, to_c(ctx.mem, path)))
+    let settings = to_c(ctx.mem, format(ctx.mem, f"{ctx.root}/examples/writing.jhp"))
+    let root = to_c(ctx.mem, format(ctx.mem, f"{ctx.work}/extensions"))
+    ext.init(&e.host, e.buffers.arena, e.entries, root, settings)
+    defer ext.close(&e.host)
+    ed.run(e, "reload-config")
+    wait(e);
+    expect(ext.has(&e.host.active, "open-tasks"))
+    expect_equal(e.host.active.current, "markdown")
+    ed.key(e, 'm', ui.ALT)
+    ed.key(e, 'p', ui.ALT)
+    expect(e.buffers.active.markdown.enabled)
+    ed.key(e, 'm', ui.ALT)
+    ed.key(e, 't', ui.ALT)
+    wait(e);
+    let rows = e.sides.panel.rows
+    expect_equal(rows.len, 1)
+    if rows.len == 1 { expect_equal(rows[0].label, "L4  별 찾기") }
+    ed.key(e, 13, 0)
+    let d = &e.buffers.active.d
+    expect_equal(d.row, 3)
+    doc.move(d, d.size, false)
+    text(e, "\r\n- [ ] Sketch\r\n")
+    ed.run(e, "save-buffer")
+    expect_equal(wait(e), "Saved · 2 open tasks")
+    ed.key(e, 'm', ui.ALT)
+    ed.key(e, 'o', ui.ALT)
+    wait(e);
+    expect_equal(e.sides.panel.title, "Outline")
+    expect_equal(e.sides.panel.rows.len, 1)
+}

@@ -223,6 +223,7 @@ fn dispatch(a: *mem.Arena, argc: i64, argv: **u8) -> i64 {
     e.safe = safe
     e.language.enabled = language && !safe
     let rc = open(e, a, argv + argc + 1, files, count, input, git, buffer_title, folder, markdown)
+    ed.close_panel(e)
     explorer.close(&e.tree)
     mdview.close(&e.preview)
     board.close(&e.git)

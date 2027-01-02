@@ -20,3 +20,7 @@ pub import "git.jhp" as git
 pub import "explorer.jhp" as explorer
 // Markdown document snapshots, inline styles and interaction.
 pub import "markdown.jhp" as markdown
+// Extension sidebar panels and versioned navigation targets.
+pub import "panels.jhp" as panels
+// Buffer commands, mode-local key sequences and lifecycle hooks.
+pub import "modes.jhp" as modes

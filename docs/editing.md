@@ -29,6 +29,24 @@ fall back to labels, as do images in scratch buffers and safe mode.
 Each file is limited to 4 MiB and 2,097,152 pixels, with a combined limit of
 4,194,304 pixels. Animated images show their first frame.
 
+### Document outline
+
+Try [the coffee recipe](@/outline.md) with `jem --markdown-preview examples/outline.md`.
+With extensions enabled, use **Ctrl+Shift+O** in a `.md` or `.markdown`
+tab to open the document outline. **Alt+X** → `markdown-outline` works
+in any text tab. The [outline extension](../extensions/outline.jhp) reads the
+current buffer, including unsaved headings, through the same parser as the
+preview. It ignores headings inside fenced code.
+
+![A Markdown outline, the source and the live preview](@/markdown-outline.png)
+
+Use **↑** and **↓** or **J** and **K** to move. **←** selects the parent
+and **→** the first child. **Enter**, **Space** or a click jumps to the
+source. **Alt+Left** goes back. **Esc** or **Tab** returns focus to the text.
+After editing, click the panel title and press **R** to refresh, or run the
+command again. **Q** or **×** restores the previous sidebar. **Alt+E** switches
+to the file tree.
+
 ## File explorer
 
 Run `jem .` to browse the current folder. Use `jem . README.md` to keep a

@@ -1,0 +1,128 @@
+// An extension can offer destinations in one snapshot of the active text.
+// A reply owns a separate arena. Neither the worker's next reply nor edits
+// in the source buffer may change its labels or jump targets.
+import "buffer.jhp" as doc
+import "../extensions/packet.jhp" { number }
+import std.arena as mem
+import std.bytes { length }
+import std.sort
+import std.vec
+
+pub struct Row { label: *u8, depth: i64, offset: i64 }
+
+pub struct State {
+    storage: *mem.Arena, command: *u8, title: *u8, rows: []Row
+    buffer_id: i64, version: i64, index: i64, top: i64, wheel: i64
+}
+
+pub fn close(p: *State) {
+    if p.storage != null { mem.release(p.storage) }
+    *p = zeroed(State)
+}
+
+pub fn current(p: *State, d: *doc.Doc) -> bool {
+    p.storage != null && p.buffer_id == d.id && p.version == d.version
+}
+
+pub fn scroll(p: *State, rows: i64, delta: i64) {
+    p.top += delta
+    if p.top > p.rows.len - rows { p.top = p.rows.len - rows }
+    if p.top < 0 { p.top = 0 }
+}
+
+pub fn select(p: *State, index: i64, rows: i64) {
+    p.index = if index >= p.rows.len { p.rows.len - 1 } else { index }
+    if p.index < 0 { p.index = 0 }
+    if p.index < p.top { p.top = p.index }
+    if p.index >= p.top + rows { p.top = p.index - rows + 1 }
+    scroll(p, rows, 0)
+}
+
+// The list may be grouped by topic instead of sorted by byte offset.
+pub fn nearest(p: *State, point: i64) -> i64 {
+    var best = -1
+    var index = -1
+    for i, r in p.rows {
+        if r.offset <= point && r.offset > best { best = r.offset; index = i }
+    }
+    index
+}
+
+pub fn branch(p: *State, child: bool, rows: i64) {
+    let items = p.rows
+    let i = p.index
+    if i < 0 || i >= items.len { return }
+    let depth = items[i].depth
+    if child {
+        if i + 1 < items.len && items[i + 1].depth > depth { select(p, i + 1, rows) }
+        return
+    }
+    var parent = i
+    while parent > 0 {
+        parent -= 1
+        if parent < items.len && items[parent].depth < depth { select(p, parent, rows); return }
+    }
+}
+
+// Check each terminator before exposing C strings to the renderer. The
+// trailing zero supplied by the allocator is outside the wire format.
+fn caption(data: *u8, size: i64) -> i64 {
+    var n = 0
+    while n < size && data[n] != 0 {
+        if data[n] < 32 || data[n] == 127 { return -1 }
+        n += 1
+    }
+    if n == 0 || n == size || !doc.valid(data, n) { -1 } else { n }
+}
+
+fn before(left: i64, right: i64) -> bool { left < right }
+
+fn decode(p: *State, d: *doc.Doc, data: *u8, size: i64) -> bool {
+    let title = caption(data, size)
+    if title < 0 { return false }
+    p.title = data
+    let rows = vec.new(Row, p.storage)
+    let checks = vec.new(i64, p.storage)
+    var i = title + 1
+    while i < size {
+        if size - i < 7 { return false }
+        let offset = number(data + i)
+        let depth = data[i + 4] as i64
+        i += 5
+        let n = caption(data + i, size - i)
+        if n < 0 || depth > 32 || offset > d.size { return false }
+        // ASCII targets such as heading markers are constant time. Check
+        // Unicode clusters in source order without rearranging the list.
+        if offset < d.size && *doc.at(d, offset) >= 128 { vec.push(checks, offset) }
+        else if doc.boundary_at_or_before(d, offset) != offset { return false }
+        vec.push(rows, Row { label: data + i, depth, offset })
+        i += n + 1
+    }
+    if checks.len > 0 {
+        let offsets = vec.view(checks)
+        sort.by(offsets, before)
+        if !doc.boundaries(d, offsets) { return false }
+    }
+    p.rows = vec.view(rows)
+    true
+}
+
+pub fn replace(p: *State, d: *doc.Doc, name: *u8, data: *u8, size: i64, rows: i64) -> bool {
+    if size < 2 || size > 65536 || data == null || name == null || name[0] == 0 || length(name) > 80 {
+        return false
+    }
+    var next = zeroed(State)
+    let a = mem.arena()
+    next.storage = a
+    if !decode(&next, d, mem.substring(a, data, size), size) {
+        mem.release(a)
+        return false
+    }
+    next.command = mem.substring(a, name, length(name))
+    next.buffer_id = d.id
+    next.version = d.version
+    select(&next, nearest(&next, d.point), rows)
+    close(p)
+    *p = next
+    true
+}

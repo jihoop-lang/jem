@@ -15,6 +15,13 @@
 
 편집기 안에서 프로그램을 실행하고, 그림과 소스를 나란히 열거나 파일의 변경 내역을 확인해 보세요.
 
+### Markdown 편집
+
+![파일 탐색기와 원문, 미리보기를 띄운 Jem](@/markdown-preview.png)
+
+**Alt+E**로 파일 트리를 열고, **Ctrl+Shift+M**으로 결과를 확인하세요.
+**Ctrl+Shift+O**로 제목을 찾아 이동할 수 있습니다. [Markdown 미리보기 →](editing.md#markdown-미리보기)
+
 ### hello.jhp 실행
 
 ![hello.jhp 아래에 실행 결과를 띄운 Jem](@/terminal.png)

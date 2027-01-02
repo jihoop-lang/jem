@@ -1,9 +1,10 @@
-// The registry lives for one successful reload. Each invocation borrows
-// fresh input and an arena that lasts until the reply has been written.
+// A registry lives for one successful reload. Context data is borrowed
+// until the worker finishes writing this invocation's reply.
 import std.arena as mem
 import std.io { fatal }
 import std.string { append, view }
 import std.text { contains }
+pub import "panel.jhp" *
 
 pub struct Context {
     compiler: str
@@ -15,51 +16,79 @@ pub struct Context {
     line: i64
     selected: bool
     modified: bool
+    // Absolute UTF-8 byte offsets. The mark can be on either side of point.
+    point: i64, mark: i64, start: i64, version: i64
+    mode: str, event: str
     private editor: *Editor
 }
 
-pub struct Reply { kind: u8, text: str }
-struct Command { name: str, callback: fn(*Context) -> Reply }
-struct Binding { key: str, name: str }
+struct Command { name: str, callback: fn(*Context) -> Reply, whole: bool }
+struct Binding { scope: str, first: str, second: str, name: str }
+struct Mode { name: str, suffix: str }
+struct Hook { scope: str, event: str, name: str }
 
 pub struct Editor {
     compiler: str
     mem: *mem.Arena
-    private commands: [128]Command
-    private bindings: [128]Binding
-    private count: i64
-    private keys: i64
+    private commands: [128]Command, private count: i64
+    private bindings: [128]Binding, private keys: i64
+    private modes: [128]Mode, private types: i64
+    private hooks: [128]Hook, private events: i64
 }
 
 fn validate(name: str) {
-    if name.len < 1 || name.len > 80 { fatal("expected a command name of 1 to 80 bytes") }
+    if name.len < 1 || name.len > 80 { fatal("expected a name of 1 to 80 bytes") }
     for ch in name {
-        if ch <= 32 || ch >= 127 { fatal("expected a printable ASCII command name without spaces") }
+        if ch <= 32 || ch >= 127 { fatal("expected a printable ASCII name without spaces") }
     }
 }
 
 fn room(j: *Editor) {
-    if j.count + j.keys >= 128 { fatal("too many commands and bindings") }
+    if j.count + j.keys + j.types + j.events >= 128 { fatal("too many extension registrations") }
 }
 
 // A later definition replaces an earlier command with the same name.
-pub fn command(j: *Editor, name: str, callback: fn(*Context) -> Reply) {
+fn register(j: *Editor, name: str, callback: fn(*Context) -> Reply, whole: bool) {
     validate(name)
     if callback == null { fatal("missing command callback") }
     for i in 0..j.commands.len {
         if i == j.count {
             room(j)
-            j.commands[i] = Command { name, callback }
+            j.commands[i] = Command { name, callback, whole }
             j.count += 1
             return
         }
-        if j.commands[i].name == name { j.commands[i].callback = callback; return }
+        if j.commands[i].name == name { j.commands[i] = Command { name, callback, whole }; return }
     }
-    fatal("too many commands and bindings")
+    fatal("too many commands")
 }
 
-pub fn bind(j: *Editor, key: str, name: str) {
+pub fn command(j: *Editor, name: str, callback: fn(*Context) -> Reply) {
+    register(j, name, callback, false)
+}
+
+// Pass the complete unsaved buffer in c.text. An edit replaces that snapshot,
+// while insert retains the usual selection and cursor semantics.
+pub fn buffer_command(j: *Editor, name: str, callback: fn(*Context) -> Reply) {
+    register(j, name, callback, true)
+}
+
+// The longest matching suffix wins. Suffixes are compared case-insensitively.
+pub fn mode(j: *Editor, name: str, suffixes: []str) {
     validate(name)
+    if name == "*" || suffixes.len == 0 { fatal("expected a mode and file suffixes") }
+    for suffix in suffixes {
+        validate(suffix)
+        if suffix.len < 2 || suffix[0] != '.' || contains(suffix, "/") { fatal("expected a file suffix") }
+        room(j)
+        let i = j.types
+        if i < 0 || i >= j.modes.len { fatal("too many file suffixes") }
+        j.modes[i] = Mode { name, suffix }
+        j.types += 1
+    }
+}
+
+fn stroke(key: str) {
     if key.len < 1 { fatal("expected a key") }
     let prefix = key[..key.len - 1]
     let c = key[key.len - 1]
@@ -67,17 +96,65 @@ pub fn bind(j: *Editor, key: str, name: str) {
         fatal("expected C-letter, C-S-letter or M-letter")
     }
     if key == "M-x" || key == "C-p" || key == "C-g" { fatal("reserved editor key") }
+}
+
+// A space separates the two strokes of a prefix binding, e.g. "C-c C-o".
+pub fn bind_mode(j: *Editor, scope: str, key: str, name: str) {
+    validate(scope)
+    validate(name)
+    var first = key
+    var second: str = ""
+    for i, c in key {
+        if c != ' ' { continue }
+        first = key[..i]
+        second = key[i + 1..]
+        stroke(second)
+        break
+    }
+    stroke(first)
+    // Replacing a single stroke with a prefix (or back again) retires
+    // the old meaning. Distinct completions of one prefix can coexist.
+    var kept = 0
     for i in 0..j.bindings.len {
-        if i == j.keys {
+        if i >= j.keys { break }
+        let b = j.bindings[i]
+        if b.scope == scope && b.first == first &&
+           (b.second == second || b.second.len == 0 || second.len == 0) { continue }
+        if kept < 0 || kept >= j.bindings.len { fatal("too many bindings") }
+        j.bindings[kept] = b
+        kept += 1
+    }
+    j.keys = kept
+    room(j)
+    if kept < 0 || kept >= j.bindings.len { fatal("too many bindings") }
+    j.bindings[kept] = Binding { scope, first, second, name }
+    j.keys += 1
+}
+
+pub fn bind(j: *Editor, key: str, name: str) { bind_mode(j, "*", key, name) }
+
+// Hooks refer to named commands. The editor schedules them on the existing
+// isolated worker, after the buffer has been opened, selected or saved.
+pub fn on_mode(j: *Editor, scope: str, event: str, name: str) {
+    validate(scope)
+    validate(name)
+    if event != "file-opened" && event != "buffer-enter" && event != "after-save" {
+        fatal("expected file-opened, buffer-enter or after-save")
+    }
+    for i in 0..j.hooks.len {
+        if i == j.events {
             room(j)
-            j.bindings[i] = Binding { key, name }
-            j.keys += 1
+            j.hooks[i] = Hook { scope, event, name }
+            j.events += 1
             return
         }
-        if j.bindings[i].key == key { j.bindings[i].name = name; return }
+        let h = j.hooks[i]
+        if h.scope == scope && h.event == event && h.name == name { return }
     }
-    fatal("too many commands and bindings")
+    fatal("too many hooks")
 }
+
+pub fn on(j: *Editor, event: str, name: str) { on_mode(j, "*", event, name) }
 
 pub fn edit(text: str) -> Reply { Reply { kind: 'E', text } }
 pub fn insert(text: str) -> Reply { Reply { kind: 'I', text } }
@@ -97,18 +174,20 @@ pub fn terminal(c: *Context, argv: []str) -> Reply {
     Reply { kind: 'T', text: str(view(b)) }
 }
 
-pub fn invoke(c: *Context, name: str, text: str) -> Reply {
-    let j = c.editor
+fn find_command(j: *Editor, name: str) -> *Command {
     for i in 0..j.commands.len {
         if i >= j.count { break }
-        let cmd = j.commands[i]
-        if cmd.name == name {
-            var next = *c
-            next.text = text
-            return cmd.callback(&next)
-        }
+        if j.commands[i].name == name { return &j.commands[i] }
     }
-    failed()
+    null
+}
+
+pub fn invoke(c: *Context, name: str, text: str) -> Reply {
+    let cmd = find_command(c.editor, name)
+    if cmd == null { return failed() }
+    var next = *c
+    next.text = text
+    cmd.callback(&next)
 }
 
 include "dispatch.jhp"

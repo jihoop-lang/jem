@@ -15,6 +15,13 @@ Edit code, run it in a terminal and review Git changes in one Linux window.
 
 Follow a file from the first run to a review, or open a picture alongside its source.
 
+### Edit Markdown
+
+![Jem with the file tree, source text and live preview](@/markdown-preview.png)
+
+Use **Alt+E** for the file tree, **Ctrl+Shift+M** for the preview and
+**Ctrl+Shift+O** to jump to a heading. [Edit Markdown →](editing.md#markdown-preview)
+
 ### Run hello.jhp
 
 ![Jem with hello.jhp and its terminal output](@/terminal.png)

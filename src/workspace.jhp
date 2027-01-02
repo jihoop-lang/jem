@@ -14,7 +14,7 @@ import std.bytes *
 import std.string { view }
 
 pub struct Buffer {
-    storage: *mem.Arena, title: *mem.Buffer, custom: bool, visited: i64
+    storage: *mem.Arena, title: *mem.Buffer, custom: bool, visited: i64, opened: bool
     d: doc.Doc, file: files.File, terminal: *jterm.Terminal, program: **u8
     image: *picture.Picture, query: *mem.Buffer, markdown: mdview.View
     top: i64, line: i64, left: i64, scroll: i64, follow: bool

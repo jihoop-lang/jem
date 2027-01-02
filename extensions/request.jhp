@@ -32,3 +32,29 @@ pub fn decode(data: *u8) -> Header {
         selected: (flags & SELECTED) != 0, modified: data[22] == 1, crlf: (flags & CRLF) != 0,
     }
 }
+
+// Workers advertising @context use this fixed extension after the
+// original header. Older workers continue to receive exactly SIZE bytes.
+pub const EXTRA = 22
+pub const BUFFER_LIMIT = 8 * 1024 * 1024
+pub struct Details {
+    point: i64, mark: i64, start: i64, version: i64, mode_size: i64, event_size: i64
+}
+
+pub fn details(b: *mem.Buffer, d: Details) {
+    field(b, d.point)
+    field(b, d.mark)
+    field(b, d.start)
+    field(b, d.version)
+    field(b, d.version >> 32)
+    mem.push(b, d.mode_size)
+    mem.push(b, d.event_size)
+}
+
+pub fn positions(p: *u8) -> Details {
+    Details {
+        point: number(p), mark: number(p + 4), start: number(p + 8),
+        version: number(p + 12) | (number(p + 16) << 32),
+        mode_size: p[20] as i64, event_size: p[21] as i64,
+    }
+}

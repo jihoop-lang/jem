@@ -254,6 +254,6 @@ pub fn draw(e: *Editor) -> bool {
         if split(e) && !panel_bar(e, shell) { return false }
         if !jterm.paint(shell.terminal) { return false }
     }
-    if e.tree.shown && !file_explorer(e) { return false }
+    if sidebar_open(e) && !file_explorer(e) { return false }
     footer(e) && ui.present(w)
 }

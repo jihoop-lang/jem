@@ -67,6 +67,7 @@ pub struct Editor {
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
     tree: explorer.Tree, sides: pane.Sides, preview: mdview.State
+    hooks: Hooks, prefix: [6]u8
     host: ext.Host, safe: bool, monitor: stream.Monitor
     language: lsp.Client, hover: [2049]u8, navigation: Navigation
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
@@ -95,7 +96,7 @@ pub fn init(e: *Editor, a: *mem.Arena) {
 }
 
 fn sidebar_width(e: *Editor) -> i64 {
-    if e.tree.shown { pane.sidebar_width(e.window.width, e.sides.width) } else { 0 }
+    if sidebar_open(e) { pane.sidebar_width(e.window.width, e.sides.width) } else { 0 }
 }
 
 pub fn panes(e: *Editor) -> pane.Panes {
@@ -296,6 +297,7 @@ pub fn image_wait(e: *Editor, now: i64) -> i64 {
 }
 
 fn reset_input(e: *Editor, mode: i64) {
+    e.prefix[0] = 0
     if e.prompt == SEARCH_SYMBOLS { lsp.dismiss(&e.language) }
     e.open_symbol = false
     e.open_site = false
@@ -330,10 +332,13 @@ fn prompt(e: *Editor, mode: i64) {
 pub fn select_buffer(e: *Editor, b: *ws.Buffer) {
     let old = e.buffers.active
     if old == b { prompt(e, 0); return }
+    close_panel(e)
+    ext.retire(&e.host)
     let terminal = old != null && old.terminal != null && e.prompt == 0
     if terminal { terminal_event(e, ui.Focus(false)) }
     reset_input(e, 0)
     ws.activate(&e.buffers, b)
+    enter_buffer(e)
     follow_file(e)
     if b.terminal != null { terminal_event(e, ui.Focus(e.focused)) }
     if terminal != (b.terminal != null) {
@@ -355,7 +360,16 @@ pub fn visit(e: *Editor, path: *u8) -> bool {
     true
 }
 
+pub fn sidebar_open(e: *Editor) -> bool { e.tree.shown || e.sides.panel.storage != null }
+
+pub fn close_panel(e: *Editor) { drop_panel(e) }
+
+pub fn show_panel(e: *Editor, command: *u8, data: *u8, size: i64) -> bool {
+    install_panel(e, command, data, size)
+}
+
 pub fn open_explorer(e: *Editor, root: *u8, focus: bool) {
+    close_panel(e)
     let t = &e.tree
     if t.root == null && !explorer.init(t, e.buffers.arena, root) {
         e.notice = "Cannot open folder"
@@ -420,7 +434,9 @@ fn kill_buffer(e: *Editor) {
 
 fn save(e: *Editor, path: *u8) {
     mem.reset_arena(e.temp)
+    let changed = !equal(path, e.buffers.active.file.path)
     let error = ws.save(&e.buffers, e.buffers.active, path, e.temp)
+    if error == null { saved_buffer(e, changed) }
     e.notice = if error == null { "Saved" } else { error }
     if error == null && e.tree.shown { explorer.refresh(&e.tree); follow_file(e) }
 }
@@ -439,6 +455,7 @@ fn save_all(e: *Editor) {
                 mem.reset_arena(e.temp)
                 let error = ws.save(w, b, b.file.path, e.temp)
                 if error != null { select_buffer(e, b); e.notice = error; return }
+                if b == w.active { saved_buffer(e, false) }
             }
         }
         i += 1
@@ -832,6 +849,25 @@ fn image_key(e: *Editor, p: *picture.Picture, code: i64, c: u8) {
     else if code == ui.DOWN { picture.pan(p, box, 0, -48) }
 }
 
+fn chord_key(e: *Editor, code: i64, c: u8, mods: i64) -> bool {
+    if e.safe || !ws.editable(e.buffers.active) || e.pending.len != 0 { return false }
+    var stroke = zeroed([6]u8)
+    let valid = commands.stroke(&stroke[0], c, mods)
+    let m = &e.host.active
+    if e.prefix[0] == 0 {
+        if !valid || !ext.prefix(m, &stroke[0]) { return false }
+        e.prefix = stroke
+        e.confirm = 0
+        return true
+    }
+    let command = if valid { ext.chord(m, &e.prefix[0], &stroke[0]) } else { null }
+    e.prefix[0] = 0
+    if code == 27 || (mods == ui.CTRL && c == 'g') { return true }
+    if command != null { run(e, command) }
+    else { e.notice = "Unbound key sequence" }
+    true
+}
+
 pub fn key(e: *Editor, code: i64, mods: i64) {
     cancel_drag(e)
     e.dirty = true
@@ -859,6 +895,7 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
             prompt(e, COMMAND)
             return
         }
+        if chord_key(e, code, c, mods) { return }
         let name = commands.shortcut(&e.host.active, b.terminal != null, code, c, mods)
         if name != null { run(e, name); return }
     }
@@ -1013,7 +1050,7 @@ fn click(e: *Editor, x: i64, y: i64) {
     if e.prompt == MESSAGE { prompt(e, GIT); return }
     if e.prompt == GIT { git_click(e, x, y); return }
     if e.prompt == 0 || e.prompt == EXPLORER {
-        if e.tree.shown && side_click(e, x, y) { e.dirty = true; return }
+        if sidebar_open(e) && side_click(e, x, y) { e.dirty = true; return }
         if e.prompt == EXPLORER { prompt(e, 0) }
     }
     if e.prompt != 0 {
@@ -1073,10 +1110,8 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
         return
     }
     if e.prompt != 0 && e.prompt != EXPLORER { return }
-    if e.tree.shown && ui.contains(panes(e).sidebar, e.pointer_x, e.pointer_y) {
-        e.tree.wheel += dy
-        explorer.scroll(&e.tree, panes(e).rows, e.tree.wheel / 2560)
-        e.tree.wheel = e.tree.wheel % 2560
+    if sidebar_open(e) && ui.contains(panes(e).sidebar, e.pointer_x, e.pointer_y) {
+        scroll_sidebar(e, dy)
         e.dirty = true
         return
     }
@@ -1119,7 +1154,7 @@ fn interactive(e: *Editor, x: i64, y: i64) -> bool {
     if y < tabs.HEIGHT { return false }
     if e.prompt == GIT { return true }
     if y >= e.window.height - tabs.FOOTER { return true }
-    if e.tree.shown && x <= sidebar_width(e) + 3 { return true }
+    if sidebar_open(e) && x <= sidebar_width(e) + 3 { return true }
     let area = panes(e).preview
     if area.width > 0 && (ui.contains(pane.preview_grip(area), x, y) || ui.contains(mdview.close_button(area), x, y)) { return true }
     if lists_choices(e.prompt) { return y >= menu_top(e, menu_rows(e) - 1) }
@@ -1138,7 +1173,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             resize_terminals(e)
             e.press = zeroed(tabs.Hit)
             e.sides.press = zeroed(pane.SideHit)
-            if e.tree.shown { explorer.scroll(&e.tree, panes(e).rows, 0) }
+            if sidebar_open(e) { scroll_sidebar(e, 0) }
             e.dirty = true
         }
         ui.Focus(active) => {
@@ -1146,6 +1181,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             e.dirty = true
             if term { terminal_event(e, ev) }
             if !active {
+                e.prefix[0] = 0
                 e.hovering = false
                 e.press = zeroed(tabs.Hit)
                 e.resizing = false
@@ -1156,6 +1192,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             }
         }
         ui.Commit(data, n) => {
+            e.prefix[0] = 0
             e.hovering = false
             e.press = zeroed(tabs.Hit)
             e.pending.len = 0
@@ -1163,6 +1200,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             else { insert(e, data, n); }
         }
         ui.Preedit(data, n, begin, end) => {
+            if n > 0 { e.prefix[0] = 0 }
             if e.prompt == EXPLORER || e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
             if (e.prompt == FIX || e.prompt == REVIEW_RENAME) && n > 0 { prompt(e, 0) }
             if term { terminal_event(e, ev); return }
@@ -1179,7 +1217,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             if term { terminal_event(e, ev) }
             else { finish_paste(e, data, n) }
         }
-        ui.Click(x, y) => { e.hovering = true; click(e, x, y) }
+        ui.Click(x, y) => { e.prefix[0] = 0; e.hovering = true; click(e, x, y) }
         ui.MouseButton(_, down, x, y) => {
             let inside = ui.contains(terminal_area(e), x, y)
             if down && split(e) && e.prompt == 0 && inside { select_buffer(e, visible(e, true)) }
@@ -1315,20 +1353,12 @@ pub fn poll_language(e: *Editor, now: i64) -> i64 {
     wait
 }
 
+include "hooks.jhp"
+
 pub fn poll_extension(e: *Editor) -> *u8 {
-    let h = &e.host
-    let b = e.buffers.active
-    let result = ext.poll(h, &b.d)
-    if result == null || h.argc == 0 { return result }
-    if e.prompt != 0 || e.confirm != 0 || !equal(h.path, b.file.path) {
-        return "Skipped outdated terminal request"
-    }
-    let panel = e.panel
-    if e.window.height >= MIN_SPLIT { e.panel = true }
-    start_terminal(e, &h.args[0])
-    if e.buffers.active == b { e.panel = panel; return e.notice }
-    if !panel && e.panel { resize_terminals(e) }
-    null
+    let result = extension_reply(e)
+    dispatch_hooks(e)
+    result
 }
 
 pub fn sample(e: *Editor) {

@@ -33,7 +33,7 @@ fn action_button(e: *Editor, x: i64, width: i64, action: tabs.Action, hot: tabs.
     let w = &e.window
     let hover = hot.action == action
     let selected = (action == tabs.Git && (e.prompt == GIT || e.prompt == MESSAGE)) ||
-        (action == tabs.Explorer && e.tree.shown && e.prompt != GIT && e.prompt != MESSAGE) ||
+        (action == tabs.Explorer && e.tree.shown && e.sides.panel.storage == null && e.prompt != GIT && e.prompt != MESSAGE) ||
         (action == tabs.Markdown && e.buffers.active.markdown.enabled && e.prompt != GIT && e.prompt != MESSAGE) ||
         (action == tabs.Commands && e.prompt == COMMAND) || (action == tabs.Buffers && e.prompt == BUFFERS)
     if hover && !ui.rounded(w, ui.rect(x + 3, 4, width - 6, tabs.HEIGHT - 8), RADIUS,
@@ -107,7 +107,7 @@ fn hint(e: *Editor) -> *u8 {
             if pointed(e, pane.preview_grip(area)) { return "Drag to resize preview" }
             if pointed(e, mdview.close_button(area)) { return action_hint(e, "Hide Markdown preview", "toggle-markdown-preview") }
         }
-        if e.tree.shown { return tree_hint(e) }
+        if sidebar_open(e) { return tree_hint(e) }
     }
     if e.pointer_y < 0 || e.pointer_y >= tabs.HEIGHT { return null }
     let r = tabs.layout(&e.buffers, e.window.width)
@@ -241,9 +241,15 @@ fn text_footer(e: *Editor, b: *ws.Buffer, x: i64, y: i64) -> bool {
     let room = right - x - 20
     if e.language.enabled && lsp.supported(b) { return language_footer(e, x, y, room) }
     if e.watching { return stream_footer(e, x, y, room) }
-    let markdown = has_suffix(b.file.path, ".md") || has_suffix(b.file.path, ".markdown") || b.markdown.enabled
-    let mode = if has_suffix(b.file.path, ".jhp") { "Jihoop" } else if markdown { "Markdown" }
-               else if b.file.path[0] == 0 { "Scratch" } else { "Plain text" }
+    let current = e.host.active.current
+    let markdown = (current != null && equal(current, "markdown")) ||
+        has_suffix(b.file.path, ".md") || has_suffix(b.file.path, ".markdown") || b.markdown.enabled
+    let mode = if current != null && equal(current, "jihoop") { "Jihoop" }
+        else if current != null && equal(current, "markdown") { "Markdown" }
+        else if current != null && !equal(current, "text") { current }
+        else if has_suffix(b.file.path, ".jhp") { "Jihoop" }
+        else if markdown { "Markdown" }
+        else if b.file.path[0] == 0 { "Scratch" } else { "Plain text" }
     var tail: *u8 = ""
     if e.safe { tail = "    Safe mode" }
     else if markdown && !b.markdown.enabled {
@@ -271,6 +277,10 @@ fn footer(e: *Editor) -> bool {
     if !e.safe {
         let state = if e.host.busy { YELLOW } else if e.host.active.storage == null { QUIET } else { GREEN }
         if !ui.rounded(w, ui.rect(11, y + 9, 6, 6), 3, state) { return false }
+    }
+    if e.prefix[0] != 0 {
+        let hint = commands.prefix_hint(e.temp, &e.host.active, &e.prefix[0])
+        return clipped(e, x, y, w.width - x - 14, hint, TEXT)
     }
     if e.notice != null && !equal(e.notice, "Extensions ready") {
         return clipped(e, x, y, w.width - x - 14, e.notice, if e.confirm != 0 { YELLOW } else { TEXT })

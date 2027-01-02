@@ -1,0 +1,56 @@
+// Try with examples/notes.md. Alt+M then Alt+T lists unfinished tasks.
+// Alt+M then Alt+O opens the outline. Alt+M then Alt+P toggles preview.
+import std.arena as writing_mem
+import std.string as writing_str
+import std.text as writing_text
+
+// A sidebar row is a single line. Preserve whole UTF-8 characters and
+// leave space for a final jump when there are more than 300 tasks.
+fn task_label(c: *Context, n: *markdown.Node) -> str {
+    let out = writing_mem.buffer(c.mem)
+    writing_str.append(out, format(c.mem, f"L{n.line}  "))
+    if n.first != null {
+        for ch in writing_text.chars(n.first.text) {
+            if ch == "\n" || ch == "\r" { break }
+            if out.len >= 150 { writing_str.append(out, "…"); break }
+            if ch.len == 1 && (ch[0] < 32 || ch[0] == 127) { writing_mem.push(out, 32); continue }
+            writing_str.append(out, ch)
+        }
+    }
+    str(writing_str.view(out))
+}
+
+fn visit_tasks(c: *Context, p: *Panel, first: *markdown.Node, count: *i64) {
+    var n = first
+    while n != null {
+        if n.task == markdown.Unchecked {
+            *count += 1
+            if c.event == "" && *count <= 300 { row(p, task_label(c, n), 0, n.task_offset) }
+            else if c.event == "" && *count == 301 { row(p, "… More tasks", 0, n.task_offset) }
+        }
+        if n.first != null { visit_tasks(c, p, n.first, count) }
+        n = n.next
+    }
+}
+
+fn open_tasks(c: *Context) -> Reply {
+    let doc = markdown.parse(c.mem, c.text)
+    var issue = doc.diagnostics
+    while issue != null {
+        if issue.kind == markdown.ScanLimit || issue.kind == markdown.NodeLimit ||
+           issue.kind == markdown.NestingLimit { return message("Task count incomplete") }
+        issue = issue.next
+    }
+    var p = panel(c.mem, "Open tasks")
+    var count = 0
+    visit_tasks(c, &p, doc.root.first, &count)
+    if c.event == "after-save" { return message(format(c.mem, f"Saved · {count} open tasks")) }
+    show(&p)
+}
+
+mode(jem, "markdown", [".mdown"])
+buffer_command(jem, "open-tasks", open_tasks)
+bind_mode(jem, "markdown", "M-m M-t", "open-tasks")
+bind_mode(jem, "markdown", "M-m M-o", "markdown-outline")
+bind_mode(jem, "markdown", "M-m M-p", "toggle-markdown-preview")
+on_mode(jem, "markdown", "after-save", "open-tasks")
