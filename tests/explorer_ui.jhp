@@ -1,0 +1,49 @@
+import "../../jway/automation.jhp" as way
+import "../../jterm/testing/terminal.jhp" { line, wait_file }
+import "../testing/window.jhp" { shell, finish, screenshot }
+import "../testing/pixels.jhp" as px
+import "../src/editor.jhp" as ed
+import "../src/panes.jhp" as pane
+import "../src/tabs.jhp" as tabs
+import std.build { Context, mkdir, write, getenv }
+import gui.design as design
+
+// A private Wayland window. Open a project directory, select a file by
+// mouse, edit it and keep the file tree alongside a live terminal.
+pub fn test_project(ctx: *Context) {
+    let d = shell(ctx, 980, 660)
+    mkdir(ctx, "project")
+    mkdir(ctx, "project/src")
+    write(ctx, "project/src/main.jhp", "fn main() {\n    println(\"Hello, Jem!\")\n}\n")
+    write(ctx, "project/src/인사.jhp", "println(\"안녕하세요!\")\n")
+    write(ctx, "project/README.md", "# Jem")
+    write(ctx, "project/project.jhp", "")
+    let app = way.launch(d, [getenv(ctx, "JEM"), "--safe-mode", "project"])
+    let w = way.window(d, "Jem", app)
+    let width = pane.sidebar_width(980, 0)
+    let row = tabs.HEIGHT + pane.TREE_HEADER + pane.TREE_ROW / 2
+    way.wait_pixels(w, fn img => px.at(img, 980, 0, row) == design.ACCENT)
+    way.key(w, "Right")
+    way.wait_pixels(w, fn img => px.has(img, 980, 36, row + 17, 60, row + 36, design.ACCENT))
+    way.motion(w, 90, row + pane.TREE_ROW)
+    way.click(w)
+    way.wait_pixels(w, fn img => px.at(img, 980, width + ed.LEFT, ed.TOP + 8) == design.ACCENT)
+    way.key(w, "Ctrl+End")
+    way.type_text(w, "// 새 파일")
+    way.key(w, "Ctrl+Shift+\x60")
+    line(w, "echo ok > terminal-ready")
+    wait_file("terminal-ready", "ok\n")
+    way.drag(w, width - 1, 140, 299, 140, 5)
+    way.motion(w, 600, 220)
+    way.wait_pixels(w, fn img => px.at(img, 980, 299, 520) == design.RULE)
+    way.key(w, "Ctrl+\x60")
+    way.key(w, "Ctrl+s")
+    wait_file("project/src/main.jhp", "fn main() {\n    println(\"Hello, Jem!\")\n}\n// 새 파일")
+    way.wait_pixels(w, fn img => px.at(img, 980, 300 + ed.LEFT + 10 * ed.CW, ed.TOP + 3 * ed.CH + 8) == design.ACCENT)
+    screenshot(d, "explorer")
+    way.key(w, "Alt+e")
+    way.wait_pixels(w, fn img => px.caret(img, 980, 3, 10))
+    way.key(w, "Ctrl+q")
+    way.key(w, "Ctrl+q")
+    finish(w)
+}

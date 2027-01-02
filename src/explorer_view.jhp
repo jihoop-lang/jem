@@ -1,0 +1,133 @@
+// Included by view.jhp. Paths are escaped for display. The editor uses
+// the original path and identity when opening an entry.
+import "explorer.jhp" as explorer
+import "panes.jhp" as pane
+import "path_label.jhp" { display as path_label }
+
+fn tree_hint(e: *Editor) -> *u8 {
+    let hit = pane.hit(panes(e), &e.tree, e.pointer_x, e.pointer_y)
+    match hit.action {
+        pane.CloseTree => action_hint(e, "Hide files", "toggle-file-explorer")
+        pane.RefreshTree => "Refresh files    R"
+        pane.Dotfiles => if e.tree.hidden { "Hide dotfiles    ." } else { "Show dotfiles    ." }
+        pane.ResizeTree => "Drag to resize files"
+        pane.Browse => {
+            let i = hit.index
+            let rows = e.tree.rows
+            if i < 0 || i >= rows.len { return null }
+            let row = rows[i]
+            let path = path_label(e.temp, row.path)
+            if row.note == null { path } else { mem.join(e.temp, mem.join(e.temp, path, "   "), row.note) }
+        }
+        _ => null
+    }
+}
+
+fn tree_footer(e: *Editor, x: i64, y: i64) -> bool {
+    let w = e.window.width
+    if e.tree.warning != null && e.tree.rows.len != 0 {
+        return clipped(e, x, y, w - x - 14, e.tree.warning, YELLOW)
+    }
+    let text = if w >= 710 { "↑ ↓  Move    ← →  Folders    Enter  Open    N  New    .  Hidden    R  Refresh    Esc  Editor" }
+        else if w >= 500 { "← →  Folders    Enter  Open    N  New    R  Refresh    Esc  Editor" }
+        else { "Enter  Open    R  Refresh    Esc  Editor" }
+    clipped(e, x, y, w - x - 14, text, SECONDARY)
+}
+
+fn tree_control(e: *Editor, x: i64, icon: icons.Icon, hot: bool, active: bool) -> bool {
+    let w = &e.window
+    let box = ui.rect(x, tabs.HEIGHT + 4, pane.TREE_BUTTON, pane.TREE_BUTTON)
+    if hot && !ui.rounded(w, box, RADIUS, HOVER) { return false }
+    icons.draw(w, icon, box, if active { ACCENT } else if hot { TEXT } else { SECONDARY })
+}
+
+fn tree_header(e: *Editor, width: i64, hot: pane.SideHit) -> bool {
+    let w = &e.window
+    let y = tabs.HEIGHT
+    let size = pane.TREE_BUTTON
+    let controls = width - 4 - 3 * size
+    let title = tabs.shorten(e.temp, e.tree.title, (controls - 20) / CELL, false)
+    let busy = explorer.busy(&e.tree)
+    cells(e, 12, y + (pane.TREE_HEADER - CH) / 2, title, TEXT, e.strong) &&
+        tree_control(e, controls, icons.More, hot.action == pane.Dotfiles, e.tree.hidden) &&
+        tree_control(e, controls + size, icons.Refresh, hot.action == pane.RefreshTree, busy) &&
+        tree_control(e, controls + 2 * size, icons.Close, hot.action == pane.CloseTree, false) &&
+        ui.fill(w, ui.rect(0, y + pane.TREE_HEADER - 1, width, 1), RULE)
+}
+
+fn tree_row(e: *Editor, row: *explorer.Row, width: i64, y: i64, index: i64, hot: bool) -> bool {
+    let w = &e.window
+    let h = pane.TREE_ROW
+    let current = index == e.tree.current
+    let selected = e.prompt == EXPLORER && index == e.tree.index
+    if selected || hot || current {
+        let bg = if selected { SELECTION } else if hot { HOVER } else { CONTROL }
+        if !ui.fill(w, ui.rect(0, y, width - 1, h), bg) { return false }
+        if selected && !ui.fill(w, ui.rect(0, y, 2, h), if e.focused { ACCENT } else { QUIET }) { return false }
+    }
+    // Keep a readable basename even in a deep, narrow tree.
+    let depth = if row.depth * 14 > width - 124 { (width - 124) / 14 } else { row.depth }
+    for i in 0..depth {
+        if !ui.fill(w, ui.rect(15 + i * 14, y, 1, h), RULE) { return false }
+    }
+    let x = 6 + depth * 14
+    if row.directory {
+        let arrow = if row.expanded { icons.Down } else { icons.Right }
+        if !icons.draw(w, arrow, ui.rect(x, y, 18, h), SECONDARY) { return false }
+    }
+    let key = row.key
+    let image = has_suffix(key, ".png") || has_suffix(key, ".jpg") || has_suffix(key, ".jpeg") ||
+        has_suffix(key, ".webp") || has_suffix(key, ".gif") || has_suffix(key, ".bmp") || has_suffix(key, ".qoi")
+    let icon = if row.directory { icons.Folder } else if image { icons.Image } else { icons.File }
+    let color = if row.directory { YELLOW } else if !row.file { QUIET } else if image { GREEN }
+        else if has_suffix(key, ".jhp") { ACCENT } else if has_suffix(key, ".md") || has_suffix(key, ".markdown") { BLUE }
+        else { SECONDARY }
+    if !icons.draw(w, icon, ui.rect(x + 18, y, 20, h), color) { return false }
+    let start = x + 44
+    var end = width - 16
+    let center = y + (h - CH) / 2
+    if current {
+        let b = visible(e, false)
+        let dot = if b != null && ws.modified(b) { YELLOW } else { ACCENT }
+        if !ui.rounded(w, ui.rect(end - 7, y + 10, 6, 6), 3, dot) { return false }
+        end -= 12
+    } else if row.note != null {
+        let size = length(row.note) * CELL
+        if end - start > size + 40 {
+            if !label(e, end - size, center, row.note, QUIET) { return false }
+            end -= size + 8
+        }
+    }
+    let title = tabs.shorten(e.temp, row.title, (end - start) / CELL, false)
+    let ink = if selected || current || hot || row.directory { TEXT } else if !row.file { QUIET } else { SECONDARY }
+    cells(e, start, center, title, ink, if current { e.strong } else { e.small })
+}
+
+fn file_explorer(e: *Editor) -> bool {
+    let t = &e.tree
+    let w = &e.window
+    let g = panes(e)
+    let width = g.sidebar.width
+    let enabled = e.hovering && e.focused && !e.dragging && !e.terminal_drag && (e.prompt == 0 || e.prompt == EXPLORER)
+    let hot = if enabled { pane.hit(g, t, e.pointer_x, e.pointer_y) } else { zeroed(pane.SideHit) }
+    if !ui.fill(w, g.sidebar, PANEL) || !tree_header(e, width, hot) { return false }
+    let top = tabs.HEIGHT + pane.TREE_HEADER
+    if t.rows.len == 0 {
+        let message = if t.warning != null { t.warning } else { "Loading…" }
+        let title = tabs.shorten(e.temp, message, (width - 24) / CELL, false)
+        if !label(e, 12, top + 6, title, QUIET) { return false }
+    }
+    let items = t.rows
+    for line in 0..g.rows {
+        let i = t.top + line
+        if i < 0 || i >= items.len { break }
+        let hover = hot.action == pane.Browse && hot.index == i
+        if !tree_row(e, items[i], width, top + line * pane.TREE_ROW, i, hover) { return false }
+    }
+    let thumb = pane.thumb(g, t)
+    let scroll = hot.action == pane.DragThumb || e.sides.press.action == pane.DragThumb
+    if thumb.height > 0 && !ui.rounded(w, thumb, 2, if scroll { SECONDARY } else { RULE }) { return false }
+    let active = e.sides.press.action == pane.ResizeTree || hot.action == pane.ResizeTree
+    let size = if active { 2 } else { 1 }
+    ui.fill(w, ui.rect(width - size, g.sidebar.y, size, g.sidebar.height), if active { ACCENT } else { RULE })
+}

@@ -11,12 +11,12 @@ pub const BUTTON = 36
 pub const CLOSE = 28
 pub const CELL = 8
 
-pub type Action = None | Move | Select | Close | New | Terminal | Git | Buffers | Commands
+pub type Action = None | Move | Select | Close | New | Explorer | Terminal | Git | Buffers | Commands
 pub struct Hit { action: Action, id: i64 }
 
 pub struct Layout {
     width: i64, start: i64, count: i64, right: i64
-    plus: i64, terminal: i64, git: i64, buffers: i64, commands: i64
+    plus: i64, explorer: i64, terminal: i64, git: i64, buffers: i64, commands: i64
 }
 
 // Keep the number in names like "*terminal*<12>" visible. Paths need
@@ -53,7 +53,9 @@ pub fn layout(w: *ws.Workspace, width: i64) -> Layout {
     r.terminal = r.git - BUTTON
     // Leave draggable space between the new tab and the actions, even
     // when the strip has overflowed. The window has a 360px minimum.
-    let available = r.terminal - BUTTON - 32
+    r.explorer = if width >= 440 { r.terminal - BUTTON - 8 } else { -1 }
+    let controls = if r.explorer >= 0 { r.explorer } else { r.terminal }
+    let available = controls - BUTTON - 32
     r.count = available / 112
     if r.count < 1 { r.count = 1 }
     if r.count > w.count { r.count = w.count }
@@ -88,6 +90,7 @@ pub fn hit(w: *ws.Workspace, r: Layout, x: i64, y: i64) -> Hit {
     }
     let action = if x >= r.commands { Commands } else if x >= r.buffers { Buffers }
         else if x >= r.git { Git } else if x >= r.terminal { Terminal }
+        else if r.explorer >= 0 && x >= r.explorer && x < r.explorer + BUTTON { Explorer }
         else if x < r.plus + BUTTON { New } else { Move }
     Hit { action, id: 0 }
 }

@@ -6,9 +6,10 @@ import "extensions.jhp" as ext
 import std.bytes { equal, has_prefix }
 
 fn common(i: i64) -> *u8 {
-    var names: [14]*u8 = ["new-buffer", "switch-buffer", "next-buffer", "previous-buffer", "kill-buffer",
+    var names: [16]*u8 = ["new-buffer", "switch-buffer", "next-buffer", "previous-buffer", "kill-buffer",
                  "rename-buffer", "terminal", "new-terminal", "toggle-terminal-panel", "open-file",
-                 "quit", "reload-config", "save-all-buffers", "workspace-git"]
+                 "quit", "reload-config", "save-all-buffers", "workspace-git",
+                 "toggle-file-explorer", "focus-file-explorer"]
     if i >= 0 && i < names.len { names[i] } else { null }
 }
 
@@ -79,6 +80,7 @@ pub fn shortcut(m: *ext.Map, term: bool, code: i64, c: u8, mods: i64) -> *u8 {
     let bound = ext.lookup(m, &key[0])
     if bound != null && (!term || buffer_command(bound)) { return bound }
     if mods == ui.ALT && c == 'b' { return "switch-buffer" }
+    if mods == ui.ALT && c == 'e' { return "toggle-file-explorer" }
     if mods == ui.ALT && c == 'g' { return "workspace-git" }
     if mods == ui.CTRL && c == 'q' { return "quit" }
     if mods == (ui.CTRL | ui.SHIFT) {

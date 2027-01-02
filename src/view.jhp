@@ -31,6 +31,7 @@ pub const REMOVED = 0x382522
 pub const MATCH = 0x40351e
 
 include "chrome.jhp"
+include "explorer_view.jhp"
 include "prompt_view.jhp"
 include "open_search_view.jhp"
 include "git_view.jhp"
@@ -133,7 +134,7 @@ fn line(e: *Editor, b: *ws.Buffer, y: i64, row: i64, start: i64, end: i64,
     let w = &e.window
     let d = &b.d
     let left = text_left(e, b)
-    let active = row == d.row && b == e.buffers.active && e.focused
+    let active = row == d.row && b == e.buffers.active && e.focused && e.prompt != EXPLORER
     let error = result != null && result.ok && result.error[0] != 0 && result.row == row
     let region = folds.header(&d.folds, row)
     let closed = region != null && region.closed
@@ -239,5 +240,6 @@ pub fn draw(e: *Editor) -> bool {
         if split(e) && !panel_bar(e, shell) { return false }
         if !jterm.paint(shell.terminal) { return false }
     }
+    if e.tree.shown && !file_explorer(e) { return false }
     footer(e) && ui.present(w)
 }

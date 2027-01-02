@@ -3,6 +3,7 @@ import gui as ui
 import "../src/buffer.jhp" as doc
 import "../src/editor.jhp" as ed
 import "../src/workspace.jhp" as ws
+import "../src/explorer.jhp" as explorer
 import std.arena as mem
 import std.bytes { length, equal_bytes }
 import libjihoop.linux { os_millis }
@@ -18,6 +19,7 @@ pub fn editor(a: *mem.Arena) -> *ed.Editor {
 }
 
 pub fn finish(e: *ed.Editor) {
+    explorer.close(&e.tree)
     ed.release_picker(e)
     ws.close(&e.buffers)
     mem.release(e.temp)

@@ -1,0 +1,76 @@
+// One layout for drawing, pointer routing, image fitting and PTY resizing.
+import gui as ui
+import "tabs.jhp" as tabs
+import "explorer.jhp" as explorer
+
+pub const TREE_HEADER = 34
+pub const TREE_ROW = 26
+pub const TREE_BUTTON = 26
+const TREE_MIN = 164
+const TREE_DEFAULT = 236
+
+pub struct Panes {
+    sidebar: ui.Rect, source: ui.Rect, terminal: ui.Rect, rows: i64, label_width: i64
+}
+
+pub type SideAction = Idle | ResizeTree | DragThumb | Browse | Dotfiles | RefreshTree | CloseTree
+pub struct SideHit { action: SideAction, index: i64 }
+pub struct Sides {
+    width: i64, press: SideHit, generation: i64, grab: i64
+}
+
+pub fn sidebar_width(width: i64, desired: i64) -> i64 {
+    let side = if desired == 0 { TREE_DEFAULT } else { desired }
+    let max = width / 2
+    if side < TREE_MIN { TREE_MIN } else if side > max { max } else { side }
+}
+
+// The lower panel spans everything to the right of the explorer.
+// Reserve a draggable grip between its title and Hide at narrow widths.
+pub fn layout(width: i64, height: i64, left: i64, bar: i64, divider: i64) -> Panes {
+    let size = width - left
+    let bottom = height - tabs.FOOTER
+    let cut = if bar > 0 { bar } else { bottom }
+    let shell = if bar > 0 { bar + divider } else { tabs.HEIGHT }
+    let rows = (bottom - tabs.HEIGHT - TREE_HEADER) / TREE_ROW
+    Panes {
+        sidebar: ui.rect(0, tabs.HEIGHT, left, bottom - tabs.HEIGHT),
+        source: ui.rect(left, tabs.HEIGHT, size, cut - tabs.HEIGHT),
+        terminal: ui.rect(left, shell, size, bottom - shell),
+        rows: if rows > 0 { rows } else { 1 },
+        label_width: if size < 272 { size - 112 } else { 160 },
+    }
+}
+
+pub fn thumb(g: Panes, t: *explorer.Tree) -> ui.Rect {
+    let count = t.rows.len
+    let remaining = count - g.rows
+    if count <= 0 || remaining <= 0 { return zeroed(ui.Rect) }
+    let track = g.rows * TREE_ROW
+    var height = track * g.rows / count
+    if height < 24 { height = 24 }
+    let start = t.top * (track - height) / remaining
+    ui.rect(g.sidebar.width - 10, tabs.HEIGHT + TREE_HEADER + start, 5, height)
+}
+
+pub fn hit(g: Panes, t: *explorer.Tree, x: i64, y: i64) -> SideHit {
+    var result = zeroed(SideHit)
+    if y < g.sidebar.y || y >= g.sidebar.y + g.sidebar.height { return result }
+    let width = g.sidebar.width
+    if width == 0 || x < 0 || x >= width + 3 { return result }
+    if x >= width - 4 { result.action = ResizeTree }
+    else if y < tabs.HEIGHT + TREE_HEADER {
+        if x >= width - 4 - TREE_BUTTON { result.action = CloseTree }
+        else if x >= width - 4 - 2 * TREE_BUTTON { result.action = RefreshTree }
+        else if x >= width - 4 - 3 * TREE_BUTTON { result.action = Dotfiles }
+    } else if x >= width - 13 && thumb(g, t).height > 0 { result.action = DragThumb }
+    else {
+        let row = (y - tabs.HEIGHT - TREE_HEADER) / TREE_ROW
+        let index = t.top + row
+        if row < g.rows && index >= 0 && index < t.rows.len {
+            result.action = Browse
+            result.index = index
+        }
+    }
+    result
+}

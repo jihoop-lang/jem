@@ -66,9 +66,35 @@ Wayland 세션을 사용합니다. [project.jhp](project.jhp)에 지정한 Git �
 `jihoop test emoji/terminal`로 전용 jway 화면에서
 이모지 색상과 복사를 확인할 수 있습니다.
 
+## 파일 탐색기
+
+현재 폴더를 둘러보려면 `jem .`을 실행하세요. `jem . README.md`는 왼쪽에
+폴더 트리를 열고 파일 편집을 시작합니다. 첫 번째 인자로 디렉터리를 주면
+트리의 최상위 폴더가 됩니다. 상대 경로, Git, 터미널은 여전히 실행 폴더를
+기준으로 동작합니다. `--explorer`는 실행 폴더와 파일을 함께 엽니다.
+
+![프로젝트 트리와 Jihoop 코드, 실행 중인 셸](examples/explorer.png)
+
+**Alt+E** 또는 폴더 버튼으로 트리를 열고 닫습니다. 이미 열려 있는 트리로
+이동하려면 **Alt+X** → `focus-file-explorer`를 실행하세요. 오른쪽 경계를
+끌어 너비를 조절할 수 있습니다. 현재 파일이 트리에 표시되며 파일을 다시
+열어도 저장하지 않은 편집 내용이 유지됩니다.
+
+| 트리에서 누르는 키 | 동작 |
+| --- | --- |
+| ↑/↓ 또는 K/J | 항목 이동 |
+| → / ← | 폴더 펼치기와 진입, 접기와 상위 폴더 이동 |
+| Enter, Space 또는 클릭 | 파일 열기 또는 폴더 펼치기와 접기 |
+| N | 현재 폴더에서 경로 입력. 새 파일은 저장할 때 생성 |
+| . / R | 숨김 파일 표시 전환 또는 외부 변경 사항 새로 고침 |
+| Esc 또는 Tab | 편집기나 셸로 복귀 |
+
+펼친 폴더만 백그라운드에서 읽습니다. 심볼릭 링크와 특수 파일은 목록에
+표시되지만 트리에서 열 수 없습니다.
+
 ## 버퍼
 
-`jem [--buffer-title] [--git] [--lsp] [--safe-mode] [--] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
+`jem [--buffer-title] [--explorer] [--git] [--lsp] [--safe-mode] [--] [DIR] [FILE ...]`은 첫 번째 파일을 화면에 표시합니다.
 이름이 하이픈으로 시작하는 파일 앞에는 `--`를 붙이세요. 파일을 지정하지
 않으면 `*scratch*`가 열립니다. 안전 모드에서는 확장이 꺼지고 기본 버퍼와
 터미널은 계속 쓸 수 있습니다. 텍스트 버퍼마다 편집 내용, 커서와 선택 영역,
@@ -83,7 +109,7 @@ Jem의 Wayland 앱 ID는 `io.github.jihoop-lang.jem`이며 기본 창 제목은
 실행 취소하면 사라집니다.
 
 탭에 포인터를 올리면 상태 줄에 파일 경로가 나타납니다. 오른쪽 버튼은
-순서대로 터미널, Git, 버퍼 목록, 명령 목록을 엽니다. 버튼 위에 포인터를
+순서대로 파일 탐색기, 터미널, Git, 버퍼 목록, 명령 목록을 엽니다. 버튼 위에 포인터를
 올리면 단축키를 볼 수 있습니다. 창이 좁아져도 현재 탭은 계속 보이며
 돋보기 버튼으로 명령 목록을 열 수 있습니다.
 
@@ -97,6 +123,7 @@ Jem의 Wayland 앱 ID는 `io.github.jihoop-lang.jem`이며 기본 창 제목은
 | Ctrl+O | 파일 또는 새 경로 열기 | `open-file` |
 | Ctrl+Tab / Ctrl+Shift+Tab | 다음 또는 이전 버퍼로 순환 | `next-buffer` / `previous-buffer` |
 | Alt+B 또는 Buffers | 이름이나 경로로 찾기 | `switch-buffer` |
+| Alt+E 또는 폴더 | 파일 탐색기 표시 전환 | `toggle-file-explorer` |
 | Alt+G 또는 Git | 실행 폴더와 바로 아래 폴더의 Git 상태 열기 | `workspace-git` |
 | 텍스트와 이미지에서 Ctrl+W, 어디서든 Ctrl+Shift+W 또는 × | 현재 버퍼 닫기 | `kill-buffer` |
 | Ctrl+Q | 편집기 종료 | `quit` |
@@ -713,6 +740,8 @@ Content-Length는 UTF-8 바이트 단위입니다. 하단에 메시지 수와 �
   계속할 수 있습니다.
 
 ## 검증
+
+파일 트리는 `jihoop test explorer`로 확인합니다. 비공개 jway 화면에서 `jihoop test explorer_ui/project`로 폴더 탐색과 터미널, 크기 조절을 확인하세요.
 
 [tests/main.jhp](tests/main.jhp)에 기본 테스트가, [tests/optional.jhp](tests/optional.jhp)에
 선택 테스트가 있습니다. `jihoop test --groups`로 그룹을 보고 `jihoop test --show input/config`로

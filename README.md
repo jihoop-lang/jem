@@ -65,9 +65,35 @@ For extra emoji, set `JIHOOP_GUI_EMOJI_FONT` to a TrueType outline file or
 enable system fonts through PangoCairo with `JIHOOP_GUI_SYSTEM_EMOJI=1`. Run
 `jihoop test emoji/terminal` on a private jway display to check color and copying.
 
+## File explorer
+
+Run `jem .` to browse the current folder. Use `jem . README.md` to keep a
+file in focus at startup. A leading directory sets the tree root. Relative
+file arguments, Git and the terminal still use the working directory.
+`--explorer` shows the working directory alongside file arguments.
+
+![A project tree, a Jihoop source file and a running shell](examples/explorer.png)
+
+Press **Alt+E** or click the folder button to show or hide the tree.
+**Alt+X** → `focus-file-explorer` returns to an open tree. Drag its right
+edge to resize it. The tree follows the active file and preserves unsaved
+edits when you reopen a file.
+
+| In the tree | Action |
+| --- | --- |
+| ↑/↓ or K/J | Move through entries |
+| → / ← | Expand or enter a folder, collapse it or select its parent |
+| Enter, Space or click | Open a file or toggle a folder |
+| N | Enter a path in this folder. A new file is created on save |
+| . / R | Toggle hidden files or refresh after external changes |
+| Esc or Tab | Return to the editor or shell |
+
+Folders load in the background as you expand them. Symbolic links and
+special files stay visible but cannot be opened from the tree.
+
 ## Buffers
 
-`jem [--buffer-title] [--git] [--lsp] [--safe-mode] [--] [FILE ...]` opens the first file in front. Use
+`jem [--buffer-title] [--explorer] [--git] [--lsp] [--safe-mode] [--] [DIR] [FILE ...]` opens the first file in front. Use
 `--` before a filename starting with a dash. Starting without files opens
 `*scratch*`. Safe mode disables extensions and keeps native buffers and terminals
 available. Each text buffer remembers its edits, cursor, selection, scroll
@@ -79,8 +105,8 @@ the window title stays `Jem`. Run `jem --buffer-title main.jhp` to show
 including custom names and duplicate suffixes. Unsaved edits add a leading
 `* ` until you save or undo back to the saved version.
 
-Hover over a tab to see its path in the status line. The four controls at
-the right open a terminal, Git, the buffer list and the command list.
+Hover over a tab to see its path in the status line. The controls at the
+right open the explorer, a terminal, Git, the buffer list and the command list.
 Hover to see a shortcut. On narrow windows the active tab stays visible
 and the magnifying glass opens Commands.
 
@@ -94,6 +120,7 @@ Small arrows at the edges of a line indicate text outside the viewport.
 | Ctrl+O | Visit a file or a new path | `open-file` |
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle through all buffers | `next-buffer` / `previous-buffer` |
 | Alt+B or Buffers | Filter by name or path | `switch-buffer` |
+| Alt+E or folder | Toggle the file explorer | `toggle-file-explorer` |
 | Alt+G or Git | Show Git for the working directory and its direct children | `workspace-git` |
 | Ctrl+W in text or images, Ctrl+Shift+W anywhere or × | Close the active buffer | `kill-buffer` |
 | Ctrl+Q | Quit the editor | `quit` |
@@ -703,6 +730,9 @@ method and field names.
   changed. Compiler errors and slow callbacks leave keyboard input available.
 
 ## Focused verification
+
+Run `jihoop test explorer` for the file tree. On a private jway display,
+`jihoop test explorer_ui/project` checks navigation, terminals and resizing.
 
 See [tests/main.jhp](tests/main.jhp) for the default cases and
 [tests/optional.jhp](tests/optional.jhp) for opt-in groups.

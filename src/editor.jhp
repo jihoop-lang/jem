@@ -7,6 +7,8 @@ import "indent.jhp" as indent
 import "folds.jhp" as folds
 import "newline.jhp" as newline
 import "workspace.jhp" as ws
+import "explorer.jhp" as explorer
+import "panes.jhp" as pane
 import "picture.jhp" as picture
 import "tabs.jhp" as tabs
 import "commands.jhp" as commands
@@ -49,6 +51,7 @@ pub const NEW_NAME = 16
 pub const REVIEW_RENAME = 17
 pub const SEARCH_SYMBOLS = 18
 pub const OPEN_SEARCH = 19
+pub const EXPLORER = 20
 pub const SEARCH_STEP = 65536
 pub const DIVIDER = 28
 const MIN_SPLIT = 330
@@ -62,6 +65,7 @@ pub struct Editor {
     buffers: ws.Workspace, temp: *mem.Arena, entries: **u8, rotation: i64
     panel: bool, panel_height: i64, resizing: bool, pointer_y: i64, terminal_drag: bool
     git: board.Board, pointer_x: i64
+    tree: explorer.Tree, sides: pane.Sides
     host: ext.Host, safe: bool, monitor: stream.Monitor
     language: lsp.Client, hover: [2049]u8, navigation: Navigation
     watching: bool, frames: i64, diagnostics: i64, status: i64, invalid: i64
@@ -89,6 +93,14 @@ pub fn init(e: *Editor, a: *mem.Arena) {
     e.diagnostics = -1
 }
 
+fn sidebar_width(e: *Editor) -> i64 {
+    if e.tree.shown { pane.sidebar_width(e.window.width, e.sides.width) } else { 0 }
+}
+
+pub fn panes(e: *Editor) -> pane.Panes {
+    pane.layout(e.window.width, e.window.height, sidebar_width(e), if split(e) { divider(e) } else { 0 }, DIVIDER)
+}
+
 pub fn rows(e: *Editor) -> i64 {
     let bottom = if split(e) { divider(e) } else { e.window.height - BOTTOM }
     let count = (bottom - TOP) / CH
@@ -100,7 +112,7 @@ pub fn rows(e: *Editor) -> i64 {
 pub fn text_left(e: *Editor, b: *ws.Buffer) -> i64 {
     let f = &b.d.folds
     var last = folds.source(f, folds.screen(f, b.line) + rows(e) - 1) + 1
-    var left = LEFT
+    var left = sidebar_width(e) + LEFT
     while last > 9999 { left += tabs.CELL; last = last / 10 }
     left
 }
@@ -206,6 +218,7 @@ fn mouse(e: *Editor, x: i64, y: i64, press: bool) {
 
 include "buffer_picker.jhp"
 include "sessions.jhp"
+include "explorer_panel.jhp"
 include "git_panel.jhp"
 include "search.jhp"
 include "open_search.jhp"
@@ -255,10 +268,9 @@ pub fn visible(e: *Editor, terminal: bool) -> *ws.Buffer {
 }
 
 pub fn image_area(e: *Editor) -> ui.Rect {
-    let bottom = if split(e) { divider(e) } else { e.window.height - tabs.FOOTER }
-    let height = bottom - tabs.HEIGHT
-    let pad = if height < 200 { 8 } else { 20 }
-    ui.rect(pad, tabs.HEIGHT + pad, e.window.width - pad*2, height - pad*2)
+    let box = panes(e).source
+    let pad = if box.height < 200 { 8 } else { 20 }
+    ui.rect(box.x + pad, box.y + pad, box.width - pad*2, box.height - pad*2)
 }
 
 pub fn status_area(e: *Editor) -> ui.Rect {
@@ -292,6 +304,7 @@ fn reset_input(e: *Editor, mode: i64) {
     e.paste_id = 0
     cancel_drag(e)
     e.resizing = false
+    e.sides.press = zeroed(pane.SideHit)
     e.terminal_drag = false
     e.press = zeroed(tabs.Hit)
     e.notice = null
@@ -314,6 +327,7 @@ pub fn select_buffer(e: *Editor, b: *ws.Buffer) {
     if terminal { terminal_event(e, ui.Focus(false)) }
     reset_input(e, 0)
     ws.activate(&e.buffers, b)
+    follow_file(e)
     if b.terminal != null { terminal_event(e, ui.Focus(e.focused)) }
     if terminal != (b.terminal != null) {
         ui.enable_text_input(&e.window, if b.terminal == null { ui.PlainText } else { ui.TerminalText })
@@ -332,6 +346,22 @@ pub fn visit(e: *Editor, path: *u8) -> bool {
     if b == null { return false }
     select_buffer(e, b)
     true
+}
+
+pub fn open_explorer(e: *Editor, root: *u8, focus: bool) {
+    let t = &e.tree
+    if t.root == null && !explorer.init(t, e.buffers.arena, root) {
+        e.notice = "Cannot open folder"
+        return
+    }
+    if !t.shown {
+        t.shown = true
+        explorer.refresh(t)
+        follow_file(e)
+        resize_terminals(e)
+    }
+    if focus { prompt(e, EXPLORER) }
+    e.dirty = true
 }
 
 pub fn request_quit(e: *Editor) {
@@ -385,6 +415,7 @@ fn save(e: *Editor, path: *u8) {
     mem.reset_arena(e.temp)
     let error = ws.save(&e.buffers, e.buffers.active, path, e.temp)
     e.notice = if error == null { "Saved" } else { error }
+    if error == null && e.tree.shown { explorer.refresh(&e.tree); follow_file(e) }
 }
 
 // Only named files take part. Stop and show the first conflict, without
@@ -405,6 +436,7 @@ fn save_all(e: *Editor) {
         }
         i += 1
     }
+    if e.tree.shown { explorer.refresh(&e.tree); follow_file(e) }
     e.notice = if scratch { "Files saved. Scratch buffers still have edits." } else { "All files saved" }
 }
 
@@ -499,6 +531,8 @@ pub fn run(e: *Editor, name: *u8) {
     if equal(name, "open-file") { prompt(e, OPEN); return }
     if equal(name, "new-buffer") { visit(e, null); return }
     if equal(name, "switch-buffer") { start_picker(e); return }
+    if equal(name, "toggle-file-explorer") { toggle_explorer(e); return }
+    if equal(name, "focus-file-explorer") { open_explorer(e, ".", true); return }
     if equal(name, "workspace-git") {
         if e.git.root == null { board.init(&e.git, w.arena, e.entries, ".") }
         if e.git.plan == null { board.refresh(&e.git) }
@@ -693,7 +727,7 @@ fn accept(e: *Editor) {
 }
 
 fn insert(e: *Editor, s: *u8, n: i64) -> bool {
-    if n <= 0 || e.prompt == GIT { return false }
+    if n <= 0 || e.prompt == GIT || e.prompt == EXPLORER { return false }
     if e.prompt == FIX || e.prompt == REVIEW_RENAME { prompt(e, 0) }
     if e.prompt == 0 && !ws.editable(e.buffers.active) { return false }
     e.dirty = true
@@ -805,6 +839,8 @@ pub fn key(e: *Editor, code: i64, mods: i64) {
         // Ordinary typing and movement dismiss the preview and continue.
         if code != 27 { prompt(e, 0) }
     }
+    e.sides.press = zeroed(pane.SideHit)
+    if e.prompt == EXPLORER { explorer_key(e, code, c, mods); return }
     if e.prompt == GIT { git_key(e, code, c, mods); return }
     if e.prompt == MESSAGE {
         if code == 27 || (mods == ui.CTRL && c == 'g') { prompt(e, GIT); return }
@@ -943,6 +979,7 @@ fn header_release(e: *Editor, x: i64, y: i64) {
         tabs.Commands => { prompt(e, COMMAND) }
         tabs.Buffers => { start_picker(e) }
         tabs.Git => { run(e, "workspace-git") }
+        tabs.Explorer => { run(e, "toggle-file-explorer") }
         tabs.Terminal => {
             run(e, if (ui.modifiers(&e.window) & ui.SHIFT) != 0 { "toggle-terminal-panel" } else { "terminal" })
         }
@@ -957,7 +994,8 @@ fn click(e: *Editor, x: i64, y: i64) {
     e.pointer_x = x
     e.pointer_y = y
     if y < tabs.HEIGHT || y >= e.window.height - tabs.FOOTER { cancel_drag(e) }
-    if y < tabs.HEIGHT && (e.prompt == 0 || e.prompt == GIT) {
+    if y < tabs.HEIGHT && (e.prompt == 0 || e.prompt == GIT || e.prompt == EXPLORER) {
+        if e.prompt == EXPLORER { prompt(e, 0) }
         let target = header_hit(e, x, y)
         if target.action == tabs.Move { ui.begin_move(&e.window); }
         else { e.press = target; e.dirty = true }
@@ -965,6 +1003,10 @@ fn click(e: *Editor, x: i64, y: i64) {
     }
     if e.prompt == MESSAGE { prompt(e, GIT); return }
     if e.prompt == GIT { git_click(e, x, y); return }
+    if e.prompt == 0 || e.prompt == EXPLORER {
+        if e.tree.shown && side_click(e, x, y) { e.dirty = true; return }
+        if e.prompt == EXPLORER { prompt(e, 0) }
+    }
     if e.prompt != 0 {
         let row = (e.window.height - tabs.FOOTER - 1 - y) / MENU_ROW
         if lists_choices(e.prompt) && y < e.window.height - tabs.FOOTER &&
@@ -997,7 +1039,7 @@ fn click(e: *Editor, x: i64, y: i64) {
         let cut = divider(e)
         if y >= cut && y < cut + DIVIDER {
             if x >= e.window.width - 72 { toggle_panel(e) }
-            else if x < 160 { select_buffer(e, visible(e, true)) }
+            else if x < sidebar_width(e) + panes(e).label_width { select_buffer(e, visible(e, true)) }
             else { e.resizing = true }
             return
         }
@@ -1020,7 +1062,14 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
         e.dirty = true
         return
     }
-    if e.prompt != 0 { return }
+    if e.prompt != 0 && e.prompt != EXPLORER { return }
+    if e.tree.shown && ui.contains(panes(e).sidebar, e.pointer_x, e.pointer_y) {
+        e.tree.wheel += dy
+        explorer.scroll(&e.tree, panes(e).rows, e.tree.wheel / 2560)
+        e.tree.wheel = e.tree.wheel % 2560
+        e.dirty = true
+        return
+    }
     let b = if split(e) { visible(e, e.pointer_y >= divider(e)) } else { e.buffers.active }
     if b.terminal != null {
         if !jterm.event(b.terminal, ev) { e.notice = "Terminal input failed" }
@@ -1050,10 +1099,11 @@ fn wheel(e: *Editor, ev: ui.Event, dy: i64) {
 
 // Only hover-sensitive UI needs to repaint on mouse motion. In particular,
 // moving over source text should leave an otherwise idle editor asleep.
-fn interactive(e: *Editor, y: i64) -> bool {
+fn interactive(e: *Editor, x: i64, y: i64) -> bool {
     if y < tabs.HEIGHT { return false }
     if e.prompt == GIT { return true }
     if y >= e.window.height - tabs.FOOTER { return true }
+    if e.tree.shown && x <= sidebar_width(e) + 3 { return true }
     if lists_choices(e.prompt) { return y >= menu_top(e, menu_rows(e) - 1) }
     split(e) && y >= divider(e) && y < divider(e) + DIVIDER
 }
@@ -1066,7 +1116,13 @@ pub fn event(e: *Editor, ev: ui.Event) {
     match ev {
         ui.Stroke(code, mods) => { e.hovering = false; e.press = zeroed(tabs.Hit); key(e, code, mods) }
         ui.Quit => { request_quit(e) }
-        ui.Redraw => { resize_terminals(e); e.press = zeroed(tabs.Hit); e.dirty = true }
+        ui.Redraw => {
+            resize_terminals(e)
+            e.press = zeroed(tabs.Hit)
+            e.sides.press = zeroed(pane.SideHit)
+            if e.tree.shown { explorer.scroll(&e.tree, panes(e).rows, 0) }
+            e.dirty = true
+        }
         ui.Focus(active) => {
             e.focused = active
             e.dirty = true
@@ -1075,6 +1131,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
                 e.hovering = false
                 e.press = zeroed(tabs.Hit)
                 e.resizing = false
+                e.sides.press = zeroed(pane.SideHit)
                 cancel_drag(e)
                 e.terminal_drag = false
                 e.pending.len = 0
@@ -1088,7 +1145,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
             else { insert(e, data, n); }
         }
         ui.Preedit(data, n, begin, end) => {
-            if e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
+            if e.prompt == EXPLORER || e.prompt == GIT || (e.prompt == 0 && b.image != null) { return }
             if (e.prompt == FIX || e.prompt == REVIEW_RENAME) && n > 0 { prompt(e, 0) }
             if term { terminal_event(e, ev); return }
             e.pending.len = 0
@@ -1105,12 +1162,10 @@ pub fn event(e: *Editor, ev: ui.Event) {
             else { finish_paste(e, data, n) }
         }
         ui.Click(x, y) => { e.hovering = true; click(e, x, y) }
-        ui.MouseButton(_, down, _, y) => {
-            if down && split(e) && e.prompt == 0 && y >= terminal_area(e).y && y < e.window.height - tabs.FOOTER {
-                select_buffer(e, visible(e, true))
-            }
-            if e.buffers.active.terminal != null && e.prompt == 0 &&
-               (!down || (y >= terminal_area(e).y && y < e.window.height - tabs.FOOTER)) { terminal_event(e, ev) }
+        ui.MouseButton(_, down, x, y) => {
+            let inside = ui.contains(terminal_area(e), x, y)
+            if down && split(e) && e.prompt == 0 && inside { select_buffer(e, visible(e, true)) }
+            if e.buffers.active.terminal != null && e.prompt == 0 && (!down || inside) { terminal_event(e, ev) }
         }
         ui.Leave => {
             if term { terminal_event(e, ev) }
@@ -1124,11 +1179,12 @@ pub fn event(e: *Editor, ev: ui.Event) {
                 let now = header_hit(e, x, y)
                 if !e.hovering || was.action != now.action || was.id != now.id { e.dirty = true }
             }
-            if interactive(e, y) || interactive(e, e.pointer_y) { e.dirty = true }
+            if interactive(e, x, y) || interactive(e, e.pointer_x, e.pointer_y) { e.dirty = true }
             // The initial Wayland enter also arrives as Motion. Keep the
             // status line intact until the user actually moves or clicks.
             e.hovering = e.pointer_x >= 0
-            if e.resizing && split(e) {
+            if e.sides.press.action == pane.ResizeTree || e.sides.press.action == pane.DragThumb { side_drag(e, x, y) }
+            else if e.resizing && split(e) {
                 e.panel_height = e.window.height - y + DIVIDER / 2
                 resize_terminals(e)
                 e.dirty = true
@@ -1143,6 +1199,7 @@ pub fn event(e: *Editor, ev: ui.Event) {
         }
         ui.Release(x, y) => {
             if e.press.action != tabs.None { header_release(e, x, y) }
+            else if e.sides.press.action != pane.Idle { side_release(e, x, y) }
             else if e.resizing { e.resizing = false }
             else if term && e.terminal_drag { terminal_event(e, ev); e.terminal_drag = false }
             else if e.dragging { mouse(e, x, y, false); e.dragging = false }

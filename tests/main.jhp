@@ -16,3 +16,5 @@ pub import "buffers.jhp" as buffers
 pub import "open_search.jhp" as open_search
 // Git state and operations across independent worktrees.
 pub import "git.jhp" as git
+// Directory trees, focus, resizable panes and file identity.
+pub import "explorer.jhp" as explorer

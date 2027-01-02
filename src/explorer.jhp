@@ -1,0 +1,301 @@
+// Each request owns an immutable copy of the folders to expand. The UI
+// navigates the previous snapshot until the replacement is complete.
+import "path_label.jhp" { display }
+import std.arena as mem
+import std.atomic
+import std.bytes { length, equal, compare, has_prefix }
+import std.directory
+import std.path
+import std.sort
+import std.string { from_c, to_c }
+import std.text { casefold_nfc }
+import std.thread
+import std.vec
+import libjihoop.linux as os
+
+const FOLDERS = 256
+const DEPTH = 64
+const ENTRIES = 32768
+const BYTES = 8 * 1024 * 1024
+
+pub struct Row {
+    path: *u8, title: *u8, key: *u8, parent: i64, depth: i64
+    directory: bool, file: bool, expanded: bool, note: *u8
+    device: i64, inode: i64
+}
+
+struct Scan {
+    arena: *mem.Arena, root: *u8, hidden: bool, folders: []*u8, cancel: i64
+    rows: *vec.Vec(*Row), entries: i64, bytes: i64, warning: *u8
+}
+
+pub struct Tree {
+    root: *u8, title: *u8, shown: bool, hidden: bool
+    rows: []*Row, index: i64, current: i64, top: i64, wheel: i64, generation: i64
+    warning: *u8
+    private arena: *mem.Arena, private opened: **mem.Buffer, private count: i64
+    private active: *mem.Buffer, private reveal: bool
+    private task: thread.Thread, private job: *Scan, private page: *Scan, private pending: bool
+}
+
+pub fn init(t: *Tree, arena: *mem.Arena, root: *u8) -> bool {
+    let absolute = path.canonical(arena, root)
+    if absolute == null || os.os_file_info(absolute, false).kind != os.OS_DIRECTORY { return false }
+    t.root = absolute
+    t.arena = arena
+    t.title = display(arena, if equal(absolute, "/") { "/" } else { path.base(absolute) })
+    t.current = -1
+    t.opened = mem.alloc_array(*mem.Buffer, arena, FOLDERS)
+    t.active = mem.buffer(arena)
+    true
+}
+
+fn earlier(x: *Row, y: *Row) -> bool {
+    if x.directory != y.directory { return x.directory }
+    let cmp = compare(x.key, y.key)
+    if cmp == 0 { compare(x.path, y.path) < 0 } else { cmp < 0 }
+}
+
+fn before(x: *u8, y: *u8) -> bool { compare(x, y) < 0 }
+
+fn requested(s: *Scan, name: *u8) -> bool {
+    let dirs = s.folders
+    let i = sort.lower_bound(dirs, name, before)
+    i >= 0 && i < dirs.len && equal(dirs[i], name)
+}
+
+// Validate every expanded directory before enumerating it. Links are
+// displayed but never treated as files or folders. Keep one descriptor
+// open at a time, even for deeply nested trees.
+fn scan(s: *Scan, temp: *mem.Arena, dir: *u8, depth: i64, parent: i64) -> *u8 {
+    if depth > DEPTH { return "Depth limit" }
+    let canonical = path.canonical(temp, dir)
+    if canonical == null || !equal(canonical, dir) { return "Folder changed" }
+    let d = directory.open_dir(temp, dir)
+    if d.fd < 0 { return "Cannot read folder" }
+    if parent >= 0 {
+        let row = s.rows.data[parent]
+        let info = os.os_fd_info(d.fd)
+        if info.status != 0 || info.device != row.device || info.inode != row.inode {
+            directory.close_dir(d)
+            return "Folder changed"
+        }
+    }
+    let a = s.arena
+    let children = vec.new(*Row, a)
+    while atomic.load_acquire(&s.cancel) == 0 {
+        let raw = directory.next_file(d)
+        if raw == null { break }
+        if !s.hidden && raw[0] == '.' { continue }
+        let bytes = length(dir) + length(raw) + 2
+        if bytes > 4096 { s.warning = "Some paths are too long"; continue }
+        if s.entries >= ENTRIES || s.bytes + bytes > BYTES { s.warning = "File list truncated"; break }
+        s.entries += 1
+        s.bytes += bytes
+        let r = mem.alloc_one(Row, a)
+        r.path = path.join(a, dir, raw)
+        r.title = display(a, path.base(r.path))
+        r.key = to_c(a, casefold_nfc(temp, str(from_c(r.title))))
+        let info = os.os_file_info(r.path, false)
+        r.directory = info.kind == os.OS_DIRECTORY
+        r.file = info.kind == os.OS_REGULAR
+        r.device = info.device
+        r.inode = info.inode
+        if !r.directory && !r.file {
+            r.note = if info.kind == os.OS_SYMLINK { "Link" } else { "Unavailable" }
+        }
+        r.parent = parent
+        r.depth = depth
+        vec.push(children, r)
+    }
+    if directory.close_dir(d) != 0 { return "Cannot read folder" }
+    mem.reset_arena(temp)
+    if children.len == 0 { return "Empty folder" }
+    sort.by(vec.view(children), earlier)
+    for r in vec.view(children) {
+        if atomic.load_acquire(&s.cancel) != 0 { break }
+        let index = s.rows.len
+        vec.push(s.rows, r)
+        if r.directory && requested(s, r.path) {
+            r.expanded = true
+            r.note = scan(s, temp, r.path, depth + 1, index)
+        }
+    }
+    null
+}
+
+fn worker(s: *Scan) {
+    let temp = mem.arena()
+    let notice = scan(s, temp, s.root, 0, -1)
+    if notice != null && s.warning == null { s.warning = notice }
+    mem.release(temp)
+}
+
+pub fn selected(t: *Tree) -> *Row {
+    let i = t.index
+    let rows = t.rows
+    if i >= 0 && i < rows.len { rows[i] } else { null }
+}
+
+pub fn scroll(t: *Tree, rows: i64, delta: i64) {
+    t.top += delta
+    if t.top > t.rows.len - rows { t.top = t.rows.len - rows }
+    if t.top < 0 { t.top = 0 }
+}
+
+pub fn select(t: *Tree, index: i64, rows: i64) {
+    t.reveal = false
+    t.index = if index >= t.rows.len { t.rows.len - 1 } else { index }
+    if t.index < 0 { t.index = 0 }
+    if t.index < t.top { t.top = t.index }
+    if t.index >= t.top + rows { t.top = t.index - rows + 1 }
+    scroll(t, rows, 0)
+}
+
+fn find(t: *Tree, name: *u8) -> i64 {
+    if name[0] == 0 { return -1 }
+    for i, row in t.rows { if equal(row.path, name) { return i } }
+    -1
+}
+
+fn publish(t: *Tree, s: *Scan, rows: i64) {
+    let old = selected(t)
+    t.rows = vec.view(s.rows)
+    t.warning = s.warning
+    t.current = find(t, mem.as_c_string(t.active))
+    let keep = if old == null { -1 } else { find(t, old.path) }
+    let index = if t.reveal && t.current >= 0 { t.current } else if keep >= 0 { keep } else { t.index }
+    select(t, index, rows)
+    t.generation += 1
+    if t.page != null { mem.release(t.page.arena) }
+    t.page = s
+}
+
+fn cancel(t: *Tree) {
+    if t.job != null { atomic.store_release(&t.job.cancel, 1) }
+}
+
+pub fn refresh(t: *Tree) {
+    cancel(t)
+    t.pending = t.shown
+    t.warning = null
+}
+
+pub fn busy(t: *Tree) -> bool { t.job != null || t.pending }
+
+pub fn tick(t: *Tree, rows: i64) -> bool {
+    var changed = false
+    if t.job != null && thread.finished(&t.task) {
+        thread.join(&t.task)
+        let s = t.job
+        if atomic.load_acquire(&s.cancel) == 0 { publish(t, s, rows) }
+        else { mem.release(s.arena) }
+        t.job = null
+        changed = true
+    }
+    if t.job != null || !t.pending { return changed }
+    t.pending = false
+    let a = mem.arena()
+    let s = mem.alloc_one(Scan, a)
+    s.arena = a
+    s.root = mem.substring(a, t.root, length(t.root))
+    s.hidden = t.hidden
+    s.rows = vec.new(*Row, a)
+    let folders = mem.alloc_slice(*u8, a, t.count)
+    for i in 0..folders.len {
+        let b = t.opened[i]
+        folders[i] = mem.substring(a, b.data, b.len)
+    }
+    sort.by(folders, before)
+    s.folders = folders
+    if thread.spawn(&t.task, s, worker) <= 0 {
+        t.warning = "Cannot start file reader"
+        mem.release(a)
+    } else { t.job = s }
+    true
+}
+
+pub fn close(t: *Tree) {
+    if t.job != null {
+        cancel(t)
+        thread.join(&t.task)
+        mem.release(t.job.arena)
+    }
+    if t.page != null { mem.release(t.page.arena) }
+    *t = zeroed(Tree)
+}
+
+fn inside(name: *u8, dir: *u8) -> bool {
+    has_prefix(name, dir) && (equal(dir, "/") || name[length(dir)] == '/')
+}
+
+fn expand(t: *Tree, dir: *u8) {
+    for i in 0..t.count { if equal(mem.as_c_string(t.opened[i]), dir) { return } }
+    if t.count >= FOLDERS { t.warning = "Collapse a folder first"; return }
+    if t.opened[t.count] == null { t.opened[t.count] = mem.buffer(t.arena) }
+    let b = t.opened[t.count]
+    b.len = 0
+    mem.append_string(b, dir)
+    t.count += 1
+    refresh(t)
+}
+
+pub fn toggle(t: *Tree, r: *Row) {
+    if !r.directory { return }
+    t.reveal = false
+    if !r.expanded { expand(t, r.path); return }
+    var i = 0
+    while i < t.count {
+        let b = t.opened[i]
+        let dir = mem.as_c_string(b)
+        if equal(dir, r.path) || inside(dir, r.path) {
+            t.count -= 1
+            t.opened[i] = t.opened[t.count]
+            t.opened[t.count] = b
+        } else { i += 1 }
+    }
+    refresh(t)
+}
+
+// Reveal an existing file on a tab switch. Only ancestors inside the
+// chosen root can expand. Never reveal dotfiles against the user's filter.
+pub fn follow(t: *Tree, name: *u8, rows: i64) {
+    if !t.shown { return }
+    t.current = -1
+    t.reveal = false
+    t.active.len = 0
+    if name == null || name[0] == 0 { return }
+    let a = mem.arena()
+    defer mem.release(a)
+    let absolute = path.canonical(a, name)
+    if absolute == null || !inside(absolute, t.root) { return }
+    mem.append_string(t.active, absolute)
+    t.current = find(t, absolute)
+    if t.current >= 0 { select(t, t.current, rows); return }
+    t.reveal = true
+    var i = length(t.root)
+    if i > 1 { i += 1 }
+    var depth = 0
+    while absolute[i] != 0 {
+        if !t.hidden && absolute[i] == '.' && absolute[i - 1] == '/' { return }
+        if absolute[i] == '/' {
+            if depth >= DEPTH { return }
+            expand(t, mem.substring(a, absolute, i))
+            depth += 1
+        }
+        i += 1
+    }
+    refresh(t)
+}
+
+// Recheck the exact entry, including its ancestors, after a potentially
+// stale scan. Opening a removed file as an empty new buffer is surprising.
+pub fn available(r: *Row) -> bool {
+    if !r.file { return false }
+    let a = mem.arena()
+    defer mem.release(a)
+    let absolute = path.canonical(a, r.path)
+    if absolute == null || !equal(absolute, r.path) { return false }
+    let info = os.os_file_info(r.path, false)
+    info.status == 0 && info.kind == os.OS_REGULAR && info.device == r.device && info.inode == r.inode
+}

@@ -3,8 +3,7 @@ const WATCH_LIMIT = 32
 const SESSION_LIMIT = WATCH_LIMIT / 2
 
 fn terminal_area(e: *Editor) -> ui.Rect {
-    let top = if split(e) { divider(e) + DIVIDER } else { tabs.HEIGHT }
-    ui.rect(0, top, e.window.width, e.window.height - top - tabs.FOOTER)
+    panes(e).terminal
 }
 
 fn terminal_event(e: *Editor, ev: ui.Event) {

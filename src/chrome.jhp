@@ -33,6 +33,7 @@ fn action_button(e: *Editor, x: i64, width: i64, action: tabs.Action, hot: tabs.
     let w = &e.window
     let hover = hot.action == action
     let selected = (action == tabs.Git && (e.prompt == GIT || e.prompt == MESSAGE)) ||
+        (action == tabs.Explorer && e.tree.shown && e.prompt != GIT && e.prompt != MESSAGE) ||
         (action == tabs.Commands && e.prompt == COMMAND) || (action == tabs.Buffers && e.prompt == BUFFERS)
     if hover && !ui.rounded(w, ui.rect(x + 3, 4, width - 6, tabs.HEIGHT - 8), RADIUS,
         if e.press.action == action { HOVER } else { CONTROL }) { return false }
@@ -40,6 +41,7 @@ fn action_button(e: *Editor, x: i64, width: i64, action: tabs.Action, hot: tabs.
     let color = if selected { ACCENT } else if hover { TEXT } else { SECONDARY }
     let icon = match action {
         tabs.New => icons.Add
+        tabs.Explorer => icons.Folder
         tabs.Terminal => icons.Terminal
         tabs.Git => icons.Branch
         tabs.Buffers => icons.Buffers
@@ -54,7 +56,7 @@ fn action_button(e: *Editor, x: i64, width: i64, action: tabs.Action, hot: tabs.
 fn header(e: *Editor) -> bool {
     let w = &e.window
     let r = tabs.layout(&e.buffers, w.width)
-    let enabled = e.hovering && e.focused && (e.prompt == 0 || e.prompt == GIT) && !e.dragging && !e.terminal_drag
+    let enabled = e.hovering && e.focused && (e.prompt == 0 || e.prompt == GIT || e.prompt == EXPLORER) && !e.dragging && !e.terminal_drag
     let hot = if enabled { tabs.hit(&e.buffers, r, e.pointer_x, e.pointer_y) } else { zeroed(tabs.Hit) }
     if !ui.fill(w, ui.rect(0, 0, w.width, tabs.HEIGHT), PANEL) ||
        !ui.fill(w, ui.rect(0, tabs.HEIGHT - 1, w.width, 1), RULE) { return false }
@@ -62,6 +64,7 @@ fn header(e: *Editor) -> bool {
         if !tab(e, e.buffers.items[r.start + i], i * r.width, r.width, hot) { return false }
     }
     action_button(e, r.plus, tabs.BUTTON, tabs.New, hot) &&
+        (r.explorer < 0 || action_button(e, r.explorer, tabs.BUTTON, tabs.Explorer, hot)) &&
         action_button(e, r.terminal, tabs.BUTTON, tabs.Terminal, hot) &&
         action_button(e, r.git, tabs.BUTTON, tabs.Git, hot) &&
         action_button(e, r.buffers, r.commands - r.buffers, tabs.Buffers, hot) &&
@@ -90,6 +93,7 @@ fn hint(e: *Editor) -> *u8 {
         if key[0] == 0 { return mem.join(e.temp, state, "   Alt+X  reload-config") }
         return mem.join(e.temp, mem.join(e.temp, state, "   "), mem.join(e.temp, key, "  Reload"))
     }
+    if e.tree.shown && e.pointer_y >= tabs.HEIGHT { return tree_hint(e) }
     if e.pointer_y < 0 || e.pointer_y >= tabs.HEIGHT { return null }
     let r = tabs.layout(&e.buffers, e.window.width)
     let hit = tabs.hit(&e.buffers, r, e.pointer_x, e.pointer_y)
@@ -102,6 +106,7 @@ fn hint(e: *Editor) -> *u8 {
         }
         tabs.Close => action_hint(e, "Close buffer", "kill-buffer")
         tabs.New => action_hint(e, "New buffer", "new-buffer")
+        tabs.Explorer => action_hint(e, "File explorer", "toggle-file-explorer")
         tabs.Terminal => "Terminal   Ctrl+`   Shift+click for split"
         tabs.Git => action_hint(e, "Git workspace", "workspace-git")
         tabs.Buffers => action_hint(e, "Switch buffer", "switch-buffer")
@@ -240,7 +245,7 @@ fn footer(e: *Editor) -> bool {
     if e.prompt == GIT { return git_footer(e, y) }
     if e.prompt == FIX { return fix_preview(e, y) }
     if e.prompt == BUFFERS { return draw_picker(e) }
-    if e.prompt != 0 { return menu(e, y) }
+    if e.prompt != 0 && e.prompt != EXPLORER { return menu(e, y) }
     let x = if e.safe { 14 } else { 26 }
     if !e.safe {
         let state = if e.host.busy { YELLOW } else if e.host.active.storage == null { QUIET } else { GREEN }
@@ -250,9 +255,10 @@ fn footer(e: *Editor) -> bool {
         return clipped(e, x, y, w.width - x - 14, e.notice, if e.confirm != 0 { YELLOW } else { TEXT })
     }
     let signature = lsp.signature(&e.language, &e.buffers)
-    if signature != null { return signature_hint(e, x, y, signature) }
+    if e.prompt == 0 && signature != null { return signature_hint(e, x, y, signature) }
     let status = hint(e)
     if status != null { return label(e, x, y, tabs.shorten(e.temp, status, (w.width - x - 14) / CELL, true), SECONDARY) }
+    if e.prompt == EXPLORER { return tree_footer(e, x, y) }
     let active = e.buffers.active
     if active.image != null { return image_footer(e, active.image, x, y) }
     if active.terminal != null { return terminal_footer(e, active.terminal, x, y) }
@@ -262,20 +268,22 @@ fn footer(e: *Editor) -> bool {
 fn panel_bar(e: *Editor, shell: *ws.Buffer) -> bool {
     let w = &e.window
     let y = divider(e)
-    let active = e.buffers.active == shell
-    let name = tabs.shorten(e.temp, ws.name(shell), 14, false)
+    let g = panes(e)
+    let left = g.terminal.x
+    let active = e.buffers.active == shell && e.prompt != EXPLORER
+    let name = tabs.shorten(e.temp, ws.name(shell), (g.label_width - 48) / CELL, false)
     let center = y + (DIVIDER - CH) / 2
-    let handle = ui.rect(160, y, w.width - 232, DIVIDER)
+    let handle = ui.rect(left + g.label_width, y, g.terminal.width - g.label_width - 72, DIVIDER)
     let hide = ui.rect(w.width - 72, y, 72, DIVIDER)
     let over = e.resizing || pointed(e, handle)
-    if !ui.fill(w, ui.rect(0, y, w.width, DIVIDER), PANEL) ||
-       !ui.fill(w, ui.rect(0, y, w.width, 1), RULE) ||
-       !icons.draw(w, icons.Terminal, ui.rect(5, y, 34, DIVIDER), if active { ACCENT } else { SECONDARY }) ||
-       !label(e, 42, center, name, if active { TEXT } else { SECONDARY }) ||
-       !ui.fill(w, ui.rect(w.width / 2 - 16, y + DIVIDER / 2 - 1, 32, 2), if over { ACCENT } else { RULE }) ||
+    if !ui.fill(w, ui.rect(left, y, g.terminal.width, DIVIDER), PANEL) ||
+       !ui.fill(w, ui.rect(left, y, g.terminal.width, 1), RULE) ||
+       !icons.draw(w, icons.Terminal, ui.rect(left + 5, y, 34, DIVIDER), if active { ACCENT } else { SECONDARY }) ||
+       !label(e, left + 42, center, name, if active { TEXT } else { SECONDARY }) ||
+       !ui.fill(w, ui.rect(handle.x + handle.width / 2 - 16, y + DIVIDER / 2 - 1, 32, 2), if over { ACCENT } else { RULE }) ||
        !label(e, hide.x + 10, center, "Hide", if pointed(e, hide) { TEXT } else { SECONDARY }) ||
        !icons.draw(w, icons.Down, ui.rect(w.width - 30, y, 24, DIVIDER), SECONDARY) { return false }
-    if shell.terminal.ended && w.width > 430 {
+    if shell.terminal.ended && g.terminal.width > 430 {
         let exit = mem.join(e.temp, "Exit ", mem.int_string(e.temp, shell.terminal.status))
         return label(e, w.width - 154, center, exit, YELLOW)
     }

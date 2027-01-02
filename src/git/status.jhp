@@ -4,7 +4,7 @@ import "process.jhp" as git
 import std.arena as mem
 import std.bytes *
 import std.directory
-import std.utf8
+pub import "../path_label.jhp" { display }
 import std.sort
 import libjihoop.linux *
 
@@ -37,33 +37,6 @@ pub struct Snapshot {
 
 pub fn path_in(a: *mem.Arena, path: *u8, leaf: *u8) -> *u8 {
     mem.join(a, mem.join(a, path, "/"), leaf)
-}
-
-pub fn display(a: *mem.Arena, s: *u8) -> *u8 {
-    let n = length(s)
-    let hex = "0123456789abcdef"
-    var b: *mem.Buffer = null
-    var i = 0
-    var start = 0
-    while i < n {
-        let ch = utf8.decode(s + i, n - i)
-        if !ch.valid || ch.code < 32 || (ch.code >= 127 && ch.code <= 159) ||
-           ch.code == 92 || (ch.code >= 0x202a && ch.code <= 0x202e) ||
-           (ch.code >= 0x2066 && ch.code <= 0x2069) {
-            if b == null { b = mem.buffer(a) }
-            mem.append(b, s + start, i - start)
-            start = i + ch.width
-            while i < start {
-                mem.append_string(b, "\\x")
-                mem.push(b, hex[s[i] as i64 >> 4])
-                mem.push(b, hex[s[i] as i64 & 15])
-                i += 1
-            }
-        } else { i += ch.width }
-    }
-    if b == null { return s }
-    mem.append(b, s + start, n - start)
-    mem.as_c_string(b)
 }
 
 fn number(p: *u8) -> i64 {

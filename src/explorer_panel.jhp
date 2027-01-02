@@ -1,0 +1,139 @@
+// Included by editor.jhp. Tree focus is a prompt so that preedit,
+// clipboard and PTY input cannot leak into the document underneath.
+import std.path as paths
+import "path_label.jhp" { display as path_label }
+
+fn follow_file(e: *Editor) {
+    if !e.tree.shown { return }
+    let b = visible(e, false)
+    explorer.follow(&e.tree, if b == null { null } else { b.file.path }, panes(e).rows)
+}
+
+fn toggle_explorer(e: *Editor) {
+    if !e.tree.shown { open_explorer(e, ".", true); return }
+    if e.prompt == EXPLORER { prompt(e, 0) }
+    e.tree.shown = false
+    explorer.refresh(&e.tree)
+    resize_terminals(e)
+}
+
+fn visit_row(e: *Editor, row: *explorer.Row) {
+    if row.directory { explorer.toggle(&e.tree, row); return }
+    if !row.file { e.notice = "Links and special files cannot be opened"; return }
+    if !explorer.available(row) {
+        e.notice = "File changed. Refreshing the explorer."
+        explorer.refresh(&e.tree)
+        return
+    }
+    visit(e, row.path);
+}
+
+fn file_in_folder(e: *Editor) {
+    let row = explorer.selected(&e.tree)
+    let dir = if row == null { e.tree.root } else if row.directory { row.path } else { paths.dir(e.temp, row.path) }
+    if !equal(path_label(e.temp, dir), dir) || length(dir) > 4093 {
+        e.notice = "Cannot enter this directory in the path prompt"
+        return
+    }
+    prompt(e, OPEN)
+    mem.append_string(e.input, dir)
+    if !equal(dir, "/") { mem.push(e.input, '/') }
+}
+
+fn toggle_hidden(e: *Editor) {
+    e.tree.hidden = !e.tree.hidden
+    explorer.refresh(&e.tree)
+}
+
+fn explorer_key(e: *Editor, code: i64, c: u8, mods: i64) {
+    if code == 27 || (mods == 0 && code == 9) || (mods == ui.CTRL && c == 'g') {
+        prompt(e, 0)
+        return
+    }
+    if commands.palette(false, c, mods) { prompt(e, COMMAND); return }
+    // Offer the same workspace shortcuts as a terminal. Leave edit keys
+    // alone while a row has focus.
+    let name = commands.shortcut(&e.host.active, true, code, c, mods)
+    if name != null {
+        prompt(e, 0)
+        run(e, name)
+        return
+    }
+    if mods != 0 { return }
+    let t = &e.tree
+    let rows = panes(e).rows
+    let r = explorer.selected(t)
+    if c == 'r' { explorer.refresh(t) }
+    else if c == '.' { toggle_hidden(e) }
+    else if c == 'n' { file_in_folder(e) }
+    else if code == ui.UP || c == 'k' { explorer.select(t, t.index - 1, rows) }
+    else if code == ui.DOWN || c == 'j' { explorer.select(t, t.index + 1, rows) }
+    else if code == ui.HOME { explorer.select(t, 0, rows) }
+    else if code == ui.END { explorer.select(t, t.rows.len - 1, rows) }
+    else if code == ui.PAGE_UP { explorer.select(t, t.index - rows, rows) }
+    else if code == ui.PAGE_DOWN { explorer.select(t, t.index + rows, rows) }
+    else if r != null {
+        if code == 13 || code == 32 { visit_row(e, r) }
+        else if code == ui.LEFT {
+            if r.expanded { explorer.toggle(t, r) }
+            else if r.parent >= 0 { explorer.select(t, r.parent, rows) }
+        } else if code == ui.RIGHT && r.directory {
+            if !r.expanded { explorer.toggle(t, r) }
+            else {
+                let i = t.index + 1
+                let items = t.rows
+                if i >= 0 && i < items.len && items[i].parent == t.index { explorer.select(t, i, rows) }
+            }
+        }
+    }
+}
+
+fn side_drag(e: *Editor, x: i64, y: i64) {
+    let p = &e.sides
+    if p.press.action == pane.ResizeTree {
+        let target = x - p.grab
+        p.width = pane.sidebar_width(e.window.width, if target == 0 { 1 } else { target })
+        resize_terminals(e)
+    } else {
+        let rows = panes(e).rows
+        let thumb = pane.thumb(panes(e), &e.tree)
+        let range = rows * pane.TREE_ROW - thumb.height
+        if thumb.height == 0 || range <= 0 { return }
+        let pos = y - tabs.HEIGHT - pane.TREE_HEADER - p.grab
+        let start = (pos * (e.tree.rows.len - rows) + range / 2) / range
+        explorer.scroll(&e.tree, rows, start - e.tree.top)
+    }
+    e.dirty = true
+}
+
+fn side_click(e: *Editor, x: i64, y: i64) -> bool {
+    let p = &e.sides
+    let hit = pane.hit(panes(e), &e.tree, x, y)
+    if hit.action == pane.Idle && !ui.contains(panes(e).sidebar, x, y) { return false }
+    if hit.action != pane.ResizeTree && hit.action != pane.CloseTree { prompt(e, EXPLORER) }
+    p.press = hit
+    p.generation = e.tree.generation
+    if hit.action == pane.ResizeTree { p.grab = x - sidebar_width(e) }
+    else if hit.action == pane.DragThumb {
+        let thumb = pane.thumb(panes(e), &e.tree)
+        p.grab = if y >= thumb.y && y < thumb.y + thumb.height { y - thumb.y } else { thumb.height / 2 }
+        side_drag(e, x, y)
+    } else if hit.action == pane.Browse { explorer.select(&e.tree, hit.index, panes(e).rows) }
+    return true
+}
+
+fn side_release(e: *Editor, x: i64, y: i64) {
+    let p = &e.sides
+    let hit = pane.hit(panes(e), &e.tree, x, y)
+    let start = p.press
+    p.press = zeroed(pane.SideHit)
+    e.dirty = true
+    if hit.action != start.action { return }
+    if hit.action == pane.CloseTree { toggle_explorer(e) }
+    else if hit.action == pane.RefreshTree { explorer.refresh(&e.tree) }
+    else if hit.action == pane.Dotfiles { toggle_hidden(e) }
+    else if hit.action == pane.Browse && hit.index == start.index && p.generation == e.tree.generation {
+        let r = explorer.selected(&e.tree)
+        if r != null && hit.index == e.tree.index { visit_row(e, r) }
+    }
+}

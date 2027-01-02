@@ -20,3 +20,5 @@ pub import "workspace.jhp" as workspace
 pub import "emoji.jhp" as emoji
 // Git dashboard on a private jway display.
 pub import "git_ui.jhp" as git_ui
+// Browse folders and resize the explorer on a private display.
+pub import "explorer_ui.jhp" as explorer_ui

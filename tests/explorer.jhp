@@ -1,0 +1,240 @@
+import "../src/editor.jhp" as ed
+import "../src/explorer.jhp" as tree
+import "../src/panes.jhp" as pane
+import "../src/tabs.jhp" as tabs
+import "../src/commands.jhp" as commands
+import "../src/workspace.jhp" as ws
+import "../testing/editing.jhp" { editor, finish, contents, pending_paste, text }
+import gui as ui
+import std.arena as mem
+import std.bytes { equal, has_suffix }
+import std.string { to_c }
+import std.build { Context, cd, write, mkdir, run, read }
+import std.testing { expect, expect_equal }
+import std.time { millis, sleep_ms }
+
+fn step(e: *ed.Editor) { tree.tick(&e.tree, ed.panes(e).rows); }
+
+fn loaded(e: *ed.Editor) {
+    let until = millis() + 5000
+    while tree.busy(&e.tree) && millis() < until {
+        step(e)
+        if tree.busy(&e.tree) { sleep_ms(1) }
+    }
+    expect(!tree.busy(&e.tree))
+}
+
+fn project(ctx: *Context) -> *ed.Editor {
+    cd(ctx, ctx.tmp)
+    mkdir(ctx, "project")
+    let e = editor(mem.arena())
+    e.window.width = 980
+    e.window.height = 660
+    ed.open_explorer(e, to_c(ctx.mem, format(ctx.mem, f"{ctx.tmp}/project")), true)
+    expect(e.tree.shown && e.prompt == ed.EXPLORER)
+    e
+}
+
+fn selected(e: *ed.Editor) -> *u8 {
+    let row = tree.selected(&e.tree)
+    expect(row != null)
+    row.title
+}
+
+// Expand only the requested folders. Reopening the active path keeps
+// unsaved changes, even with an alternate spelling of the original path.
+pub fn test_tree(ctx: *Context) {
+    let e = project(ctx)
+    defer finish(e)
+    mkdir(ctx, "project/src")
+    mkdir(ctx, "project/src/sub")
+    write(ctx, "project/src/sub/한 글.md", "hello")
+    write(ctx, "project/README.md", "intro")
+    write(ctx, "project/another", "")
+    write(ctx, "project/.hidden", "")
+    loaded(e)
+    expect_equal(e.tree.rows.len, 3)
+    expect_equal(selected(e), "src")
+    ed.key(e, ui.DOWN, 0)
+    expect_equal(selected(e), "another")
+    ed.key(e, '.', 0)
+    loaded(e)
+    expect_equal(e.tree.rows.len, 4)
+    expect_equal(selected(e), "another")
+    ed.key(e, ui.HOME, 0)
+    ed.key(e, ui.RIGHT, 0)
+    loaded(e)
+    expect_equal(e.tree.rows.len, 5)
+    ed.key(e, ui.RIGHT, 0)
+    expect_equal(selected(e), "sub")
+    ed.key(e, 13, 0)
+    loaded(e)
+    ed.key(e, ui.DOWN, 0)
+    expect_equal(selected(e), "한 글.md")
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && e.tree.shown && e.buffers.count == 2)
+    let file = e.buffers.active
+    ed.key(e, ui.END, 0)
+    text(e, "!")
+    expect(contents(&file.d, "hello!") && ws.modified(file))
+    ed.run(e, "focus-file-explorer")
+    ed.key(e, ui.LEFT, 0)
+    expect_equal(selected(e), "sub")
+    ed.key(e, ui.LEFT, 0)
+    loaded(e)
+    expect_equal(e.tree.rows.len, 5)
+    ed.key(e, 27, 0)
+    ed.run(e, "previous-buffer")
+    expect(e.buffers.active != file)
+    expect(ed.visit(e, to_c(ctx.mem, format(ctx.mem, f"{ctx.tmp}/project/src/./sub/한 글.md"))))
+    loaded(e)
+    expect_equal(selected(e), "한 글.md")
+    ed.run(e, "focus-file-explorer")
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && e.buffers.active == file && e.buffers.count == 2)
+    expect(contents(&file.d, "hello!") && ws.modified(file))
+    expect_equal(read(ctx, "project/src/sub/한 글.md"), "hello")
+}
+
+// View labels never change path bytes. Do not traverse links or open a
+// different row after a refresh, a lost pointer press or a renamed folder.
+pub fn test_identity(ctx: *Context) {
+    let e = project(ctx)
+    defer finish(e)
+    mkdir(ctx, "project/folder")
+    write(ctx, "project/folder/file", "original")
+    write(ctx, "project/-one\ntwo", "literal")
+    run(ctx, ["ln", "-s", "folder", "project/link"])
+    loaded(e)
+    ed.key(e, ui.END, 0)
+    expect_equal(selected(e), "link")
+    ed.key(e, 13, 0)
+    expect(e.notice != null && e.buffers.count == 1)
+    ed.key(e, ui.UP, 0)
+    expect_equal(selected(e), "-one\\x0atwo")
+    ed.key(e, 13, 0)
+    expect(contents(&e.buffers.active.d, "literal"))
+    ed.run(e, "focus-file-explorer")
+    ed.key(e, ui.HOME, 0)
+    ed.key(e, ui.RIGHT, 0)
+    loaded(e)
+    let y = tabs.HEIGHT + pane.TREE_HEADER + pane.TREE_ROW + 4
+    ed.event(e, ui.Click(50, y))
+    expect_equal(selected(e), "file")
+    write(ctx, "project/folder/earlier", "new")
+    tree.refresh(&e.tree)
+    loaded(e)
+    ed.event(e, ui.Release(50, y))
+    expect(e.prompt == ed.EXPLORER && e.buffers.count == 2)
+    expect_equal(selected(e), "file")
+    run(ctx, ["mv", "project/folder", "old"])
+    run(ctx, ["ln", "-s", "../old", "project/folder"])
+    ed.key(e, 13, 0)
+    expect(e.notice != null && e.buffers.count == 2)
+    loaded(e)
+    expect_equal(e.tree.rows.len, 3)
+    expect(contents(&e.buffers.active.d, "literal"))
+}
+
+// Opening a folder's path prompt delays file creation until Save. Focus
+// changes drop pending clipboard, key and IME input for the old target.
+pub fn test_focus(ctx: *Context) {
+    let e = project(ctx)
+    defer finish(e)
+    mkdir(ctx, "project/notes")
+    loaded(e)
+    let scratch = e.buffers.active
+    ed.key(e, 9, 0)
+    expect(e.prompt == 0)
+    pending_paste(e)
+    text(e, "queued")
+    ed.event(e, ui.Stroke('e', ui.ALT))
+    expect(!e.tree.shown && e.paste_id == 0)
+    ed.event(e, ui.Preedit("한", 3, 3, 3))
+    ed.event(e, ui.Stroke('e', ui.ALT))
+    expect(e.tree.shown && e.prompt == ed.EXPLORER && e.pending.len == 0)
+    ed.event(e, ui.Clipboard("old", 3))
+    text(e, "한")
+    ed.event(e, ui.Preedit("글", 3, 3, 3))
+    expect(contents(&scratch.d, "") && e.pending.len == 0 && e.input.len == 0)
+    loaded(e)
+    ed.key(e, 'n', 0)
+    expect(e.prompt == ed.OPEN && has_suffix(mem.as_c_string(e.input), "/project/notes/"))
+    text(e, "일기.md")
+    ed.key(e, 13, 0)
+    expect(e.prompt == 0 && e.buffers.count == 2 && !e.buffers.active.file.exists)
+    text(e, "오늘")
+    ed.run(e, "save-buffer")
+    loaded(e)
+    expect_equal(read(ctx, "project/notes/일기.md"), "오늘")
+    expect_equal(selected(e), "일기.md")
+    expect_equal(commands.binding(e.temp, &e.host.active, false, "toggle-file-explorer"), "Alt+E")
+    expect_equal(commands.binding(e.temp, &e.host.active, true, "toggle-file-explorer"), "Alt+E")
+}
+
+// The tree scrolls independently, retains the desired width after a
+// narrow resize and leaves the text, terminal and image boundaries aligned.
+pub fn test_layout(ctx: *Context) {
+    let e = project(ctx)
+    defer finish(e)
+    for i in 0..50 { write(ctx, format(ctx.mem, f"project/file-{i}"), "") }
+    loaded(e)
+    let b = e.buffers.active
+    let width = ed.panes(e).sidebar.width
+    let r = tabs.layout(&e.buffers, e.window.width)
+    expect(tabs.hit(&e.buffers, r, r.explorer + 4, 12).action == tabs.Explorer)
+    ed.event(e, ui.Motion(80, 150))
+    ed.event(e, ui.Scroll(0, 3 * 2560))
+    expect_equal(e.tree.top, 3)
+    expect(b.line == 0 && b.top == 0)
+    let thumb = pane.thumb(ed.panes(e), &e.tree)
+    ed.event(e, ui.Click(thumb.x, thumb.y + 1))
+    ed.event(e, ui.Motion(thumb.x, e.window.height))
+    ed.event(e, ui.Release(thumb.x, e.window.height))
+    expect_equal(e.tree.top, e.tree.rows.len - ed.panes(e).rows)
+    ed.event(e, ui.Click(width - 1, 135))
+    ed.event(e, ui.Motion(299, 145))
+    ed.event(e, ui.Release(299, 145))
+    expect_equal(ed.text_left(e, b), 300 + ed.LEFT)
+    e.panel = true
+    let g = ed.panes(e)
+    expect(g.terminal.x == 300 && g.source.x == 300 && g.source.width == 680)
+    expect(g.terminal.y == g.source.y + g.source.height + ed.DIVIDER)
+    expect(ed.image_area(e).x == 320)
+    e.panel = false
+    e.window.width = 360
+    e.window.height = 180
+    ed.event(e, ui.Redraw)
+    expect(ed.panes(e).sidebar.width <= 180 && ed.panes(e).source.width >= 180)
+    e.window.width = 980
+    ed.event(e, ui.Redraw)
+    expect_equal(ed.panes(e).source.x, 300)
+    ed.key(e, 27, 0)
+    text(e, "abcdef")
+    let x = ed.text_left(e, b) + 2 * ed.CW
+    ed.event(e, ui.Click(x, ed.TOP + 5))
+    ed.event(e, ui.Release(x, ed.TOP + 5))
+    expect_equal(b.d.point, 2)
+    ed.event(e, ui.Click(300 - 16, tabs.HEIGHT + 15))
+    ed.event(e, ui.Release(300 - 16, tabs.HEIGHT + 15))
+    expect(!e.tree.shown && ed.text_left(e, b) == ed.LEFT)
+}
+
+// A superseded scan cannot replace a newer selection or outlive the editor.
+pub fn test_cancel(ctx: *Context) {
+    let e = project(ctx)
+    write(ctx, "project/.new", "new")
+    step(e)
+    ed.key(e, '.', 0)
+    loaded(e)
+    expect_equal(e.tree.generation, 1)
+    expect_equal(selected(e), ".new")
+    ed.key(e, 'r', 0)
+    step(e)
+    ed.key(e, 'e', ui.ALT)
+    loaded(e)
+    expect(!e.tree.shown && e.tree.generation == 1)
+    ed.key(e, 'e', ui.ALT)
+    step(e)
+    finish(e)
+}
